@@ -300,6 +300,7 @@ void rt_mpart_free(int id)
 /* 忙任务:数 rt_ticks 变化沿=本任务实得 tick 账(tick 粒度观测) */
 struct aps_arg {
     volatile u32 run;
+    volatile u32 solo;
     u32 cnt;
 };
 
@@ -314,6 +315,11 @@ static void aps_busy(void *arg)
         if (rt_ticks != last) {
             last = rt_ticks;
             a->cnt++;
+            /* 偷闲相位每窗先让一拍，给已就绪的服务运行机会。 */
+            if (a->solo && last % RT_CPART_WIN == 1) {
+                rt_sleep_ticks(1);
+                last = rt_ticks;
+            }
         }
     }
     rt_task_exit();
@@ -321,7 +327,7 @@ static void aps_busy(void *arg)
 
 /* CPU 分区判据(蹦床 RT_U_APS 调,壳任务内核语境;争跑窗+偷闲窗)。
  * 对齐纪律:先睡到窗界再起任务——两满窗的记账是确定性的
- * (a=8,b=32,share=20%);偷闲窗独跑 45 拍,记满 40 判。 */
+ * (a=8,b=32,share=20%);偷闲窗用回冲事件证明空闲算力可用。 */
 void rt_aps_demo(void)
 {
     int id;
@@ -339,15 +345,14 @@ void rt_aps_demo(void)
     rt_sleep_ticks(RT_CPART_WIN - (rt_ticks % RT_CPART_WIN));
     rt_puts("aps: ph2 win ok\n");
     aps_a.run = 1;
+    aps_a.solo = 0;
     aps_a.cnt = 0;
     aps_b.run = 1;
     aps_b.cnt = 0;
-    /* 批环境教训(门 [122] 三跑三数字定谳):prio 22 下 beat/
-     * init/xvmsrv 等真竞争者抢窗,"两净窗饱和"前提成假——
-     * 提权至 3 压住干扰者,判据环境无关化(服务器/beat 等
-     * 均低此级;壳睡眠中无 I/O 依赖,窗口自洽)。 */
-    ta = rt_task_create("apsa", aps_busy, &aps_a, 3);
-    tb = rt_task_create("apsb", aps_busy, &aps_b, 3);
+    /* prio 6 让唤醒的 shell (5) 抢占忙等任务并收口演示，
+     * 同时让忙等任务压过后台服务 (8..15)，保证饱和争跑窗。 */
+    ta = rt_task_create("apsa", aps_busy, &aps_a, 6);
+    tb = rt_task_create("apsb", aps_busy, &aps_b, 6);
     if (!ta || !tb) {
         rt_puts("aps: task spawn FAIL\n");
         aps_a.run = 0;
@@ -371,12 +376,14 @@ void rt_aps_demo(void)
      * (批环境三跑三数字定谳),节流事件=机制自证,环境免疫;
      * share 仍打印供人读(冒烟安静宿主下恒 20-23%)。 */
     rt_puts_u64(" A-throttled=", nth, nth ? "x ok\n" : "x FAIL\n");
-    rt_sleep_ticks(5);                  /* tb 退净(低优先,残拍让净) */
+    aps_a.solo = 1;
+    rt_sleep_ticks(5);                  /* tb 退净，服务先处理就绪工作 */
     ca0 = aps_a.cnt;
-    rt_sleep_ticks(45);                 /* 偷闲窗:ta 独跑=free CPU */
+    nst = cparts[id].nsteal;
+    rt_sleep_ticks(45);                 /* 偷闲窗 */
     aps_a.run = 0;
     a2 = aps_a.cnt - ca0;
-    nst = cparts[id].nsteal;
+    nst = cparts[id].nsteal - nst;
     rt_puts_u64("aps: solo a=", a2, " of 45");
     /* 同律:回冲事件=偷闲机制自证(观测计数留人读) */
     rt_puts_u64(" A-steals=", nst, nst ? "x ok\n" : "x FAIL\n");

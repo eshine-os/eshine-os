@@ -19,21 +19,6 @@ accumulated is re-created inside the owning scenario:
   kill/revoke/grant, one scenario on the dual fixture.
 - [181]/[182] share the crash pid from one crashdemo run.
 
-Anchors are legacy-verbatim.  Three of them are stale against the
-current tree and are expected red until a dedupe/fix pass (kept
-faithful per porting rule, flagged here for the reviewer):
-
-- [135] "logdemo trc line 5" after `loglevel elog dbg`: the call-site
-  macro ES_LOG_EMIT checks `mod.level >= lvl` (dbg=4 filters trc=5),
-  see common/eshine_log.h:106.
-- [140] "log core up, mods=2" from VM0 /var/log/slog: the RTOS side now
-  registers boot+elog+ham (mods=3), see rtos/rt_ham.c:14 and the VM0
-  boot line in any g19 log.
-- [182] NT_PRSTATUS descsz=376 and cursig read at desc+14: the
-  serializer writes sizeof(ce_prstatus)=368 (rtos/rt_crash.c; 600-byte
-  core per docs/devlog/2026-11-03-station64-coredump.md) and cursig
-  lives at desc+12 (pad0 at +14).
-
 Timeout values follow the legacy read_until calls; gate timeout_s is
 advisory in the runner.
 """
@@ -429,8 +414,8 @@ def gate_134(ctx):
     """Executed by scenario_log_host."""
 
 
-@gate(135, "host loglevel elog dbg -> dbg/trc now emitted (runtime level "
-           "control)", fixture=None, scenario="log-host")
+@gate(135, "host loglevel elog dbg -> dbg emitted, trc filtered "
+           "(runtime level control)", fixture=None, scenario="log-host")
 def gate_135(ctx):
     """Executed by scenario_log_host."""
 
@@ -466,10 +451,9 @@ def scenario_log_host(ctx):
 
     # Runtime level control is a world-state action: [136] logmods must
     # observe elog at dbg.
-    p135 = ctx.mark()
-    _line(s, "loglevel elog dbg")
+    p135 = _line(s, "loglevel elog dbg")
     s.expect("loglevel: elog dbg", 300.0, start=p135)
-    _line(s, "logdemo")
+    p_demo = _line(s, "logdemo")
 
     def check_136():
         p = ctx.mark()
@@ -488,14 +472,16 @@ def scenario_log_host(ctx):
 
     ctx.check(137, gate_137_name(), check_137)
 
-    # [135] is the known-stale anchor (trc filtered at module dbg); check
-    # it last so its red does not block 136/137, which share the session.
     def check_135():
-        s.expect("loglevel: elog dbg", 300.0, start=p135)
-        s.expect("logdemo dbg line 4", 300.0, start=p135)
-        # Legacy-verbatim stale anchor (see module notes): the call-site
-        # macro filters trc (5) at module level dbg (4).
-        s.expect("logdemo trc line 5", 10.0, start=p135)
+        trailer = b"ratelimit pass=3 suppressed=7"
+        s.expect(trailer, 300.0, start=p_demo)
+        output = s.buf[p_demo:s.buf.index(trailer, p_demo)]
+        if b"logdemo dbg line 4" not in output:
+            raise AssertionError("[135] logdemo: dbg missing at DBG: %r"
+                                 % output[-300:])
+        if b"logdemo trc line 5" in output:
+            raise AssertionError("[135] logdemo: trc visible at DBG: %r"
+                                 % output[-300:])
 
     ctx.check(135, gate_135_name(), check_135)
 
@@ -506,8 +492,8 @@ def gate_134_name():
 
 
 def gate_135_name():
-    return ("host loglevel elog dbg -> dbg/trc now emitted (runtime level "
-            "control)")
+    return ("host loglevel elog dbg -> dbg emitted, trc filtered "
+            "(runtime level control)")
 
 
 def gate_136_name():
@@ -613,8 +599,6 @@ def scenario_slog(ctx):
 
     ctx.check(142, gate_142_name(), check_142)
 
-    # [140] carries the known-stale mods=2 anchor; check it last so its
-    # red does not block 141/142 sharing the slog session.
     def check_140():
         p = ctx.mark()
         _line(s, "logdemo")
@@ -623,9 +607,7 @@ def scenario_slog(ctx):
         s.expect("logctrl: flushed, kcursor ", 300.0, start=p)
         _line(s, "run /bin/busybox cat /var/log/slog")
         s.expect("logdemo err line 1", 120.0, start=p)
-        # Legacy-verbatim stale anchor (module notes): VM0 now has
-        # boot+elog+ham modules => mods=3, not 2.
-        s.expect("log core up, mods=2", 60.0, start=p)
+        s.expect("log core up, mods=3", 60.0, start=p)
 
     ctx.check(140, gate_140_name(), check_140)
 
@@ -1218,16 +1200,12 @@ def scenario_coredump(ctx):
         namesz = int.from_bytes(core[npos:npos + 4], "little")
         descsz = int.from_bytes(core[npos + 4:npos + 8], "little")
         ntype = int.from_bytes(core[npos + 8:npos + 12], "little")
-        # Legacy-verbatim stale constant (module notes): the serializer
-        # writes sizeof(ce_prstatus)=368, not 376.
-        if ntype != 1 or namesz != 5 or descsz != 376:
+        if ntype != 1 or namesz != 5 or descsz != 368:
             raise AssertionError("[182] NT_PRSTATUS header wrong "
                                  "(%d/%d/%d)" % (ntype, namesz, descsz))
         dpos = npos + 12 + 8
         si = int.from_bytes(core[dpos:dpos + 4], "little")
-        # Legacy-verbatim offset (module notes): cursig is at desc+12;
-        # desc+14 is pad0.
-        cursig = int.from_bytes(core[dpos + 14:dpos + 16], "little")
+        cursig = int.from_bytes(core[dpos + 12:dpos + 14], "little")
         prpid = int.from_bytes(core[dpos + 16:dpos + 20], "little")
         if si != 11 or cursig != 11 or str(prpid) != core_pid:
             raise AssertionError("[182] prstatus sig/pid wrong "
