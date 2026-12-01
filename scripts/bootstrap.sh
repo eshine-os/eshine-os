@@ -97,35 +97,47 @@ copy_tree() {  # copy_tree <src> <dst>; hardlink when possible, never clobber
 }
 
 download() {  # download <key> <dst>
-    [ -f "$2" ] && return 0
-    local url
+    if [ -f "$2" ]; then
+        if check_sha "$1" "$2" >/dev/null 2>&1; then
+            return 0
+        fi
+        echo "WARN: corrupted/incomplete cache removed: $2" >&2
+        rm -f "$2"
+    fi
+    local url part
     url=$(url_of "$1")
+    part="$2.part"
     mkdir -p "$(dirname "$2")"
+    rm -f "$part"
     # 拉取链:curl 直连 → wget 回退(部分环境 curl 解析异常而 wget 走
     # glibc 解析器正常,2026-11-16 实测)→ ESHINE_PROXY 下 curl、wget
     # (仅 http(s) 代理;wget 不支持 socks)各试一遍。
     # pin 工具链容器默认 --network none,DNS 不存在,任何工具都拉不了
     # ——网络面归宿主(make bootstrap / container.sh run 的预检)。
-    if curl -fL --retry 3 -o "$2" "$url" 2>/dev/null; then
+    if curl -fL --retry 3 -o "$part" "$url" 2>/dev/null; then
+        mv -f "$part" "$2"
         return 0
     fi
-    rm -f "$2"
-    if wget -q -T 120 -O "$2" "$url"; then
+    rm -f "$part"
+    if wget -q -T 120 -O "$part" "$url"; then
+        mv -f "$part" "$2"
         return 0
     fi
-    rm -f "$2"
+    rm -f "$part"
     if [ -n "${ESHINE_PROXY:-}" ]; then
-        if curl -fL --retry 3 -x "$ESHINE_PROXY" -o "$2" "$url" 2>/dev/null; then
+        if curl -fL --retry 3 -x "$ESHINE_PROXY" -o "$part" "$url" 2>/dev/null; then
+            mv -f "$part" "$2"
             return 0
         fi
-        rm -f "$2"
+        rm -f "$part"
         case "$ESHINE_PROXY" in
             http://*|https://*)
                 if wget -q -T 120 -e "https_proxy=$ESHINE_PROXY" \
-                     -e "http_proxy=$ESHINE_PROXY" -O "$2" "$url"; then
+                     -e "http_proxy=$ESHINE_PROXY" -O "$part" "$url"; then
+                    mv -f "$part" "$2"
                     return 0
                 fi
-                rm -f "$2"
+                rm -f "$part"
                 ;;
         esac
     fi
