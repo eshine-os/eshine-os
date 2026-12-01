@@ -19,6 +19,11 @@
  * 等体移 rt_syscall.c(内核镜像蹦床)。 */
 
 #define RT_BUF_MAX 96
+#define UX_PROT_READ  1
+#define UX_PROT_WRITE 2
+#define UX_PROT_EXEC  4
+#define UX_NR_MPROTECT 226
+#define RT_U_SECPROBE 0x186
 
 static char linebuf[RT_BUF_MAX];
 
@@ -234,7 +239,7 @@ static void cmd_forkdemo(void)
 
 static void cmd_mmapdemo(void)
 {
-    long va = sys2(ES_NR_mmap, 0, 4096);
+    long va = sys3(ES_NR_mmap, 0, 4096, UX_PROT_READ | UX_PROT_WRITE);
     volatile u64 *p;
 
     if (va <= 0) {
@@ -249,6 +254,52 @@ static void cmd_mmapdemo(void)
         sys_puts("mmap: rw FAIL\n");
     sys2(ES_NR_munmap, va, 4096);
     sys_puts("mmapdemo: unmapped\n");
+}
+
+static void cmd_secprobe(void)
+{
+    static const long forbidden[] = {0x40000000L, 0x40400000L, 0x40E00000L,
+                                     0x41200000L};
+    const long unmapped = 0x40D80000L;
+    long child, status = 1;
+    int denied = 1;
+
+    for (u32 i = 0; i < sizeof(forbidden) / sizeof(forbidden[0]); i++) {
+        long wr = sys3(ES_NR_write, 1, forbidden[i], 1);
+        long rd = sys3(ES_NR_read, 0, forbidden[i], 1);
+
+        denied &= wr == -14 && rd == -14;
+    }
+    denied &= sys3(ES_NR_read, 0, forbidden[0], 0) == 0;
+    denied &= sys3(ES_NR_write, 1, 0x403FFFFFL, 2) == -14;
+    sys_puts(denied ? "secprobe: range checks ok\n" : "secprobe: range checks failed\n");
+    sys_puts(sys3(ES_NR_write, 1, unmapped, 1) == -14 ?
+             "secprobe: uaccess fixup ok\n" : "secprobe: uaccess fixup failed\n");
+
+    child = sys0(ES_NR_fork);
+    if (child == (long)RT_FORK_MAGIC) {
+        const long rx = UX_PROT_READ | UX_PROT_EXEC;
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
+        long va = sys3(ES_NR_mmap, 0, 4096, rx);
+        int ok = 0;
+
+        if (va > 0 && sys3(ES_NR_mmap, 0, 4096, rw | UX_PROT_EXEC) == -22) {
+            volatile u8 *page = (volatile u8 *)va;
+
+            ok = *page == 0 && sys3(ES_NR_demo, RT_U_SECPROBE, va, rx) == 0;
+            if (ok && sys3(UX_NR_MPROTECT, va, 4096, rw) == 0) {
+                *page = 42;
+                ok = *page == 42 && sys3(ES_NR_demo, RT_U_SECPROBE, va, rw) == 0;
+            } else {
+                ok = 0;
+            }
+        }
+        sys1(ES_NR_exit, ok ? 0 : 1);
+    }
+    if (child > 0)
+        sys3(ES_NR_wait4, child, (long)&status, 0);
+    sys_puts(status == 0 ? "secprobe: stage-1 W^X and TLBI ok\n" :
+                          "secprobe: stage-1 W^X or TLBI failed\n");
 }
 
 /* exec 二相演示体:帧改写后的新入口(x0=arg 落点自证);不经
@@ -839,6 +890,12 @@ struct ux_phdr {
     u32 type, flags;
     u64 offset, vaddr, paddr, filesz, memsz, align;
 };
+struct ux_shdr {
+    u32 name, type;
+    u64 flags, addr, offset, size;
+    u32 link, info;
+    u64 addralign, entsize;
+};
 
 /* 段头驻 .user 静态区:AT_PHDR 指此(exec 后旧像恒驻=站33 v0
  * 边界,不撤销旧映射;phdr 在文件内偏移、段数据 0x10000 起,
@@ -930,6 +987,36 @@ static void __attribute__((noinline)) ux_write_block(u64 sp, int argc,
     blk[17 + argc] = 0; blk[18 + argc] = 0;            /* AT_NULL */
 }
 
+/* 旧镜像可能用一个 RWE PT_LOAD 覆盖多个独立页面。节表可证明
+ * 页边界时分开映射；代码和可写数据共享一页的镜像需要重新链接。 */
+static int ux_legacy_split(long fd, const struct ux_ehdr *eh,
+                           u64 base, u64 end, u64 *split)
+{
+    u64 exec_end = base;
+
+    if (eh->shentsize != sizeof(struct ux_shdr) || !eh->shnum ||
+        eh->shnum > 256 || eh->shoff > 0xffffffffUL -
+                                      eh->shnum * sizeof(struct ux_shdr) ||
+        sys3(ES_NR_lseek, fd, (long)eh->shoff, 0) < 0)
+        return -1;
+    *split = end;
+    for (u32 i = 0; i < eh->shnum; i++) {
+        struct ux_shdr sh;
+
+        if (ux_read_n(fd, (u8 *)&sh, sizeof(sh)) < 0)
+            return -1;
+        if (!(sh.flags & 2) || !sh.size || sh.addr < base || sh.addr >= end)
+            continue;
+        if (sh.size > end - sh.addr)
+            return -1;
+        if ((sh.flags & 1) && (sh.addr & ~4095UL) < *split)
+            *split = sh.addr & ~4095UL;
+        if ((sh.flags & 4) && sh.addr + sh.size > exec_end)
+            exec_end = sh.addr + sh.size;
+    }
+    return exec_end > base && exec_end <= *split ? 0 : -1;
+}
+
 static void ux_exec(const char *path, int argc, char *const *argv)
 {
     struct ux_ehdr eh;
@@ -966,21 +1053,36 @@ static void ux_exec(const char *path, int argc, char *const *argv)
     }
     for (i = 0; i < eh.phnum; i++) {
         struct ux_phdr *ph = &ux_phs[i];
-        u64 pglen;
+        u64 base, end, pglen, split;
+        long prot = UX_PROT_READ;
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
 
         if (ph->type != 1)              /* PT_LOAD */
             continue;
-        {   /* 站40:页包含映射(Linux 同律)——busybox RW 段 vaddr
-             * 非页对齐,映射含段页;hint=段页基,预触自页基起 */
-            u64 base = ph->vaddr & ~4095ULL;
-
-            pglen = ((ph->vaddr + ph->memsz + 4095) & ~4095ULL) - base;
-            if (!pglen)
-                continue;
-            if ((u64)sys2(ES_NR_mmap, (long)base, (long)pglen) != base) {
-                sys_puts("run: mmap miss\n");   /* hint 落位=loader 契约 */
+        if (!ph->memsz)
+            continue;
+        if (ph->vaddr < 0x40C00000UL || ph->vaddr >= 0x40E00000UL ||
+            ph->memsz > 0x40E00000UL - ph->vaddr || ph->filesz > ph->memsz ||
+            ph->offset > 0xffffffffUL - ph->filesz)
+            goto fail;
+        base = ph->vaddr & ~4095UL;
+        end = (ph->vaddr + ph->memsz + 4095) & ~4095UL;
+        pglen = end - base;
+        split = end;
+        if (ph->flags & 1) {
+            prot |= UX_PROT_EXEC;
+            if ((ph->flags & 2) && ux_legacy_split(fd, &eh, base, end, &split) < 0) {
+                sys_puts("run: ELF code and writable data share a page\n");
                 goto fail;
             }
+        } else if (ph->flags & 2) {
+            prot |= UX_PROT_WRITE;
+        }
+        if ((u64)sys3(ES_NR_mmap, (long)base, (long)(split - base), rw) != base ||
+            (split < end && (u64)sys3(ES_NR_mmap, (long)split,
+                                      (long)(end - split), rw) != split)) {
+            sys_puts("run: mmap miss\n");
+            goto fail;
         }
         {   /* 段页先用户态预触:逐页写零在 EL0 触缺页(站 29 机器
              * 只挂 EL0 面);否则内核 uaccess(拷贝落段)先于映射,
@@ -999,10 +1101,16 @@ static void ux_exec(const char *path, int argc, char *const *argv)
                 goto fail;
             }
         }
+        if (!(prot & UX_PROT_WRITE) &&
+            sys3(UX_NR_MPROTECT, (long)base, (long)(split - base), prot) < 0) {
+            sys_puts("run: segment protection failed\n");
+            goto fail;
+        }
     }
     sys1(ES_NR_fdclose, fd);
     /* 栈+启动块(自顶向下:串/AT_RANDOM/auxv/argv/envp/argc) */
-    stk = (u64)sys2(ES_NR_mmap, (long)UX_STACK_HINT, (long)UX_STACK_LEN);
+    stk = (u64)sys3(ES_NR_mmap, (long)UX_STACK_HINT, (long)UX_STACK_LEN,
+                    UX_PROT_READ | UX_PROT_WRITE);
     if (stk != UX_STACK_HINT) {
         sys_puts("run: stack mmap miss\n");
         goto fail;
@@ -2079,9 +2187,9 @@ static void cmd_mprtdemo(void)
     if (pid == (long)RT_FORK_MAGIC) {
         r = sys2(ES_NR_demo, RT_U_MPART_ATTACH, id);
         (void)r;
-        va = (u64)sys2(ES_NR_mmap, 0, 16 * 4096);
+        va = (u64)sys3(ES_NR_mmap, 0, 16 * 4096, UX_PROT_READ | UX_PROT_WRITE);
         sys_puts(va ? "mprt: mmap 16p ok\n" : "mprt: mmap FAIL\n");
-        r = sys2(ES_NR_mmap, 0, 16 * 4096);
+        r = sys3(ES_NR_mmap, 0, 16 * 4096, UX_PROT_READ | UX_PROT_WRITE);
         sys_puts(r == -12 ? "mprt: mmap -12 budget ok\n"
                            : "mprt: budget face wrong\n");
         r = sys0(ES_NR_fork);       /* 孙:窗全拷>上限=fork 被拒 */
@@ -2090,7 +2198,7 @@ static void cmd_mprtdemo(void)
         if (r == (long)RT_FORK_MAGIC)
             sys1(ES_NR_exit, 1);    /* 保险丝:孙不得链式再入 */
         sys2(ES_NR_munmap, (long)va, 16 * 4096);
-        r = sys2(ES_NR_mmap, 0, 16 * 4096);
+        r = sys3(ES_NR_mmap, 0, 16 * 4096, UX_PROT_READ | UX_PROT_WRITE);
         sys_puts(r > 0 ? "mprt: mmap after munmap ok\n"
                        : "mprt: munmap uncharge face wrong\n");
         sys1(ES_NR_exit, 0);
@@ -2352,6 +2460,8 @@ static void shell_line(char *line)
         cmd_forkdemo();
     } else if (streq(line, "mmapdemo")) {
         cmd_mmapdemo();
+    } else if (streq(line, "secprobe")) {
+        cmd_secprobe();
     } else if (streq(line, "exedemo")) {
         cmd_exedemo();
     } else if (streq(line, "ipcdemo")) {

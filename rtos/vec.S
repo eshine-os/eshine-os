@@ -19,7 +19,7 @@
 .global guest_vectors
 guest_vectors:
     /* Current EL, SP_EL0 */
-    VENTRY guest_park               /* sync */
+    VENTRY guest_sync_sp0
     VENTRY guest_irq_sp0             /* 站68F:SPSel=0 语境改道 */
     VENTRY guest_park               /* fiq */
     VENTRY guest_park               /* serror */
@@ -494,20 +494,55 @@ guest_irq:
     RT_POP_GPRS
     eret
 
-/* 站19C:任务语境 sync(current-EL SP_ELx 槽,原 guest_park 让位)。
- * 在用入口=EC 0x07:非持权任务首条 FP 指令落此,rt_sync_fault 轮转
- * 持有权(存旧 owner 帧、装 cur 帧、FPEN 开)后原指令重执行(权限
- * 陷阱不退休,ELR 即重执行点)。不切任务,恒续跑原帧;未知 EC 由
- * rt_sync_fault 自行停车(原 guest_park 语义内移)。帧形与 guest_irq
- * 同构(EL1 语境,ELR/SPSR 都在 EL1 侧)。 */
+/* 系统调用在 SP_EL0 上用任务内核栈，异常入口暂切到 SP_EL1。 */
+guest_sync_sp0:
+    msr     spsel, #0
 guest_sync:
     RT_PUSH_GPRS
     mrs     x0, elr_el1
     mrs     x1, spsr_el1
     stp     x0, x1, [sp, #-16]!
     bl      rt_sync_fault
-    add     sp, sp, #16             /* 丢本帧 elr/psr(硬件里的还是原值) */
+    /* .ex_table fixup 直接更新 ELR_EL1，保留该返回地址。 */
+    ldp     xzr, x1, [sp], #16
+    msr     spsr_el1, x1
     b       .Lregs
+
+/* 只为访问用户地址的指令登记 fixup，保留内核缓冲区故障的诊断。 */
+.pushsection .text
+.global rt_copy_from_user
+rt_copy_from_user:
+    cbz     x2, 2f
+1:  ldtrb   w3, [x1]
+    strb    w3, [x0], #1
+    add     x1, x1, #1
+    subs    x2, x2, #1
+    b.ne    1b
+2:  mov     x0, #0
+    ret
+.pushsection .ex_table, "a", %progbits
+    .balign 8
+    .quad   1b, .Lcopy_efault
+.popsection
+
+.global rt_copy_to_user
+rt_copy_to_user:
+    cbz     x2, 3f
+1:  ldrb    w3, [x1], #1
+2:  sttrb   w3, [x0]
+    add     x0, x0, #1
+    subs    x2, x2, #1
+    b.ne    1b
+3:  mov     x0, #0
+    ret
+.Lcopy_efault:
+    mov     x0, #-14                /* -ES_EFAULT */
+    ret
+.pushsection .ex_table, "a", %progbits
+    .balign 8
+    .quad   2b, .Lcopy_efault
+.popsection
+.popsection
 
 /* ================= 站二十八:EL0 异常入口(lower-EL 槽) =================
  *

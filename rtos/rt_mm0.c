@@ -109,19 +109,18 @@ void rt_mm0_init(void)
         /* 站47:跨 VM 服务窗(块 9 @0x41200000,IPA 恒等,EL1
          * only+UXN+PXN)——vm0 设备后端形:窗口是内核设备,EL0
          * 经 demo op(rt_xvm.c)代访;stage-2 侧窗在宿主 vm.c。 */
-        mm0_l1_ram[9] = MM0_DESC_NORMAL_EL1(0x41200000UL) |
-                        (1UL << 54) | (1UL << 53);
+        mm0_l1_ram[9] = MM0_DESC_NORMAL_EL1(0x41200000UL) | MM0_UXN | MM0_PXN;
 
         /* RAM 八块(站29 半区重划,见上注) */
         for (i = 0; i < 8; i++) {
             u64 pa = MM0_KERN_BASE + (u64)i * MM0_BLOCK;
 
             if (i == 0)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa);
+                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa) | MM0_UXN;
             else if (i >= 2 && i <= 5)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa);
+                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa) | MM0_UXN | MM0_PXN;
             else if (i == 7)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1_RO(pa);
+                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1_RO(pa) | MM0_UXN | MM0_PXN;
             else
                 mm0_l1_ram[i] = 0;        /* [1]/[6]:per-process 表 */
         }

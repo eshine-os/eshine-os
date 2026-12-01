@@ -171,7 +171,7 @@ ZLIBDIR ?= $(if $(ESHINE_ZLIB_DIR),$(ESHINE_ZLIB_DIR),\
 EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
-	-T tools/build-musl-link.lds -Wl,--no-warn-rwx-segments -Wl,-z,noseparate-code
+	-T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000
 
 .PHONY: demos
 demos: $(RAMFS_DEMO_BINS)
@@ -185,6 +185,8 @@ tools/ramfs/bin/cyclictest: tools/ramfs-cyclictest.c
 	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
 tools/ramfs/bin/coreparse: tools/ramfs-coreparse.c     # 站64:ELF core 离线解析件
 	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
+
+$(RAMFS_DEMO_BINS): tools/build-musl-link.lds
 
 .PHONY: all run verify verify-fast verify-heavy verify-all ci-smoke clean demos
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Julian Chu
-"""VM0 RTOS core gates 19..44 (fresh VM0 fixture; mutex is a scenario)."""
+"""VM0 RTOS core gates (fresh VM0 fixture; mutex is a scenario)."""
 
 from __future__ import annotations
 
@@ -411,3 +411,14 @@ def gate_44(ctx):
                              % ctx.s.buf[p:][:300])
     p2 = _send(ctx, "stackcheck")
     ctx.s.expect("stk: magic ok", 30.0, start=p2)
+
+
+@gate(186, "EL0 uaccess bounds, fault recovery and Stage-1 W^X/TLBI",
+      fixture="vm0", timeout_s=90.0)
+def gate_186(ctx):
+    p = _send(ctx, "secprobe")
+    for proof in ("range checks ok", "uaccess fixup ok", "stage-1 W^X and TLBI ok"):
+        ctx.s.expect("secprobe: " + proof, 30.0, start=p)
+    p2 = _send(ctx, "ps")
+    ctx.s.expect("ps: task table", 30.0, start=p2)
+    ctx.s.expect("rtos> ", 30.0, start=p2)

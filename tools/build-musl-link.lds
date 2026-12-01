@@ -3,11 +3,8 @@
 /* eshine-rtos 用户窗链接脚本(mmap 窗 0x40C00000..0x40E00000):
  * 静态 musl hello 落窗内,hint-mmap 直挂。
  *
- * 站33 雷记档:ELF 头必须入首 PT_LOAD(FILEHDR PHDRS 子句,
- * vmlinux 同律)——否则 ld 把 LOAD 落文件偏移 0x10000,真内核
- * 算 AT_PHDR=base+e_phoff 落进段内 .text 垃圾字节,musl init_libc
- * 按幻影 phdr 找 PT_TLS=SEGV(vm2 实抓;qemu-user 自合成 phdr
- * 活着=假阴性;vm0 活是因我们 loader 自带 phdr 副本)。
+ * 首个 PT_LOAD 包含 ELF 头和程序头，供 VM2 Linux 通过 AT_PHDR
+ * 向 musl 提供程序头表。可写数据从独立的 4 KiB 页开始。
  * init_array 符号显式供(musl 弱引用,零长度也成立)。 */
 OUTPUT_FORMAT(elf64-littleaarch64)
 OUTPUT_ARCH(aarch64)
@@ -15,21 +12,28 @@ ENTRY(_start)
 
 PHDRS
 {
-  text PT_LOAD FILEHDR PHDRS;
+  text PT_LOAD FILEHDR PHDRS FLAGS(5);
+  data PT_LOAD FLAGS(6);
 }
 
 SECTIONS
 {
-  . = 0x40C10000;   /* 站33:FILEHDR 回填段首一页(头驻 0x40C00000=text-1 页,须≥窗基)*/
+  . = 0x40C00000 + SIZEOF_HEADERS;
   .text   : { *(.text .text.*) } :text
+  .init   : { KEEP(*(.init)) } :text
+  .fini   : { KEEP(*(.fini)) } :text
   .rodata : { *(.rodata .rodata.*) *(.eh_frame .eh_frame.*) } :text
+  . = ALIGN(0x1000);
   .data : {
     *(.data .data.*)
     . = ALIGN(8);
     __init_array_start = .;
     KEEP(*(.init_array .init_array.*))
     __init_array_end = .;
-  } :text
-  .bss : { *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :text
+  } :data
+  .got : { *(.got) } :data
+  .got.plt : { *(.got.plt) } :data
+  .fini_array : { KEEP(*(.fini_array .fini_array.*)) } :data
+  .bss : { *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :data
   /DISCARD/ : { *(.comment) *(.note*) }
 }

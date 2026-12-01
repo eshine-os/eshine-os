@@ -19,8 +19,7 @@
  *
  * 蹦床(sys_demo):EL0 壳让内核语境跑既有命令体,80 门判据逐
  * 字节不变(体从 rt_shell.c 原样移植);30+ 各面 syscall 化后
- * 逐批退役。uaccess=access_ok 用户窗校验+直接拷贝(v0 单窗静态
- * 映射无缺页,cortex-a57 无 PAN,30+ 按需上异常表)。 */
+ * 逐批退役。用户拷贝用白名单校验和异常表恢复。 */
 
 /* x_i 槽(字节偏移,帧基=elr 槽):RT_PUSH_GPRS 是紧打包——
  * stp 双寄存器 16B/对无 hole,仅 x0 的 str 带 8B hole(站16
@@ -33,14 +32,30 @@
 
 #define ES_EFAULT 14
 
-#define UWIN_LO 0x40200000UL
-#define UWIN_HI 0x41000000UL
+#define ES_PROT_READ  1u
+#define ES_PROT_WRITE 2u
+#define ES_PROT_EXEC  4u
+#define ES_NR_MPROTECT 226u
+#define RT_U_SECPROBE 0x186u
+
+extern int rt_copy_from_user(void *dst, const void *src, u64 len);
+extern int rt_copy_to_user(void *dst, const void *src, u64 len);
+extern u64 rt_as_mmap_prot(struct rt_proc *p, u64 hint, u64 len, u32 prot);
+extern int rt_as_mprotect(struct rt_proc *p, u64 start, u64 len, u32 prot);
+extern int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot);
 
 static int access_ok(const void *p, u64 len)
 {
+    static const u64 starts[] = {0x40200000UL, 0x40C00000UL, 0x41000000UL};
     u64 a = (u64)p;
 
-    return a >= UWIN_LO && len <= UWIN_HI - UWIN_LO && a <= UWIN_HI - len;
+    for (u32 i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+        u64 end = starts[i] + 0x200000UL;
+
+        if (a >= starts[i] && a < end && len <= end - a)
+            return 1;
+    }
+    return 0;
 }
 
 /* ---------------- 标准面 ---------------- */
@@ -48,21 +63,27 @@ static int access_ok(const void *p, u64 len)
 static long sys_read(u64 *frame)
 {
     char *ub = (char *)FR(1);
+    u64 len = FR(2);
     long c;
 
+    if (!len)
+        return 0;
     if ((long)FR(0) >= 3) {          /* 站40:真 fd 读(busybox 面专用
                                       * fd>=3;EOF=0 让 cat/md5 收口) */
         char kbuf[64];
-        long r = rt_fd_read(rt_cur->proc, (int)FR(0), kbuf, sizeof(kbuf));
+        long r;
 
-        if (r <= 0)
-            return r;
-        if (!access_ok(ub, (u32)r))
+        if (len > sizeof(kbuf))
+            len = sizeof(kbuf);
+        if (!access_ok(ub, len))
             return -ES_EFAULT;
-        for (long i = 0; i < r; i++)
-            ub[i] = kbuf[i];
+        r = rt_fd_read(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
+        if (r > 0 && rt_copy_to_user(ub, kbuf, (u64)r))
+            return -ES_EFAULT;
         return r;
     }
+    if (!access_ok(ub, 1))
+        return -ES_EFAULT;
     for (;;) {
         c = rt_getc_nb();
         if (c >= 0)
@@ -78,8 +99,9 @@ static long sys_read(u64 *frame)
      * 从不发 0x04,门禁面零扰动。行中 ^D=截断式(行首判据=后弧)。 */
     if (c == 0x04)
         return 0;
-    ub[0] = (char)c;
-    return 1;
+    char byte = (char)c;
+
+    return rt_copy_to_user(ub, &byte, 1) ? -ES_EFAULT : 1;
 }
 
 static long sys_write(u64 *frame)
@@ -90,10 +112,8 @@ static long sys_write(u64 *frame)
 
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
-    if (len && !access_ok(ub, len))
+    if (len && (!access_ok(ub, len) || rt_copy_from_user(kbuf, ub, len)))
         return -ES_EFAULT;
-    for (u64 i = 0; i < len; i++)
-        kbuf[i] = ub[i];
     if ((long)FR(0) >= 3)            /* 站40:真 fd 写(同 sys_read 路由律) */
         return rt_fd_write(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
     rt_puts_n(kbuf, (u32)len);
@@ -124,8 +144,7 @@ static long sys_sysinfo(u64 *frame)
     si.tick = rt_ticks;
     si.el0 = 1;
     si.rsv = 0;
-    *ub = si;
-    return 0;
+    return rt_copy_to_user(ub, &si, sizeof(si));
 }
 
 /* ---------------- eshine 扩展面 ---------------- */
@@ -237,18 +256,42 @@ static long sys_exit(u64 *frame)
     __builtin_unreachable();
 }
 
+static int mmap_prot_ok(u64 prot)
+{
+    const u64 wx = ES_PROT_WRITE | ES_PROT_EXEC;
+
+    return prot <= (ES_PROT_READ | wx) && (prot & wx) != wx;
+}
+
 static long sys_mmap(u64 *frame)
 {
     u64 hint = FR(0);                    /* 站33:窗内合法 hint 落位 */
     u64 len = FR(1);
+    u64 prot = FR(2);
     u64 va;
 
-    if (!rt_cur->proc)
+    if (!rt_cur->proc || !len || !mmap_prot_ok(prot))
         return -ES_EINVAL;
     if (!(rt_cur->proc->caps & CAP_MM))
         return -1;                     /* 站41:CAP_MM fail-closed */
-    va = rt_as_mmap(rt_cur->proc, hint, len);
+    va = rt_as_mmap_prot(rt_cur->proc, hint, len, (u32)prot);
     return va ? (long)va : -ES_ENOMEM;
+}
+
+static long sys_mprotect(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 prot = FR(2);
+
+    if (!p || !mmap_prot_ok(prot))
+        return -ES_EINVAL;
+    if (!(p->caps & CAP_MM))
+        return -1;
+    if (!FR(1))
+        return 0;
+    if (rt_as_mprotect(p, FR(0), FR(1), (u32)prot) < 0)
+        return -ES_EINVAL;
+    return 0;
 }
 
 static long sys_munmap(u64 *frame)
@@ -725,10 +768,8 @@ static long sys_fdread(u64 *frame)
     if (len && !access_ok(ub, len))
         return -ES_EFAULT;
     r = rt_fd_read(rt_cur->proc, (int)FR(0), kbuf, len);
-    if (r > 0) {
-        for (u32 i = 0; i < (u32)r; i++)
-            ub[i] = kbuf[i];
-    }
+    if (r > 0 && rt_copy_to_user(ub, kbuf, (u64)r))
+        return -ES_EFAULT;
     return r;
 }
 
@@ -742,10 +783,8 @@ static long sys_fdwrite(u64 *frame)
         return -ES_EINVAL;
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
-    if (len && !access_ok(ub, len))
+    if (len && (!access_ok(ub, len) || rt_copy_from_user(kbuf, ub, len)))
         return -ES_EFAULT;
-    for (u32 i = 0; i < len; i++)
-        kbuf[i] = ub[i];
     return rt_fd_write(rt_cur->proc, (int)FR(0), kbuf, len);
 }
 
@@ -826,7 +865,8 @@ static long sys_rt_sigreturn(u64 *frame)
  * iov 逐项读:64B 内核窗分块(fd 层 wire 契约),短读=EOF/窗尽照实返。 */
 static long sys_readv(u64 *frame)
 {
-    const u64 *iov = (const u64 *)FR(1);
+    const void *uiov = (const void *)FR(1);
+    u64 iov[16];
     u64 cnt = FR(2);
     long total = 0;
     u32 i;
@@ -835,7 +875,8 @@ static long sys_readv(u64 *frame)
         return -ES_EINVAL;
     if (cnt > 8)
         return -ES_EINVAL;
-    if (cnt && !access_ok(iov, cnt * 16))
+    if (cnt && (!access_ok(uiov, cnt * 16) ||
+                rt_copy_from_user(iov, uiov, cnt * 16)))
         return -ES_EFAULT;
     for (i = 0; i < (u32)cnt; i++) {
         char *ub = (char *)iov[i * 2];
@@ -854,8 +895,8 @@ static long sys_readv(u64 *frame)
                 return total > 0 ? total : r;   /* 首项即错照传 errno */
             if (r == 0)
                 return total;                   /* EOF */
-            for (long k = 0; k < r; k++)
-                ub[off + k] = kbuf[k];
+            if (rt_copy_to_user(ub + off, kbuf, (u64)r))
+                return total > 0 ? total : -ES_EFAULT;
             total += r;
             if ((u64)r < m)
                 return total;      /* 短读:窗尽 */
@@ -871,14 +912,16 @@ static long sys_writev(u64 *frame)
      * stdio=并发面,musl stdout 直挂原始面确定性优先)。
      * 站59:fd>=3 路由同 read/write 律(ztest 定谳:fwrite 落文件走
      * writev,首版无路由=文件数据进串口)。 */
-    const u64 *iov = (const u64 *)FR(1);
+    const void *uiov = (const void *)FR(1);
+    u64 iov[16];
     u64 cnt = FR(2);
     long total = 0;
     u32 i;
 
     if (cnt > 8)
         return -ES_EINVAL;
-    if (cnt && !access_ok(iov, cnt * 16))
+    if (cnt && (!access_ok(uiov, cnt * 16) ||
+                rt_copy_from_user(iov, uiov, cnt * 16)))
         return -ES_EFAULT;
     for (i = 0; i < (u32)cnt; i++) {
         const char *ub = (const char *)iov[i * 2];
@@ -909,10 +952,8 @@ static long sys_writev(u64 *frame)
         }
         if (len > sizeof(kbuf))
             len = sizeof(kbuf);
-        if (len && !access_ok(ub, len))
+        if (len && (!access_ok(ub, len) || rt_copy_from_user(kbuf, ub, len)))
             return -ES_EFAULT;
-        for (u64 k = 0; k < len; k++)
-            kbuf[k] = ub[k];
         /* 站68F:洪水绊线二段——全空格小片签名。站 68 一段绊线
          * (len>64KB 巨 iov)全量洪水实测零命中=洪水非巨 iov 面,
          * 是小片流(每片 ≤256B 经 kbuf 钳,64KB 线永不及):候证
@@ -1451,6 +1492,10 @@ static long sys_demo(u64 *frame)
                                      * 全部命令静默 EINVAL) */
 
     switch (id) {
+    case RT_U_SECPROBE:
+        if (!rt_cur->proc || !mmap_prot_ok(FR(2)))
+            return -ES_EINVAL;
+        return rt_as_secprobe(rt_cur->proc, FR(1), (u32)FR(2));
     case RT_U_SELFTEST:  k_selftest();   break;
     case RT_U_PS:         k_ps();         break;
     case RT_U_SPAWN:      k_spawn((const char *)FR(1)); break;
@@ -2307,6 +2352,7 @@ void rt_syscall_init(void)
     table[ES_NR_exit]       = sys_exit;
     table[ES_NR_mmap]       = sys_mmap;
     table[ES_NR_munmap]     = sys_munmap;
+    table[ES_NR_MPROTECT]   = sys_mprotect;
     table[ES_NR_wait4]      = sys_wait4;
     table[ES_NR_fork]       = sys_fork;
     table[ES_NR_exec_setup] = sys_exec_setup;

@@ -149,6 +149,13 @@ void rt_fp_trap_cur(void)
     }
 }
 
+struct rt_exception_entry {
+    u64 fault;
+    u64 fixup;
+};
+
+extern const struct rt_exception_entry __ex_table_start[], __ex_table_end[];
+
 void rt_sync_fault(void)
 {
     u64 esr;
@@ -156,11 +163,21 @@ void rt_sync_fault(void)
     __asm__ volatile("mrs %0, esr_el1" : "=r"(esr));
     if ((esr >> 26) == 0x07) {
         rt_fp_trap_cur();              /* 站33:陷阱体抽出共用 */
-    } else {
-        /* 站21B:未知 EC 不再静默 wfi 停车(排障全靠猜)——ESR/ELR/
-         * FAR 此刻架构有效,印完即终态停泊(他核照跑,宿主可处决)。 */
-        rt_panic_fault("unhandled sync exception");
+        return;
     }
+    if ((esr >> 26) == 0x25) {
+        const struct rt_exception_entry *entry;
+        u64 elr;
+
+        __asm__ volatile("mrs %0, elr_el1" : "=r"(elr));
+        for (entry = __ex_table_start; entry < __ex_table_end; entry++) {
+            if (entry->fault == elr) {
+                __asm__ volatile("msr elr_el1, %0" :: "r"(entry->fixup));
+                return;
+            }
+        }
+    }
+    rt_panic_fault("unhandled sync exception");
 }
 
 /* 站20:fpdual A/B 同优先级(11/11)+两段精确分割(段间 rt_sleep_ticks(1)

@@ -53,7 +53,7 @@ u64 rt_spin_lock(unsigned long *lk)
 
         __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(lk));
         if (!v) {
-            __asm__ volatile("stxr %w0, %w2, [%1]"
+            __asm__ volatile("stxr %w0, %2, [%1]"
                              : "=&r"(ok) : "r"(lk), "r"(1UL) : "memory");
             if (!ok)
                 return d;

@@ -49,18 +49,27 @@
 #define AS_ATTRIDX_NORM 0UL
 #define AS_AP_BOTH      (1UL << 6)
 #define AS_AP_EL1       (0UL)
+#define AS_AP_RO        (1UL << 7)
 #define AS_SH_INNER     (3UL << 8)
 #define AS_AF           (1UL << 10)
 #define AS_DESC_VALID   (1UL << 0)
+#define AS_PXN          (1UL << 53)
+#define AS_UXN          (1UL << 54)
+#define AS_PAGE_ADDR    0x0000FFFFFFFFF000UL
+#define AS_PAGE_PERMS   (AS_AP_BOTH | AS_AP_RO | AS_PXN | AS_UXN)
+#define AS_LAZY_SHIFT   56
+#define AS_LAZY_MARK    (1UL << 55)
+#define AS_PROT_READ    1u
+#define AS_PROT_WRITE   2u
+#define AS_PROT_EXEC    4u
 #define AS_PAGE_DESC(pa) \
-    ((pa) | 0x3UL | (AS_ATTRIDX_NORM << 2) | AS_AP_BOTH | \
+    ((pa) | 0x3UL | (AS_ATTRIDX_NORM << 2) | AS_PXN | \
      AS_SH_INNER | AS_AF)
 #define AS_BLOCK_EL1_DESC(pa) \
     ((pa) | AS_DESC_VALID | (AS_ATTRIDX_NORM << 2) | AS_AP_EL1 | \
-     AS_SH_INNER | AS_AF)
+     AS_SH_INNER | AS_AF | AS_UXN)
 #define AS_BLOCK_EL1_RO(pa) \
-    ((pa) | AS_DESC_VALID | (AS_ATTRIDX_NORM << 2) | \
-     ((1UL << 7) /* AP[2] 只读 */ | AS_AP_EL1) | AS_SH_INNER | AS_AF)
+    (AS_BLOCK_EL1_DESC(pa) | AS_AP_RO)
 #define AS_TABLE_DESC(pa) ((pa) | 0x3UL)
 
 /* freestanding 无 libc:本地原语(字节循环,对齐不管——量小) */
@@ -89,9 +98,11 @@ static u64 l2_pool[AS_L2_SLOTS][512] __attribute__((aligned(4096)));
 static u32 l2_used;                          /* 16 槽位图 */
 static int  l2_owner[AS_L2_SLOTS];           /* 归属 pid(0=free) */
 static u64 page_pool[AS_POOL_PAGES / 64];    /* 2048 位位图 */
+static unsigned long as_mmap_lock;
 
 extern u64 *rt_mm0_l1_dev;                   /* rt_mm0.c:共享设备表 */
-extern char __user_start[], __user_end[];    /* 链接器:.user 段界 */
+extern u64 *const rt_mm0_l0;
+extern char __user_start[], __user_rw_start[], __user_end[];
 
 static u32 as_alloc_asid(void)
 {
@@ -168,7 +179,7 @@ static int as_pool_owned(u64 pa)
 
 static void as_pool_free_if_owned(u64 desc)
 {
-    u64 pa = desc & ~0xFFFUL;
+    u64 pa = desc & AS_PAGE_ADDR;
 
     if (as_pool_owned(pa)) {
         u64 idx = (pa - AS_POOL_BASE) / AS_PAGE;
@@ -180,20 +191,48 @@ static void as_pool_free_if_owned(u64 desc)
 /* 映一页:VA→PA。许可块=1(.user)/6(mmap)/8(xspace 共享窗,
  * 站36);页池/DTB/内核块非 per-process 表管辖(页池=恒驻
  * EL1 块,内核直接写,不经此路)。 */
-static int as_map_page(struct rt_proc *p, u64 va, u64 pa)
+static u64 *as_pte(struct rt_proc *p, u64 va)
 {
     u32 bi = (u32)((va >> 21) & 511);
     u32 pi = (u32)((va >> 12) & 511);
 
     if (bi != AS_BLK_USER && bi != AS_BLK_MMAP && bi != AS_BLK_XSPACE)
-        return -1;
+        return NULL;
     if (!p->l2[bi]) {
         p->l2[bi] = as_l2_alloc(p->pid);
         if (!p->l2[bi])
-            return -1;
+            return NULL;
         p->l1[bi] = AS_TABLE_DESC((u64)p->l2[bi]);
     }
-    p->l2[bi][pi] = AS_PAGE_DESC(pa);
+    return &p->l2[bi][pi];
+}
+
+static u64 as_page_perms(u32 prot)
+{
+    u64 perms = AS_PXN;
+
+    if (prot)
+        perms |= AS_AP_BOTH;
+    if (!(prot & AS_PROT_WRITE))
+        perms |= AS_AP_RO;
+    if (!(prot & AS_PROT_EXEC))
+        perms |= AS_UXN;
+    return perms;
+}
+
+static u32 as_user_prot(u64 va)
+{
+    return AS_PROT_READ | (va < (u64)__user_rw_start ?
+                          AS_PROT_EXEC : AS_PROT_WRITE);
+}
+
+static int as_map_page(struct rt_proc *p, u64 va, u64 pa, u64 perms)
+{
+    u64 *pte = as_pte(p, va);
+
+    if (!pte)
+        return -1;
+    *pte = AS_PAGE_DESC(pa) | perms;
     return 0;
 }
 
@@ -254,7 +293,7 @@ void rt_as_page_free(u64 pa)
 
 int rt_as_map_user(struct rt_proc *p, u64 va, u64 pa)
 {
-    return as_map_page(p, va, pa);
+    return as_map_page(p, va, pa, as_page_perms(AS_PROT_READ | AS_PROT_WRITE));
 }
 
 int rt_as_declare_shm(struct rt_proc *p, u64 start, u64 end, u32 shm_id)
@@ -284,9 +323,9 @@ void rt_as_shm_clear(struct rt_proc *p, u64 start, u64 end)
 
 static void as_tlb_flush(void)
 {
-    __asm__ volatile("dsb nshst\n\t"
-                     "tlbi vmalle1\n\t"
-                     "dsb nsh\n\t"
+    __asm__ volatile("dsb ishst\n\t"
+                     "tlbi vmalle1is\n\t"
+                     "dsb ish\n\t"
                      "isb" ::: "memory");
 }
 
@@ -301,15 +340,15 @@ static void as_build_tables(struct rt_proc *p)
     p->l0[1] = AS_TABLE_DESC((u64)p->l1);
     p->l1[0] = AS_BLOCK_EL1_DESC(0x40000000UL + 0 * AS_BLOCK);
     for (b = AS_BLK_POOL_LO; b <= AS_BLK_POOL_HI; b++)
-        p->l1[b] = AS_BLOCK_EL1_DESC(0x40000000UL + b * AS_BLOCK);
+        p->l1[b] = AS_BLOCK_EL1_DESC(0x40000000UL + b * AS_BLOCK) | AS_PXN;
     p->l1[AS_BLK_DTB] = AS_BLOCK_EL1_RO(0x40000000UL +
-                                        AS_BLK_DTB * AS_BLOCK);
+                                        AS_BLK_DTB * AS_BLOCK) | AS_PXN;
     /* 站47:跨 VM 服务窗(块 9,EL1-only)——**必须入 per-proc 半区**:
      * 内核 PGD 单侧加块=壳 demo op(per-proc 表+SPSel=0 语境)写窗
      * 落 SP0 同步槽=guest_park 静默驻车站 28 家族(-d int 定谳:
      * ESR 0x25/FAR 0x41200010→0x40013000 park)。EL1-only 面=设备
      * 后端契约(EL0 经 demo op 代访)。 */
-    p->l1[9] = AS_BLOCK_EL1_DESC(0x40000000UL + 9 * AS_BLOCK);
+    p->l1[9] = AS_BLOCK_EL1_DESC(0x40000000UL + 9 * AS_BLOCK) | AS_PXN;
 }
 
 int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
@@ -414,31 +453,58 @@ static struct rt_vma *as_vma_find(struct rt_proc *p, u64 va)
     return NULL;
 }
 
+static int as_fault_page(struct rt_proc *p, const struct rt_vma *v,
+                         u64 va, u64 esr)
+{
+    u64 *pte = as_pte(p, va), pg = va;
+    u32 prot;
+
+    if (!pte)
+        return -1;
+    if (*pte & AS_DESC_VALID)
+        return 0;
+    prot = v->pool ? (u32)(*pte >> AS_LAZY_SHIFT) : as_user_prot(va);
+    if (!prot || ((esr >> 26) == 0x20 && !(prot & AS_PROT_EXEC)) ||
+        ((esr >> 26) == 0x24 && (esr & (1u << 6)) && !(prot & AS_PROT_WRITE)))
+        return -1;
+    if (v->pool) {
+        pg = as_pool_alloc();
+        if (!pg)
+            return -1;
+        as_zero((void *)pg, AS_PAGE);
+    }
+    *pte = AS_PAGE_DESC(pg) | as_page_perms(prot);
+    return 0;
+}
+
 /* 缺页补页:VMA 命中=映射(ID 恒等/页池零填),VMA 外=-1(终态面) */
 int rt_pfault(u64 va, u64 esr)
 {
     struct rt_proc *p = rt_proc_of(rt_cur);
     struct rt_vma *v;
+    u64 daif;
+    int rc = -1;
 
-    (void)esr;
     if (!p)
         return -1;
+    daif = rt_spin_lock(&as_mmap_lock);
     v = as_vma_find(p, va);
-    if (!v)
-        return -1;
     va &= ~(AS_PAGE - 1);
-    if (!v->pool)
-        return as_map_page(p, va, va);      /* identity:VA 即后备 */
-    if (v->pool == 2)                       /* 站36:SHM 按段页索引补映 */
-        return rt_shm_pfault(p, va, v->shm_id);
-    {
-        u64 pg = as_pool_alloc();
+    if (v && v->pool == 2) {
+        u32 shm_id = v->shm_id;
 
-        if (!pg)
-            return -1;
-        as_zero((void *)pg, AS_PAGE);       /* ANON 零填;页池恒驻 */
-        return as_map_page(p, va, pg);
+        rt_spin_unlock(&as_mmap_lock, daif);
+        rc = rt_shm_pfault(p, va, shm_id);
+        if (rc == 0)
+            as_tlb_flush();
+        return rc;
     }
+    if (v)
+        rc = as_fault_page(p, v, va, esr);
+    if (rc == 0)
+        as_tlb_flush();
+    rt_spin_unlock(&as_mmap_lock, daif);
+    return rc;
 }
 
 /* boot:进程 1=壳(identity 申报+eager 预映——首指令前无缺页悬念) */
@@ -453,7 +519,7 @@ void rt_proc_boot_shell(rt_task_t *shell)
     p->state = RT_PROC_RUN;
     rt_as_declare(p, (u64)__user_start & ~(AS_PAGE - 1), end);
     for (va = (u64)__user_start & ~(AS_PAGE - 1); va < end; va += AS_PAGE)
-        if (as_map_page(p, va, va) < 0)
+        if (as_map_page(p, va, va, as_page_perms(as_user_prot(va))) < 0)
             rt_panic("proc: shell map fail", 0);
     shell->proc = p;
     shell->ttbr = rt_proc_ttbr(p);
@@ -525,15 +591,25 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
             u64 desc = parent->l2[bi][pi];
             u64 sva, pg;
 
-            if (!(desc & 1UL))
+            if (!desc)
                 continue;
-            sva = ((u64)bi << 21) + ((u64)pi << 12);
+            sva = 0x40000000UL + ((u64)bi << 21) + ((u64)pi << 12);
+            if (!(desc & AS_DESC_VALID)) {
+                u64 *pte = as_pte(child, sva);
+
+                if (!pte)
+                    return -1;
+                *pte = desc;
+                continue;
+            }
             pg = as_pool_alloc();
             if (!pg)
                 return -1;
-            as_copy((void *)pg, (void *)(desc & ~0xFFFUL), AS_PAGE);
-            if (as_map_page(child, sva, pg) < 0)
+            as_copy((void *)pg, (void *)(desc & AS_PAGE_ADDR), AS_PAGE);
+            if (as_map_page(child, sva, pg, desc & AS_PAGE_PERMS) < 0) {
+                as_pool_free_if_owned(pg);
                 return -1;
+            }
         }
     }
     return 0;
@@ -543,8 +619,10 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
  * mmap 返回的段首/长精确匹配——部分解映射不做,诚实拒绝)。 */
 int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
 {
-    u32 i, bi, pi;
+    u32 i;
     u64 end = start + len;
+    u64 daif = rt_spin_lock(&as_mmap_lock);
+    int rc = -1;
 
     for (i = 0; i < p->nvma; i++) {
         if (p->vma[i].pool == 2)            /* 站36:SHM VMA 不走 munmap
@@ -553,19 +631,21 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
                                              * shm_detach) */
             continue;
         if (p->vma[i].start == start && p->vma[i].end == end) {
-            for (bi = 0; bi < 8; bi++) {
-                if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
-                    continue;
-                if (!p->l2[bi])
-                    continue;
-                for (pi = 0; pi < 512; pi++) {
-                    u64 va = ((u64)bi << 21) + ((u64)pi << 12);
+            for (u64 va = start; va < end; va += AS_PAGE) {
+                u32 bi = (u32)((va >> 21) & 511);
+                u32 pi = (u32)((va >> 12) & 511);
 
-                    if (va >= start && va < end &&
-                        (p->l2[bi][pi] & 1UL)) {
-                        as_pool_free_if_owned(p->l2[bi][pi]);
-                        p->l2[bi][pi] = 0;
-                    }
+                if (p->l2[bi])
+                    p->l2[bi][pi] &= AS_PAGE_ADDR;
+            }
+            as_tlb_flush();
+            for (u64 va = start; va < end; va += AS_PAGE) {
+                u32 bi = (u32)((va >> 21) & 511);
+                u32 pi = (u32)((va >> 12) & 511);
+
+                if (p->l2[bi]) {
+                    as_pool_free_if_owned(p->l2[bi][pi]);
+                    p->l2[bi][pi] = 0;
                 }
             }
             /* VMA 摘除(尾移法,nvma 减一)。站45:pool==1 声明窗
@@ -576,16 +656,15 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
             for (; i + 1 < p->nvma; i++)
                 p->vma[i] = p->vma[i + 1];
             p->nvma--;
-            as_tlb_flush();
-            return 0;
+            rc = 0;
+            break;
         }
     }
-    return -1;
+    rt_spin_unlock(&as_mmap_lock, daif);
+    return rc;
 }
 
-/* mmap(ANON):VA(块 6)自游标派段,VMA 登记,页 lazy——首访缺页
- * 零填(prot/flags v0 不分档:RW anon)。返回段首,满窗 -ENOMEM
- * 由调用侧转 errno。 */
+/* 匿名页首访零填；无效 PTE 保存该页的初始权限。 */
 /* 站33:hint 撞既有 VMA 判(loader 段定位的防御面) */
 static int as_vma_hits(struct rt_proc *p, u64 s, u64 e)
 {
@@ -597,31 +676,131 @@ static int as_vma_hits(struct rt_proc *p, u64 s, u64 e)
     return 0;
 }
 
-u64 rt_as_mmap(struct rt_proc *p, u64 hint, u64 len)
+u64 rt_as_mmap_prot(struct rt_proc *p, u64 hint, u64 len, u32 prot)
 {
-    u64 va, end;
+    u64 va, end, *pte, daif, result = 0;
 
-    len = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
-    if (!len)
+    if (!len || len > AS_MMAP_END - AS_MMAP_BASE)
         return 0;
+    len = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
+    daif = rt_spin_lock(&as_mmap_lock);
     /* 站33:hint 尊重(loader 段定位契约)——窗内+页对齐+不撞
      * 既有 VMA 即落 hint;否则游标分配(musl mmap(NULL,...) 与
      * 老调用面零感)。游标恒越过 hint 段尾防回头重叠。 */
-    if (hint >= AS_MMAP_BASE && (hint & (AS_PAGE - 1)) == 0 &&
-        hint + len <= AS_MMAP_END && !as_vma_hits(p, hint, hint + len)) {
+    if (hint >= AS_MMAP_BASE && hint <= AS_MMAP_END - len &&
+        (hint & (AS_PAGE - 1)) == 0 && !as_vma_hits(p, hint, hint + len)) {
         va = hint;
         end = va + len;
     } else {
         if (p->mmap_next + len > AS_MMAP_END)
-            return 0;
+            goto out;
         va = p->mmap_next;
         end = va + len;
     }
-    if (as_declare_pool(p, va, end) < 0)
-        return 0;
+    pte = as_pte(p, va);
+    if (!pte || as_declare_pool(p, va, end) < 0)
+        goto out;
+    for (u64 a = va; a < end; a += AS_PAGE)
+        *pte++ = AS_LAZY_MARK | ((u64)prot << AS_LAZY_SHIFT);
     if (p->mmap_next < end)
         p->mmap_next = end;
-    return va;
+    result = va;
+out:
+    rt_spin_unlock(&as_mmap_lock, daif);
+    return result;
+}
+
+u64 rt_as_mmap(struct rt_proc *p, u64 hint, u64 len)
+{
+    return rt_as_mmap_prot(p, hint, len, AS_PROT_READ | AS_PROT_WRITE);
+}
+
+static void as_sync_icache(u64 start, u64 end)
+{
+    u64 ctr, stride;
+
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    stride = 4UL << ((ctr >> 16) & 15);
+    for (u64 a = start; a < end; a += stride)
+        __asm__ volatile("dc cvau, %0" :: "r"(a) : "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
+    stride = 4UL << (ctr & 15);
+    for (u64 a = start; a < end; a += stride)
+        __asm__ volatile("ic ivau, %0" :: "r"(a) : "memory");
+    __asm__ volatile("dsb ish\n\tisb" ::: "memory");
+}
+
+int rt_as_mprotect(struct rt_proc *p, u64 start, u64 len, u32 prot)
+{
+    struct rt_vma *v;
+    u64 *pte, end, daif, perms = as_page_perms(prot);
+    int rc = -1, revoked = 0;
+
+    if (!len || (start & (AS_PAGE - 1)) || start < AS_MMAP_BASE ||
+        start >= AS_MMAP_END || len > AS_MMAP_END - start)
+        return -1;
+    end = start + ((len + AS_PAGE - 1) & ~(AS_PAGE - 1));
+    daif = rt_spin_lock(&as_mmap_lock);
+    v = as_vma_find(p, start);
+    if (!v || v->pool != 1 || end > v->end)
+        goto out;
+    pte = as_pte(p, start);
+    if (!pte)
+        goto out;
+    /* 先撤销旧的 W 或 X，再广播失效，防止不同核同时保有 W 与 X。 */
+    for (u64 *entry = pte; entry < pte + (end - start) / AS_PAGE; entry++) {
+        if ((*entry & AS_DESC_VALID) &&
+            (((prot & AS_PROT_EXEC) && !(*entry & AS_AP_RO)) ||
+             ((prot & AS_PROT_WRITE) && !(*entry & AS_UXN)))) {
+            *entry |= AS_AP_RO | AS_UXN;
+            revoked = 1;
+        }
+    }
+    if (revoked)
+        as_tlb_flush();
+    for (u64 va = start; va < end; va += AS_PAGE, pte++) {
+        if (!(*pte & AS_DESC_VALID)) {
+            *pte = AS_LAZY_MARK | ((u64)prot << AS_LAZY_SHIFT);
+            continue;
+        }
+        if ((prot & AS_PROT_EXEC) && (*pte & AS_UXN))
+            as_sync_icache(va, va + AS_PAGE);
+        *pte = (*pte & ~AS_PAGE_PERMS) | perms;
+    }
+    as_tlb_flush();
+    rc = 0;
+out:
+    rt_spin_unlock(&as_mmap_lock, daif);
+    return rc;
+}
+
+int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot)
+{
+    const u64 *kernel = (const u64 *)(rt_mm0_l0[1] & AS_PAGE_ADDR);
+    const u64 nx = AS_DESC_VALID | AS_PXN | AS_UXN;
+    const u64 rx = AS_DESC_VALID | AS_PXN | AS_AP_BOTH | AS_AP_RO;
+    const u64 rw = AS_DESC_VALID | AS_PXN | AS_UXN | AS_AP_BOTH;
+    const u64 expected = (prot & AS_PROT_EXEC) ? rx : rw;
+    const u32 el1_blocks[] = {2, 3, 4, 5, AS_BLK_DTB, 9};
+    u32 pi = (u32)((va >> 12) & 511);
+    u64 mask = AS_PAGE_PERMS | AS_DESC_VALID;
+    u64 *user = p->l2[AS_BLK_USER], *mmap = p->l2[AS_BLK_MMAP];
+    u32 data = (u32)(((u64)__user_rw_start >> 12) & 511);
+
+    if (va < AS_MMAP_BASE || va >= AS_MMAP_END || !user || !mmap ||
+        (mmap[pi] & mask) != expected ||
+        (user[0] & mask) != rx || (user[data] & mask) != rw)
+        return -1;
+    for (u32 i = 0; i < sizeof(el1_blocks) / sizeof(el1_blocks[0]); i++) {
+        u32 b = el1_blocks[i];
+
+        u64 expected_block = nx | (b == AS_BLK_DTB ? AS_AP_RO : 0);
+
+        if ((kernel[b] & mask) != expected_block ||
+            (p->l1[b] & mask) != expected_block)
+            return -1;
+    }
+    return 0;
 }
 
 /* wait4 后端:按 pid 找 ZOMBIE(带 exit_code 出参);收尸=槽全回收
@@ -694,9 +873,10 @@ void rt_proc_exit(struct rt_proc *p, int code)
     p->exit_code = code;
     p->state = RT_PROC_ZOMBIE;
     rt_mpart_exit_all(p);         /* 站45:声明窗全退(fork 承继同律) */
-    as_free_asid(p->asid);
-    p->asid = 0;
     rt_shm_exit(p);
+    p->l1[AS_BLK_USER] = 0;
+    p->l1[AS_BLK_MMAP] = 0;
+    as_tlb_flush();
     for (bi = 0; bi < 8; bi++) {
         if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
             continue;
@@ -708,10 +888,10 @@ void rt_proc_exit(struct rt_proc *p, int code)
             p->l2[bi][pi] = 0;
         }
         p->l2[bi] = NULL;
-        p->l1[bi] = 0;
     }
     as_l2_free(p);
-    as_tlb_flush();
+    as_free_asid(p->asid);
+    p->asid = 0;
 }
 
 /* ---- syscall 面(rt_syscall.c 调) ---- */
