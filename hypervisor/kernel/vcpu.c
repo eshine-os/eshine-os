@@ -31,7 +31,7 @@ u64 excp_stacks[4][512] __attribute__((aligned(16)));   /* 站20 扩四核 */
 #define HCR_GUEST 0x80002031UL
 
 /* 站53:MDCR_EL2(guest 进场)——TDA(bit9:外部 debug 寄存器陷阱,
- * MDSCR_EL1 含)。注意:**参考实现头标 TPM=bit0/TPMCR=bit1 与 HPMN[4:0]
+ * MDSCR_EL1 含)。注意:MDCR_EL2.TPM/TPMCR 与 HPMN[4:0]
  * 撞位(实证:0x203 写入把 HPMN 改 3=QEMU 客进程挂死毒源,TPM 陷阱
  * 亦零生效)**——TPM 位号按 HPMN[4:0] 记档存疑,真板弧重核;TDA=9
  * 与 ARM ARM 一致,QEMU TCG 不实现陷阱 enforcement(插桩实证零

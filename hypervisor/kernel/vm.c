@@ -20,7 +20,7 @@ static struct eshine_vm vm_table[ESHINE_MAX_VMS];
 static u8 xvm_acl[ESHINE_MAX_VMS] = { 1, 1, 0 };
 
 /* 站55:PSCI SYSTEM_RESET 复位旗(泵出口消费:teardown 后重建+重启)
- * + per-VM 配额会计(泵量子计数;实时配额调度 BUDGET/USED 白描的会计面) */
+ * + per-VM 配额会计(泵量子计数;实时配额调度 BUDGET/USED 会计面) */
 static u8 vm_reset_req[ESHINE_MAX_VMS];
 static u64 vm_quanta[ESHINE_MAX_VMS];
 static u64 vm_preempts[ESHINE_MAX_VMS];   /* 站56:per-VM 抢占会计 */
@@ -174,8 +174,7 @@ int vm_create(u32 id)
          * xvmacl 命令运行时开关,条目级 stage-2 改表+TLBI)
          * @IPA 0x41200000(块 9)→PA 0x52000000(三客 RAM 之外
          * 空档,spec §3 定谳);配置权唯一属宿主=安全面所在。
-         * 参考实现 xspace 全局窗白描的跨 VM 形;零拷(VM_SET 单拷
-         * 的优记档)。 */
+         * 固定共享物理窗的跨 VM 映射;零拷贝共享。 */
         vm->mem[1].ipa  = 0x41200000UL;
         vm->mem[1].pa   = 0x52000000UL;
         vm->mem[1].size = 0x200000UL;

@@ -2,19 +2,19 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十:三段消息 IPC(Send-Recv-Reply)——参考实现 同步队列件 机器
- * 的站内尺度收编(机制参考零拷贝):通道(到达面=站 17 信号量的
+/* 站三十:三段消息 IPC(Send-Recv-Reply)——微内核同步消息传递
+ * 机制的自实现:通道(到达面=站 17 信号量的
  * 阻塞/超时机器)+coid 连接实体+引用计数(六差距①)+优先级序到达
  * 队列+优先级传播(六差距②,发送者阻塞→提权阻塞中的接收者,
- * QNX adjust_priority 镜像;还原锚=base_prio,与站 18B PI 同律)+
+ * 发送者优先级继承;还原锚=base_prio,与站 18B PI 同律)+
  * abort 超时面(未收走=直接撤+ETIMEDOUT;已收走=递 UNBLOCK 脉冲
- * 予服务器,QNX unblock 镜像;CHF_UNBLOCK 门控=六差距③ flags 体系
+ * 予服务器,UNBLOCK 通知脉冲;CHF_UNBLOCK 门控=通道 flags 体系
  * 之首面)+命名登记(六差距④:层级路径分段比较;真层级树=站 31)
  * +脉冲(8B code+value 异步不阻塞,rcvid=0;系统码负/用户码≥0)。
  *
  * v0 中继与边界(诚实入档):消息 ≤64B 走内核槽中继——每拷贝都
- * 发生在对应进程的 SVC 语境,零跨址空间 VA 访问;参考实现长消息映射
- * /fast 寄存器路/VM_SET 单拷窗(六差距⑥)=跨址空间/跨 VM 面,
+ * 发生在对应进程的 SVC 语境,零跨址空间 VA 访问;长消息映射
+ * /fast 寄存器路径/单拷贝共享窗=跨址空间/跨 VM 优化面,
  * 站 31(用户态 server)/跨 VM 站后议;iov 同理。事件绑定族
  * (六差距⑤)的 v0 面=msg_pulse(coid) 即 SIGEV_PULSE 形,
  * ionotify/扩展位后议。 */
@@ -24,7 +24,7 @@ static struct rt_conn conns[RT_CONN_MAX];
 static struct rt_msg  msgs[RT_MSGSLOT_MAX];
 static struct rt_name names[RT_NAME_MAX];
 
-/* 站37:长槽池——>64B 消息拷入内核缓冲(参考实现 "≤1024B 短消息
+/* 站37:长槽池——>64B 消息拷入内核缓冲("≤1024B 短消息
  * 拷缓冲"形状;>1024B 映射形=后弧)。生命周期=消息本尊:归还
  * 三口即所有 used=0 位(sender 正常醒/abort 未收走直接撤/reply
  * 见 aborted 静默收尾)——拷槽进/槽出,MsgRead 镜像收后按偏移
@@ -156,7 +156,7 @@ int rt_msg_conn_ref(int coid)
 static int name_cmp(const char *a, const char *b)
 {
     /* 分段比较:逐 segment 精确匹配,杜绝前缀误中("/ipc/dem" 不中
-     * "/ipc/demo");参考实现全平表线性 strcmp 的层级化修正在此。 */
+     * "/ipc/demo");相较平表线性 strcmp 的层级化路由修正在此。 */
     while (*a == *b) {
         if (*a == '\0')
             return 0;
@@ -253,7 +253,7 @@ int rt_msg_name_prefix_open(const char *path)
     }
 }
 
-/* ---- 到达队列:优先级序插(低值高优先,参考实现发送优先级链) ---- */
+/* ---- 到达队列:优先级序插(低值高优先,按发送者优先级排队) ---- */
 
 static void q_insert(struct rt_chan *ch, struct rt_msg *m)
 {
@@ -298,7 +298,7 @@ static void boost_receiver(struct rt_chan *ch, u32 sprio)
 {
     rt_task_t *r = ch->msgs.wq_head;
 
-    /* 接收者阻塞在到达面:QNX adjust_priority 镜像——客户端阻塞
+    /* 接收者阻塞在到达面:接收端优先级继承——客户端阻塞
      * 即服务器应提速服务;还原锚=base_prio(站 18B PI 同律,reply
      * 出口还原;PI 互斥叠加交互=v0 简化记档) */
     if (r && r->prio > sprio)
@@ -379,7 +379,7 @@ long rt_msg_send(int coid, const void *sbuf, u32 slen,
     q_insert(ch, m);
     boost_receiver(ch, rt_cur->prio);
     rt_sem_give(&ch->msgs);
-    /* 等回执:REPLY 给回执;超时=abort 面(参考实现镜像:未收走直接
+    /* 等回执:REPLY 给回执;超时=abort 面(阻塞等待取消:未收走直接
      * 撤返 ETIMEDOUT;已收走递 UNBLOCK 脉冲予服务器,发送者先走) */
     r = rt_sem_take_to(&m->reply_sem, ticks);
     if (r != 0) {
@@ -413,7 +413,7 @@ long rt_msg_send(int coid, const void *sbuf, u32 slen,
         /* 槽由服务器的 REPLY 收尾(aborted 路径)释放 */
         return -110;
     }
-    /* 回执到:拷回复+status 即返回值(参考实现 REPLY 语义),槽自释 */
+    /* 回执到:拷回复+status 即返回值(REPLY 完成语义),槽自释 */
     if (rlen && m->rlen) {
         u32 n = rlen < m->rlen ? rlen : m->rlen;
 
@@ -501,7 +501,7 @@ long rt_msg_reply(int chid, u64 rcvid, const void *rbuf, u32 rlen,
     return 0;
 }
 
-/* 站37:MsgRead 镜像(参考实现 MsgRead/MsgWrite 形)——接收者收后
+/* 站37:MsgRead 接口(分段读取长消息载荷)——接收者收后
  * (RECEIVED 持有窗)按偏移再读所持消息:长消息延迟访问的内核
  * 面,重复读不重拷(缓冲在槽)。接收者 mm 活跃,copy 直达。 */
 long rt_msg_read(int chid, u64 rcvid, u64 off, void *buf, u32 len)
@@ -575,7 +575,7 @@ void rt_msg_long_server(void *arg)
 
 /* ---- 旧 demo 体 ----
  * 三案:ipc=三段全链+优先级传播实证;pulse=异步脉冲 5 连发;
- * abort=发送者超时先走+UNBLOCK 脉冲(QNX unblock 镜像)。 */
+ * abort=发送者超时先走+UNBLOCK 脉冲(服务端解阻塞通知)。 */
 
 static long srv_recv1(int chid, char *buf,
                       struct rt_recvinfo *ri, u64 ticks)

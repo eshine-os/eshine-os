@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Julian Chu */
-/* QEMU virt UART0, 轮询模型(基准对齐: 与参考实现同款外设选择) */
+/* QEMU virt UART0, 轮询模型(PL011 公开规范) */
 #include "drivers/include/pl011.h"
 
 #define UART0_BASE      0x09000000UL

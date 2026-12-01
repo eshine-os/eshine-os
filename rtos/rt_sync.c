@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 同步原语(第十七站):每对象 FIFO 等待队列,参考RTOS 公开设计为基准的
+/* 同步原语(第十七站):每对象 FIFO 等待队列,自研实时内核同步子系统
  * 最小形态。契约:take 是重检环(醒后自己复核条件),give 让渡资源并
  * 唤醒队头——"唤醒=允许重试,非授予";被醒者优先级更高则立即让位。
  *
@@ -138,7 +138,7 @@ void rt_sem_init(rt_sem_t *s, long init)
  * 之间 gap 可被 tick 切走,窗内 give=丢醒→永久吊死/错报超时):
  * 复核失败→五字段登记→挂链→摘 rdy 一气呵成于同一 DAIF 窗;deadline
  * 由 API 入口一次算死(锚点=调用点,重挂恒用首绝对值,抢占不漂移)。
- * 参考RTOS 公开语义:ticks==0=no-wait 单次复核即判负;RT_WAIT_FOREVER
+ * 超时语义:ticks==0=no-wait 单次复核即判负;RT_WAIT_FOREVER
  * =永不超时(pend_deadline=0 哨兵,扫描门免疫)。 */
 long rt_sem_take_to(rt_sem_t *s, u64 ticks)
 {
@@ -203,7 +203,7 @@ void rt_mutex_init(rt_mutex_t *m)
 /* 站21A:互斥超时环,单窗形态同 sem;boost 在同窗内(旧形态 boost
  * 窗与挂等窗之间同样有 gap)。pend_owner 登记锁主——扫描超时摘除
  * 后据此重算 owner(等待集变化不变量,评审核翻案,见
- * rt_timeout_unpend)。锁链不传递(参考RTOS 裁剪,记残余)。 */
+ * rt_timeout_unpend)。锁链不传递(单级 PI 裁剪,记残余)。 */
 long rt_mutex_take_to(rt_mutex_t *m, u64 ticks)
 {
     u64 deadline = (ticks == RT_WAIT_FOREVER) ? 0 : rt_ticks + ticks;

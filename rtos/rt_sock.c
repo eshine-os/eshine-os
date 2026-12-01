@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站五十七:AF_UNIX socket 服务(参考实现 unix_sock 白描的站内形,
+/* 站五十七:AF_UNIX socket 服务(流式/数据报 IPC 套接字实现,
  * 批次 C 首站)。socksrv=第九个内核服务器任务(own channel+挂名
  * /dev/sock 元名);fd 三元组 {coid, ocb} 骑站 31 wire 面:
  * READ=recv/READ 面,WRITE=send/WRITE 面(数据面零新 op);控制面

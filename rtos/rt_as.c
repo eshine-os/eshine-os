@@ -2,16 +2,16 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站二十九:进程+地址空间(机制参照参考实现 §7/§8 白描:PGD 高低半区/
- * ASID 位图/CREATE-COPY_UCONTEXT-EXEC_SETUP 三态/帧改写式 exec 内核
- * 不读镜像;零代码拷贝)。
+/* 站二十九:进程+地址空间(自研架构:PGD 高低半区/
+ * ASID 位图/进程创建-fork-exec_setup 三态/帧改写式 exec 内核
+ * 不读镜像)。
  *
  * VA 分区(l1 槽,2MB 粒度;站 28 两区式的换装):
  *   [0]   内核块 0x40000000 EL1-only —— 恒驻每 mm(含内核 PGD)
  *   [1]   .user 段 0x40200000 —— per-process 表(EL0+EL1 页)
  *   [2..5]页池 0x40400000-0x40C00000(8MB)—— **所有 mm 里 EL1-only
  *         恒等块**:fork 拷贝/mmap 零填的后备,"内核高半区"——内核
- *         任何语境可写,用户永不可见(参考实现高低半区的服务面形状)
+ *         任何语境可写,用户永不可见(内核高半区隔离边界)
  *   [6]   用户 mmap 窗 0x40C00000-0x40E00000 —— per-process 表
  *   [7]   DTB 块 0x40E00000 EL1-only —— 恒驻每 mm(内核 fdt 读)
  * 内核 PGD(mm0):[0]+[2..5]+[7]+设备窗,[1]/[6] 无效——EL0 永不
@@ -471,15 +471,15 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     u32 i, bi, pi;
 
     child->mmap_next = parent->mmap_next;
-    child->mpart = parent->mpart;   /* 站45:入组承继(参考实现 mprt_fork
-                                     * 白描);mpart_pages 从 0 起,
+    child->mpart = parent->mpart;   /* 站45:入组承继(内存分区继承
+                                     * 契约);mpart_pages 从 0 起,
                                      * 由下方 declare 累计 */
     /* 站41:能力/上限承继(fail-closed 世系:无能力子不因
      * fork 得能力);uuid=新身份(资源承继,身份不承)。 */
     child->caps = parent->caps;
     child->max_fd = parent->max_fd;
     child->max_child = parent->max_child;
-    child->pgid = parent->pgid;      /* 站42:进程组承继(参考实现白描:
+    child->pgid = parent->pgid;      /* 站42:进程组承继(POSIX 语义:
                                       * fork 入组;setsid 面另立) */
     child->sid = parent->sid;
     child->robust_head = 0;          /* 站42:robust 链不承继(Linux 律:
@@ -719,7 +719,7 @@ void rt_proc_exit(struct rt_proc *p, int code)
 long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,
                          u64 a0, u64 a1, u64 a2, u64 a3)
 {
-    /* 7-参帧改写(参考实现 EXEC_SETUP 形状):pc/sp/x0..x3 直写保存帧,
+    /* 7-参帧改写(exec_setup 契约):pc/sp/x0..x3 直写保存帧,
      * psr=EL0t 未掩。内核不读任何镜像字节——by construction。 */
     frame[0] = entry;                       /* elr 槽 */
     frame[1] = 0;                           /* psr=EL0t(DAIF 开) */

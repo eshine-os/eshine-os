@@ -4,7 +4,7 @@
  * eshine_log.h — eshine 统一日志契约(hypervisor/rtos 双树共享)
  *
  * 形态:共享核心(common/eshine_log_core.c:契约/格式/过滤)+各侧
- * 自实现后端钩子(方案 A,参考实现 log/ 机制白描)。冻结 ABI:级别枚举值/
+ * 自实现后端钩子(方案 A,模块化日志架构)。冻结 ABI:级别枚举值/
  * eshine_log_module_t 布局/后端钩子签名。调用点宏级别检查内联,低于
  * 阈值零参数求值零函数调用;源位置 __FILE__/__LINE__/__func__ 恒捕获。
  * 类型=纯内建(两侧树各有 u64 typedef,契约头不依赖不冲突)。
@@ -74,7 +74,7 @@ void log_emit_panic_char(char c);
 int  log_vsnprintf(char *buf, unsigned int sz, const char *fmt, __builtin_va_list ap);
 
 /* ring 存储(弱默认=raw 直写;后端 override 为加锁窗内调 raw——
- * 4 CPU 多写者下环完整性由后端锁负责,参考实现单写者假设不成立) */
+ * 4 CPU 多写者下环完整性由后端锁负责,不可做单写者假设) */
 void log_ring_store(const char *buf, unsigned int len, unsigned int level,
                     const char *mod, unsigned long long ts_us);
 void eshine_log_ring_raw(const char *buf, unsigned int len);

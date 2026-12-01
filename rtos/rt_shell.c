@@ -10,7 +10,7 @@
  *     sys_read(ES_NR_read,阻塞取 1 字节,内核侧复用站 17
  *     rt_block_rx 的 DAIF 窗+RT_RX_BIT 机器=站 24 输入⇒runnable
  *     不变量在新链原样成立);
- *   - yield/host/exit 走 sys_hvc(参考实现 超管调用 同
+ *   - yield/host/exit 走 sys_hvc(hypercall 通道同
  *     位:用户态 HVC 不可达,内核代理);
  *   - 其余命令走 sys_demo 蹦床(内核语境跑既有体,80 门判据
  *     逐字节不变;30+ 各面 syscall 化后逐批迁本侧);
@@ -212,7 +212,7 @@ static void cmd_forkdemo(void)
 {
     long r = sys0(ES_NR_fork);
 
-    if (r == (long)RT_FORK_MAGIC) {        /* COPY_UCONTEXT 子支 */
+    if (r == (long)RT_FORK_MAGIC) {        /* fork 子进程分支 */
         sys_puts("fork: child alive\n");
         sys1(ES_NR_exit, 42);              /* 进程退场,noreturn */
     }
@@ -414,7 +414,7 @@ static void cmd_futexdemo(void)
 /* handler:在子进程自身用户上下文执行(投递帧手术),末尾显式
  * rt_sigreturn——svc 不归:内核整帧回拷,eret 直落回打断点。 */
 static u32 sig_word;   /* 站44:文件域上提(handler 要戳;子承
-                          * .user 页拷同 VA,COPY_UCONTEXT 律) */
+                          * .user 页拷同 VA,eager fork 律) */
 
 static void sig_handler(long sig)
 {
@@ -440,7 +440,7 @@ static void cmd_sigdemo(void)
     sig_ts.sec = 10;
     sig_ts.nsec = 0;
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {   /* COPY_UCONTEXT 子支(站 29
+    if (pid == (long)RT_FORK_MAGIC) {   /* fork 子进程分支(站 29
                                          * 契约:子返魔数非 0——首版
                                          * 写 pid==0 子落穿父路径,
                                          * 魔数当 pid 永挂,冒烟定谳) */
@@ -473,7 +473,7 @@ static void cmd_sigdemo(void)
 
 /* ---- 站36:shm+xspace 客户端——共享段四面+固定窗+fork 共享律。
  * shmdemo:fork 共享判别器(子写同 VA,父读回=eager 拷会把子
- * 写私有化,父读 0=FAIL);msgsegdemo:VM_SET 单拷脸(1KB 载荷
+ * 写私有化,父读 0=FAIL);msgsegdemo:共享窗单拷贝面(1KB 载荷
  * 走共享窗=一拷,脉冲 8B 只带段引用,父 attach 后原地零拷读)。 */
 static void cmd_shmdemo(void)
 {
@@ -723,7 +723,7 @@ static void cmd_sigqdemo(void)
                       : "sigq: poll FAIL\n");
 }
 
-/* ---- 站37:posix_queue 弧客户端——mqueue 优先级/pipe 字节流
+/* ---- 站37:IPC 扩展客户端——mqueue 优先级/pipe 字节流
  * /长消息+MsgRead 镜像。 */
 static void cmd_mqdemo(void)
 {
@@ -820,7 +820,7 @@ static void cmd_longdemo(void)
     sys1(ES_NR_conn_detach, coid);
 }
 
-/* ---- 站33:用户态 loader(参考实现 "loader 在用户态"机制;内核零镜像
+/* ---- 站33:用户态 loader("loader 在用户态"架构;内核零镜像
  * 字节红线保全)——`run <path>`:fork->子全用户态装 ELF(fd=通道
  * 三元组读 ramfs)hint-mmap 段+拷->栈块(argc/argv/envp/auxv)
  * ->exec_setup 七参帧改写;父 wait4 收 code。musl 零 patch:号面
@@ -1078,7 +1078,7 @@ static long spawn_exec(const char *path, int argc, char *const *argv)
 {
     long pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC)   /* COPY_UCONTEXT 子支 */
+    if (pid == (long)RT_FORK_MAGIC)   /* fork 子进程分支 */
         ux_exec(path, argc, argv);      /* 不归(或失败退场) */
     return pid;
 }
@@ -1302,7 +1302,7 @@ next:
     sys_puts("init: inittab processed\n");
 }
 
-/* ---- 站51:driver_manager 治理面 v0(参考实现白描:JSON 服务清单+有序
+/* ---- 站51:driver_manager 治理面 v0(JSON 服务清单+有序
  * 拉起+就绪门+waitpid 监控+重启上限;RPC 注册面 v0 不立)。
  * 域=inittab 基流之外的服务域(inittab 判据行是门锚,不动)。
  * 最小 JSON 行走器=schema 约束(清单由仓内配方生成:平对象,值=串/
@@ -1685,7 +1685,7 @@ static void cmd_fddemo(void)
     fd_dump("/etc/version", "fddemo: version ");
 }
 
-/* ---- 站四十一:CAPR 四 demo(参考实现五面最小站内形) ---- */
+/* ---- 站四十一:CAPR 四 demo(能力框架最小验证面) ---- */
 
 static void cmd_capdemo(void)
 {
@@ -1790,7 +1790,7 @@ static void cmd_uiddemo(void)
     sys_puts("uiddemo: done\n");
 }
 
-/* ---- 站四十二:syscall 面补全 demo(参考实现终审计补齐弧) ---- */
+/* ---- 站四十二:syscall 面补全 demo(系统调用收口验证) ---- */
 
 static void cmd_scheddemo(void)
 {

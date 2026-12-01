@@ -66,7 +66,7 @@ u64  virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_irq_ready(const struct eshine_vm *vm);
 
 /* ---- 站五十八:virtio-net(设备 id 1;OASIS virtio 1.1 spec clean-room,
- * 唯一合法参照——参考实现的 virtio-net 组件 连行为参考也不进,权属红线)。
+ * 唯一参照为 OASIS VirtIO 公开规范)。
  * 消费者=vm2 Linux virtio_net(设备级判据:驱动绑定+帧收发);
  * 后端=回环(TX 帧入设备即回灌 guest 预投的 RX 缓冲)——无栈先设备级
  * (路线 spec 诚实形),宿主侧网络弧=后弧记边界。 ---- */

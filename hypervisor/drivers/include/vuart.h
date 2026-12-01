@@ -12,7 +12,7 @@
  * (CR/IBRD/FBRD/LCR_H/IFLS/DMACR 存储回读)+ CR 真语义
  * (DR 写要 UARTEN|TXE,RX 中断要 UARTEN|RXE)。
  * guest 的 UART IPA 撤出 stage-2 映射,访问 data abort 陷阱化,
- * 由 kernel/mmio.c 按 IPA 窗口分发到本模型——参考实现 vuart 的真相版。
+ * 由 kernel/mmio.c 按 IPA 窗口分发到本模型。
  * 波特率不仿真(无时钟即无时序);错误位/流控/DMA 无消费者不建。 */
 
 #define VUART_RX_SIZE 64UL    /* host->guest 输入环(人类敲键 << 64B) */

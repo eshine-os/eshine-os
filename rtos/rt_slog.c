@@ -3,19 +3,19 @@
 #include "rtos.h"
 #include "eshine_log.h"
 
-/* 站四十:slogd——第七个 resmgr 服务器(服务收编段)。参考实现机制
- * 白描:系统日志服务=环形缓冲+级别策略+消费面。站内形状:fd 面
+/* 站四十:slogd——第七个 resmgr 服务器(服务收编段)。架构设计:
+ * 系统日志服务=环形缓冲+级别策略+消费面。站内形状:fd 面
  * ——WRITE=入环(data[0]=级别,data[1..]=文本),READ=环倾倒
  * (ocb.off=环位,一次一行);策略:warn 及以上控制台回显
  * (tty 面 v0 走 rt_puts=内核语境串口)。
  *
- * 站五十:持久化+klog 双源+轮转+logctrl(参考实现 slog/log_file.c
- * 机制白描的站内形)。slogsrv 以 resmgr 客户端身份走消息面写
+ * 站五十:持久化+klog 双源+轮转+logctrl(持久化日志文件与轮转
+ * 设计)。slogsrv 以 resmgr 客户端身份走消息面写
  * /var/log(服务器互为客户端=微内核正道,零内部 API 泄漏):
  * 双世代交替命名轮转(slog/slog.1,rotate=unlink 对侧+create
  * 对侧=零拷贝);klog=内核 elog 环(站 49)增量收割入卷,'S '前缀
  * =用户 slog 面(双源同卷);recv 1s 超时醒=周期 flush+用户写
- * piggyback flush(参考实现水位 flush 的站内形)。 */
+ * piggyback flush(基于高水位触发刷盘)。 */
 
 #define SLOG_RING 16u
 #define SLOG_LINE 44u
@@ -205,7 +205,7 @@ static void srv_slog(void *arg)
      * slogsrv ramfs 往返与 pm stdio 绑定窗同拍=pm 间歇 bind 失败
      * 实测定谳;首个客户端写/周期收割时 slog_store_ready 按需开卷) */
     for (;;) {
-        /* 站50:1s 超时醒=周期 flush(参考实现 10s 周期的站内形;
+        /* 站50:1s 超时醒=周期 flush(定时周期刷盘策略;
          * 超时返非 0 无 rcvid,continue 前先收割) */
         if (rt_msg_recv(chid, &req, sizeof(req), 100u, &ri) != 0) {
             if (slog_coid > 0)
@@ -233,7 +233,7 @@ static void srv_slog(void *arg)
         case RT_FDOP_WRITE: {
             /* 入环:data[0]=级别,data[1..]=文本(req.a=窗长含级别);
              * 站50:双卷——环(既有)+文件('S '前缀行);写=piggyback
-             * flush(参考实现水位 flush 的站内形) */
+             * flush(高水位刷盘触发) */
             struct slog_slot *s;
             u32 n = req.a, i;
 
@@ -326,7 +326,7 @@ static void srv_slog(void *arg)
     }
 }
 
-/* ---- 站五十:logctrl 命令体(sys_demo 蹦床;参考实现 log_ctrl 白描) ----
+/* ---- 站五十:logctrl 命令体(sys_demo 蹦床;日志持久化控制接口) ----
  * flush=立即收割;stat=双世代尺寸+收割游标+回显开关;echo on|off=
  * warn+ 控制台回显开关。 */
 void k_logctrl(const char *uargs)

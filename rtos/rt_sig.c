@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十二:signal+futex——musl 的两张内核脸(参考实现 §10 站内收编,
- * 机制参考零拷贝)。两原语互为判据:真实"等待->唤醒"对由跨进程
+/* 站三十二:signal+futex——musl 所需信号与同步原语(自研内核实现)。
+ * 两原语互为判据:真实"等待->唤醒"对由跨进程
  * 信号打断 futex 等待→ERESTARTSYS 可重启(站44 契约,旧 -EINTR 面
  * 已迁移 sigdemo 判据;POSIX 特例 sigsuspend 恒 -EINTR 不动)。
  *
@@ -20,8 +20,8 @@
  * signal(v0 位图态):action(1..31 存 handler 用户地址)/kill
  * (活进程 pending|=位;唤醒 leader:pend 型=rt_timeout_unpend
  * +sig_intr=1+push,wait_mask 型=mask 清+push,SLEEP 不搅=醒后
- * 出口投递,RUN/READY 自然等出口)/投递(**syscall 出口**,参考实现
- * SWITCH_OUT 点的站内形态):整帧 272B 存 sig_saved+改写 elr=
+ * 出口投递,RUN/READY 自然等出口)/投递(**syscall 出口**,异常
+ * 返回前的统一投递点):整帧 272B 存 sig_saved+改写 elr=
  * handler、x0=sig——handler 在目标自身用户上下文执行,非他者
  * 代跑;handler 末尾显式 rt_sigreturn 恢复(SA_RESTORER 形=站
  * 33 musl 对齐)。默认动作=忽略(不 terminate,记档);在役

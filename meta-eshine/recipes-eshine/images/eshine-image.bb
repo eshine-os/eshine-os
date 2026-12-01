@@ -4,7 +4,7 @@
 # 站六十一:eshine-os 镜像聚合(终装)——deploy-only:聚合 eshine-rtos
 # 部署四件为镜像目录(boot/)+生成终装 run.sh(启动参数=机器定义
 # eshine-qemu-a57-type1.conf 单一事实源)+manifest.json(工件账:
-# 版本+sha256)。参考实现 meta-eshine 镜像聚合形态的站内白描。
+# 版本+sha256)。meta-eshine 镜像聚合输出。
 
 SUMMARY = "eshine-os image: aggregated bootable deployment set"
 DESCRIPTION = "Aggregates eshine-rtos deployed artifacts (eshine.elf \

@@ -33,13 +33,13 @@ from ..registry import gate, scenario, scenario_gate
 NAMES = {
     78: "utest: EL0 syscall face (getpid/ENOSYS/sysinfo;SVC channel "
         "itself = EL0 proof)",
-    79: "forkdemo: COPY_UCONTEXT full lifecycle (child+exit42+wait4 reap)",
+    79: "forkdemo: fork full lifecycle (child+exit42+wait4 reap)",
     80: "mmapdemo: demand paging (VMA lazy zero-fill + rw + munmap)",
-    81: "exedemo: EXEC_SETUP frame rewrite (pc/sp/x0; no image read by "
+    81: "exedemo: exec_setup frame rewrite (pc/sp/x0; no image read by "
         "kernel)",
     82: "ipcdemo: 3-phase msg + priority propagation (reply 42)",
     83: "pulsedemo: async pulses (5 fired/drained)",
-    84: "abortdemo: sender timeout + UNBLOCK pulse (QNX mirror)",
+    84: "abortdemo: sender timeout + UNBLOCK pulse",
     85: "fddemo: fd=channel triple (open/read/write/close via resmgr)",
     86: "futexdemo: WAIT/WAKE faces + real pair + timeout block",
     87: "sigdemo: cross-proc kill -> ERESTARTSYS restart (elr-4 rewind, "
@@ -93,7 +93,7 @@ NAMES = {
          "ledger; share printed for humans",
     123: "mprtdemo: memory partition cap (mmap/fork denied, munmap "
          "uncharge, exit zero)",
-    124: "parts: partition tables (k_aps_show mirror)",
+    124: "parts: CPU and memory partition tables",
     125: "crashdemo: wild user VA -> proc exit 139 (was system panic), "
          "parent still alive",
     126: "crashinfo: crash ring record (hw triple + regs + user frame "

@@ -6,7 +6,7 @@
 #include "kernel/include/types.h"
 #include <stdbool.h>
 
-/* QEMU virt GICv3 连线(公开文档,参考实现 qemu_virt dtsi 同源) */
+/* QEMU virt GICv3 连线(按 QEMU virt 公开硬件规范) */
 #define GICD_BASE       0x08000000UL
 #define GICR_RD_BASE    0x080A0000UL     /* CPU0 redistributor RD 帧 */
 #define GICR_SGI_BASE   0x080B0000UL     /* CPU0 redistributor SGI/PPI 帧 */

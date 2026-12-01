@@ -83,9 +83,9 @@ static void cmd_help(void)
     console_puts("  cat /proc/cpuinfo -> processor 1(双核用户态)  [76]\n");
     console_puts("  /bin/hello -> 同一 musl ELF 双世界右翼   [77]\n");
     console_puts("  utest               -> EL0 syscall 面(pid/NI/sysinfo)  [78]\n");
-    console_puts("  forkdemo            -> COPY_UCONTEXT 全生命周期    [79]\n");
+    console_puts("  forkdemo            -> fork 全生命周期            [79]\n");
     console_puts("  mmapdemo            -> 缺页零填+rw+munmap         [80]\n");
-    console_puts("  exedemo             -> EXEC_SETUP 帧改写(pc/sp/x0) [81]\n");
+    console_puts("  exedemo             -> exec_setup 帧改写(pc/sp/x0)[81]\n");
     console_puts("  ipcdemo             -> 三段消息+优先级传播       [82]\n");
     console_puts("  pulsedemo           -> 异步脉冲 5 连发/排空     [83]\n");
     console_puts("  abortdemo           -> 发送超时+UNBLOCK 脉冲    [84]\n");
@@ -114,7 +114,7 @@ static void cmd_help(void)
     console_puts("  ps                  -> blk 归属列(挂起原语名)     [121]\n");
     console_puts("  apsdemo             -> CPU 分区 20%保证+偷闲     [122]\n");
     console_puts("  mprtdemo            -> 内存分区上限(fork 也拒)  [123]\n");
-    console_puts("  parts               -> 两分区表(k_aps_show 镜像)[124]\n");
+    console_puts("  parts               -> 两分区表(CPU/内存分区视图)[124]\n");
     console_puts("  crashdemo           -> 野访=进程死非全灭+取证  [125]\n");
     console_puts("  crashinfo           -> crash 环倾倒(三元+帧链)  [126]\n");
     console_puts("  xvm(客)/xvmsrv      -> 跨 VM safeshm 窗交换      [127]\n");

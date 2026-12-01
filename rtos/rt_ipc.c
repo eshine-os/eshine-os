@@ -40,7 +40,7 @@ int rt_event_wait(rt_event_t *e, u32 want, int and_mode, u32 *got)
         f = e->flags & want;
         met = and_mode ? (f == want) : (f != 0u);
         if (met) {
-            e->flags &= ~f;             /* 命中即耗(参考RTOS 公开语义) */
+            e->flags &= ~f;             /* 命中即耗(事件标志自动清除语义) */
             rt_daif_load(d);
             if (got)
                 *got = f;
@@ -86,7 +86,7 @@ void rt_event_set(rt_event_t *e, u32 bits)
         int met = w->and_mode ? (f == w->want) : (f != 0u);
 
         if (met) {
-            /* 只醒不耗:位由醒者复核环自耗(先到先得,参考RTOS 语义)。
+            /* 只醒不耗:位由醒者复核环自耗(先到先得广播唤醒语义)。
              * setter 代耗会让复核扑空,醒者永远重挂(手验抓出)。 */
             w->t->state = RT_READY;
             rt_ready_push(w->t);

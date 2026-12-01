@@ -3,19 +3,19 @@
 #include "rtos.h"
 
 /* 站四十五:分区化——APS(CPU 预算分区)+MPRT(内存预算分区)。
- * 参考实现机制白描(k_aps.c/k_apm.c,零代码拷贝红线):
+ * CPU/内存双分区调度与配额记账机制:
  *
- * APS=QNX 自适应分区调度的白描形状——百分比预算分区+tick 记账
- * (k_part_stat_tick_update 对 cur 任务,粒度同款=系统 tick)+
+ * APS=自适应分区调度——百分比预算分区+tick 记账
+ * (对当前任务按系统 tick 周期记账)+
  * 超标节流+**偷闲**(free CPU 可取,guarantee+steal 两语义)。
  * 站内 v0:窗=20 tick,credit=budget×20/100;超标且**别人还在跑**
  * 才节流——复用站 17 睡客机器(state=RT_SLEEP+wake_tick=下窗界,
- * 零新等待逻辑);无人跑=偷闲(QNX steal 同义)。
+ * 零新等待逻辑);无人跑时允许借用空闲算力(steal)。
  *
- * MPRT=任务组内存记账白描(mprt_charge/uncharge,max+usage)。
+ * MPRT=任务组内存配额记账(扣减/归还,记录 max+usage)。
  * 站内 v0 记账点=**声明窗单一咽喉** as_declare_pool(mmap 与 fork
- * 同走此口,一钩双面;参考实现记 resident 页,我们记 declare-time
- * ——差异记档 spec §4);munmap uncharge,退场全退。 */
+ * 同走此口,一钩双面;按 declare-time 声明页
+ * 记账);munmap 归还,退场全退。 */
 
 #define RT_CPART_WIN    20u             /* 记账窗(tick) */
 /* rt_syscall.c 同值(rtos.h 未提级;demo 面局部约定) */

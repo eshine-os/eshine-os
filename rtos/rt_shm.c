@@ -2,9 +2,9 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十六:shm+xspace——内核登记共享段。参考实现机制白描参照
- * (零代码红线):xspace=全局唯一共享 VA 窗(段 i 固定映
- * XSPACE_BASE+(i-1)*SPAN——同段在任何进程同 VA);VM_SET=单拷
+/* 站三十六:shm+xspace——内核登记共享段。共享内存窗口设计:
+ * xspace=全局唯一共享 VA 窗(段 i 固定映
+ * XSPACE_BASE+(i-1)*SPAN——同段在任何进程同 VA);单拷贝
  * 窗(载荷走窗=一拷,消息只带引用;免页表遍历在我们的机器里
  * 天然成立:页池恒驻+同物理直挂,不涉 walk)。
  *
@@ -42,7 +42,7 @@ static void shm_zero_page(u64 pa)
         p[i] = 0;
 }
 
-/* create:len 字节->段号。页自页池即取即清(参考实现 PMAP 首映者
+/* create:len 字节->段号。页自页池即取即清(物理页分配首映
  * 分配的我们形状:内核登记即属主,免 VALLOC 占位阶段)。 */
 long rt_shm_create(u32 len_bytes)
 {

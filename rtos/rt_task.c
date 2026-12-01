@@ -198,7 +198,7 @@ rt_task_t *rt_task_create(const char *name, void (*entry)(void *),
     return rt_task_create_cpu(name, entry, arg, prio, rt_cpu_id());
 }
 
-/* 站28:pid=池槽+1(id 面与参考实现 idr 编号同精神:小整数,稳定,
+/* 站28:pid=池槽+1(id 分配采用小整数与稳定槽位索引,
  * 供 getpid 与 panic/取证指名)。 */
 static unsigned int pool_slot_of(const rt_task_t *t);
 
@@ -667,7 +667,7 @@ void rt_bookkeep_violation(rt_task_t *old, u64 poison_sp, u64 ksp, u64 site,
     panic_park();
 }
 
-/* 站43:FP 链回溯——崩溃自证的最小仪器(参考实现 calltrace 白描的站内形)。
+/* 站43:FP 链回溯——崩溃自证的最小仪器(栈帧链回溯实现)。
  * 逐帧走 x29 链([fp]=上级 fp,[fp+8]=返回地址);出文本窗即收+16 帧
  * 保险丝(野帧环帧皆拒)。符号名=后弧(kallsyms);v0 打地址,
  * addr2line 离线译名——机器先能开口,再谈会说话。 */

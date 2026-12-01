@@ -3,8 +3,8 @@
 #include "rtos.h"
 #include "timer.h"         /* vtimer_now:熵源搅入(站 21 时基) */
 
-/* 站四十:random——第五个 resmgr 服务器(服务收编段)。参考实现机制
- * 白描:random 服务供 /dev/random|urandom 读写面;熵源在 v0 = 架构
+/* 站四十:random——第五个 resmgr 服务器(服务收编段)。架构设计:
+ * random 服务供 /dev/random|urandom 读写面;熵源在 v0 = 架构
  * 计数器抖动+调度噪声(非密码级,spec §3 记档;密码级熵=后弧)。
  *
  * 两脸同源混出器:xorshift64*(内核静态态,boot 时 cntvct 种入;

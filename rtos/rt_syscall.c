@@ -11,9 +11,9 @@
  * [0]=elr,[1]=psr,x_i 槽字节偏移 16+16i(与 RT_PUSH_GPRS 严格
  * 镜像);x8=号,x0-x5=参,返回值写 x0 槽,eret 即达用户。
  *
- * ABI=Linux arm64 标准(偏差 #27:对参考实现七参走结构体指针);
+ * ABI=Linux arm64 标准(七参扩展调用走结构体指针);
  * 号面:asm-generic 原样(read/write/getpid)+eshine 扩展 512 起;
- * 静态表 [ES_NR_MAX] 全填 ni 后覆写(参考实现分发形态,实现分文件
+ * 静态表 [ES_NR_MAX] 全填 ni 后覆写(查表分发形态,实现分文件
  * ——本仓按面分文件即本文件+后续站各面文件,不蹈其 5456 行
  * 单文件审计债)。
  *
@@ -130,7 +130,7 @@ static long sys_sysinfo(u64 *frame)
 
 /* ---------------- eshine 扩展面 ---------------- */
 
-/* 站二十九:进程+地址空间六面(机制形状参考实现 §7/§8;号面见
+/* 站二十九:进程+地址空间六面(地址空间与生命周期原语;号面见
  * rtos.h——exit/mmap/munmap/wait4 标准, fork/exec_setup 扩展)。 */
 
 #define ES_EAGAIN 11
@@ -316,7 +316,7 @@ static long sys_wait4(u64 *frame)
     return pid;
 }
 
-/* COPY_UCONTEXT(参考实现 fork 形状):子进程 eager 全拷+子任务帧整拷
+/* fork 实现:子进程 eager 全拷+子任务帧整拷
  * (272B 紧布局),x0=魔数辨 child。协作式无抢占窗,帧覆写与子首
  * 派发之间零竞(父 prio 低于子,父续跑到显式让位)。 */
 static long sys_fork(u64 *frame)
@@ -371,7 +371,7 @@ static long sys_fork(u64 *frame)
 
 static long sys_exec_setup(u64 *frame)
 {
-    /* 帧改写(参考实现 EXEC_SETUP 形状,内核不读任何镜像字节):
+    /* 帧改写(用户态 loader 移交控制权,内核不读任何镜像字节):
      * v0 入参 x0=entry x1=sp x2=arg;x3-x5 不读(壳 wrapper 只
      * 3 参;impl 侧整帧卫生清零,残值不进新帧)。 */
     if (rt_cur->proc) {
@@ -633,7 +633,7 @@ static long sys_fddir(u64 *frame)
     return r;
 }
 
-/* ---- 站37:posix_queue 弧(mqueue/pipe/MsgRead 镜像) ---- */
+/* ---- 站37:IPC 扩展(mqueue/pipe/MsgRead 分段读取) ---- */
 static long sys_mq_open(u64 *frame)
 {
     char kpath[32];
@@ -1074,7 +1074,7 @@ static long sys_gettid(u64 *frame)
     return (long)rt_cur->tid;         /* 站35:leader=pid,线程=发号 */
 }
 
-/* ---- 站四十一:CAPR 面(参考实现五面的最小站内形) ---- */
+/* ---- 站四十一:CAPR 面(能力框架最小内核面) ---- */
 
 static long sys_cap_drop(u64 *frame)
 {
@@ -1541,7 +1541,7 @@ static long sys_demo(u64 *frame)
     case RT_U_PSCIOFF:     k_pscioff();   break;
     case RT_U_PSCIRESET:   k_pscireset(); break;
     case RT_U_PARTS:
-        rt_cpart_show();                /* k_aps_show 镜像(参考实现白描) */
+        rt_cpart_show();                /* 输出 CPU 与内存分区表 */
         rt_mpart_show();
         break;
     case RT_U_CRASHINFO:               /* 站46:crash 环倾倒(僵尸面) */
@@ -1569,7 +1569,7 @@ static long sys_ni(u64 *frame)
 
 static rt_sysfn_t table[ES_NR_MAX];
 
-/* ---- 站四十二:syscall 面补全(参考实现终审计补齐弧;号面从
+/* ---- 站四十二:syscall 面补全(系统调用收口;号面从
  *      musl-1.2.5 aarch64 头钉死零臆测)。 ---- */
 
 /* 调度器管理面目标解析:pid<=0=自己;他 pid=该进程 leader。 */
@@ -1653,7 +1653,7 @@ static long sys_sched_setscheduler(u64 *frame)
     u32 np;
 
     /* 站42 v0:策略字收下(FIFO/OTHER)但调度类不分档(位图调度
-     * 即 FIFO 形;CFS=参考实现记档偏差)。 */
+     * 即 FIFO 形;CFS 公平调度未实现并记档)。 */
     if (!t || (long)FR(1) > SCHED_FIFO || !access_ok((void *)FR(2), 4))
         return -ES_EINVAL;
     np = *(u32 *)(void *)FR(2);
@@ -1837,7 +1837,7 @@ static long sys_setsid(u64 *frame)
     (void)frame;
     if (!p)
         return -ES_EPERM;
-    p->sid = p->pid;                  /* 自成会话=自成组(参考实现白描) */
+    p->sid = p->pid;                  /* 自成会话=自成组(setsid 语义) */
     p->pgid = p->pid;
     return (long)p->pid;
 }
@@ -2441,7 +2441,7 @@ void rt_syscall_dispatch(u64 *frame)
     } else {
         FR(0) = (u64)r;
     }
-    {   /* 站32:syscall 出口=投递点(参考实现 SWITCH_OUT 的站内形态;
+    {   /* 站32:syscall 出口=投递点(异常返回前的信号投递点;
          * 返回值已在 x0 槽,帧手术先整帧存后改写)。站38:无 handler
          * 的默认动作=终局——投递返 128+sig 即以退出码走 sys_exit
          * 同链(fd 清+线程群扫+进程退+收尸唤醒),帧永不再 eret。 */

@@ -161,7 +161,7 @@ guest_park:
 7:  mov     sp, x3                 /* sp = 新帧顶 */
     ldr     x3, [x0, #736]
     msr     tpidr_el0, x3
-    /* 站29:地址空间切换点(参考实现 switch_mm 的调度器内联形)。任务
+    /* 站29:地址空间切换点(调度器内联页表切换)。任务
      * ttbr(asid<<48|L0;@696 契约)每切换必装:ASID 标签保 TLB 存活,
      * 免逐切换冲刷;0=内核 PGD(EL0 永不上内核表——.user/mmap 槽
      * 在 mm0 置 0,物理隔离由 per-process 表承担)。x3 此处已死

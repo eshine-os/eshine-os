@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站四十六:崩溃取证链——参考实现 coredump 白描的站内形状(v0=内存
+/* 站四十六:崩溃取证链——内存 coredump 取证设计(v0=内存
  * 记录+shell 倾倒)。站六十四翻案:ELF 核文件可为——ramfs 站 39
  * COW(页池页)后崩溃语境直写落盘(内核侧 rt_ramfs_core_store,
  * 零消息往返),binfmt_elf 形(ET_CORE+PT_NOTE+NT_PRSTATUS)。
@@ -258,7 +258,7 @@ static const u8 *crash_core_serialize(const struct rt_crash *c, u64 *frame,
     return buf;
 }
 
-/* 落盘:/var/core/core.<pid>(参考实现白描形)。写者=crash 语境
+/* 落盘:/var/core/core.<pid>(ELF core 转储)。写者=crash 语境
  * (死者本人 EL1,单核独占);ramfs COW 页承载(站 39 前提,
  * 站 46 "不可为"的翻案注记)。 */
 static void crash_core_dump(struct rt_crash *c, u64 *frame)

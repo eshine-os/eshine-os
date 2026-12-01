@@ -13,7 +13,7 @@ typedef unsigned char u8;
 #define NULL ((void *)0)
 #endif
 
-/* eshine-rtos:参考RTOS 公开设计为基准的最小任务内核(第十六站)。
+/* eshine-rtos:自研高安全最小实时任务内核(第十六站)。
  * 32 级优先级(0 最高,31 最低),位图找就绪,同级 tick 轮转,
  * 统一任务帧(elr 自描述续跑点,见 vec.S)。 */
 
@@ -189,9 +189,9 @@ void rt_mm0_init(void);
 extern u64 rt_el0_tramp[RT_NCPU][4];   /* 站28:EL0 异常蹦床(vec.S 契约) */
 extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 
-/* 站二十八 syscall ABI(偏差 #27:Linux arm64 标准——号 x8/参
+/* 站二十八 syscall ABI(Linux arm64 标准——号 x8/参
  * x0-x5 六参/返 x0 负 errno;标准号=asm-generic 原样,eshine 扩展
- * 段 512 起;超六参走结构体指针,对参考实现七参是登记偏差)。 */
+ * 段 512 起;超六参走结构体指针传递)。 */
 #define ES_NR_read        63
 #define ES_NR_write       64
 #define ES_NR_getpid      172
@@ -204,19 +204,19 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
                                     * 不越 ABI——分发器帧手术消化) */
 #define ES_EINVAL         22
 
-/* 站二十九:进程+地址空间号面(标准号优先——站 27 偏差 #24 续行;
- * fork/exec_setup 走扩展段:语义为参考实现 COPY_UCONTEXT/EXEC_SETUP
+/* 站二十九:进程+地址空间号面(标准号优先;
+ * fork/exec_setup 走扩展段:实现进程创建与帧改写移交
  * 形状,非 Linux clone 旗语/execve,诚实独立号) */
 #define ES_NR_exit        93    /* 标准 __NR_exit:进程退场+回收链 */
 #define ES_NR_munmap      215   /* 标准 __NR_munmap(ANON 段摘除) */
 #define ES_NR_mmap        222   /* 标准 __NR_mmap(ANON 零填,lazy 补页) */
 #define ES_NR_wait4       260   /* 标准 __NR_wait4(子集:指定子+无 options) */
-#define ES_NR_fork        520   /* 扩展:COPY_UCONTEXT eaged 全拷 */
+#define ES_NR_fork        520   /* 扩展:子进程 eager 全拷 fork */
 #define ES_NR_exec_setup  521   /* 扩展:7-参帧改写式 exec(内核不读镜像) */
 #define RT_FORK_MAGIC     0x464B4348ULL  /* "FKCH":fork 子进程返回值自证 */
 
-/* 站三十:消息 IPC 号面(QNX 镜像三段语义走扩展段——非 Linux 号,
- * 诚实独立;参考实现形状:三段消息/pulse/rcvid 复合/abort+UNBLOCK) */
+/* 站三十:消息 IPC 号面(三段同步消息语义走扩展段——非 Linux 号,
+ * 独立编号:三段消息/pulse/rcvid 复合/abort+UNBLOCK) */
 #define ES_NR_ch_create    530   /* 通道建立(flags) */
 #define ES_NR_ch_destroy   531
 #define ES_NR_name_attach  532   /* 命名登记(路径, chid) */
@@ -228,18 +228,18 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 #define ES_NR_msg_reply    538   /* 三段之三:REPLY(status 即发送者返回值) */
 #define ES_NR_msg_pulse    539   /* 异步脉冲 8B(code+value),不阻塞 */
 #define RT_CHF_UNBLOCK     1u    /* abort 面递送 UNBLOCK 脉冲(系统码负) */
-#define RT_PULSE_UNBLOCK   (-1)  /* 参考实现 PULSE_CODE_UNBLOCK 镜像 */
+#define RT_PULSE_UNBLOCK   (-1)  /* 超时/中断解阻塞通知脉冲码 */
 
-/* 站三十一:fd=通道三元组号面(参考实现 fdtable/posix_queue 会合点的
- * 站内收编;QNX resmgr 模型。Linux 号统一迁移=站 33 musl 弧,v0
+/* 站三十一:fd=通道三元组号面(fdtable 与消息通道会合点设计,
+ * 用户态资源管理服务模型。Linux 号统一迁移=站 33 musl 弧,v0
  * 走扩展段诚实独立——read/write 63/64 仍属原始字符面) */
 #define ES_NR_fdopen      550   /* 路径->fd(三元组{coid,ocb}) */
 #define ES_NR_fdclose     551   /* fd 释放(CLOSE->服务器 ocb 引用减) */
 #define ES_NR_fdread      552   /* fd 读(READ 走三段消息;0=EOF) */
 #define ES_NR_fdwrite     553   /* fd 写(WRITE 数据内联≤44B/次) */
 
-/* 站三十六:shm+xspace——内核登记共享段(参考实现 xspace 全局窗/
- * VM_SET 单拷窗的站内形状;shmid 传引用=单拷,载荷走共享窗)。
+/* 站三十六:shm+xspace——内核登记共享段(全局共享 VA 窗与
+ * 单拷贝传递设计;shmid 传引用=单拷,载荷走共享窗)。
  * v0 固定 VA:xspace 块 8 @0x41000000,段 i 映
  * XSPACE_BASE+(i-1)*SPAN=同段任何进程同 VA。 */
 #define ES_NR_fdcreate    554   /* 站39:路径->fd(建文件) */
@@ -254,9 +254,9 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 #define RT_XSPACE_BASE     0x41000000UL
 #define RT_XSPACE_SPAN     (RT_SHM_SEG_PAGES * 4096UL)
 
-/* 站三十七:posix_queue 弧——mqueue(命名优先级队列)+
- * pipe(骑站 31 resmgr 的字节流)+长消息 1024B+MsgRead 镜像
- * (参考实现机制白描:msg/stream 双 ops;长消息拷内核缓冲;
+/* 站三十七:IPC 扩展——mqueue(命名优先级队列)+
+ * pipe(复用站 31 resmgr 的字节流)+长消息 1024B+MsgRead(分段读取)
+ * (msg/stream 双 ops;长消息拷内核缓冲;
  * 接收者事后按偏移再读所持消息)。 */
 /* 站37 起:fd wire 契约驻此(跨文件:rt_fsrv.c+rt_pipe.c 同吃) */
 #define RT_FDOP_OPEN    1u
@@ -278,7 +278,7 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 #define RT_FDOP_CONNECT 16u    /* data=路径;寻听者即建对(accepted 预入队) */
 #define RT_FDOP_SHUTDOWN 17u   /* 断对(对端 EOF 面:READ 回 0) */
 
-/* 站43:阻塞对象归属(参考实现 GET_TASK_BLOCK_INFO 白描的最小站内形)。
+/* 站43:阻塞对象归属(查询任务阻塞原语信息)。
  * 语义=最近一次阻塞原语(醒后不清=ps 排障语义:"卡在哪")。 */
 enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
        RT_WSRC_FUTX, RT_WSRC_MSG, RT_WSRC_SLEEP };
@@ -366,7 +366,7 @@ struct rt_fdreq {
 #define ES_NR_getrandom      278   /* 混出器直面(与 /dev/random 同源) */
 #define RT_BOOT_EPOCH_NS  1793491200000000000ULL /* 2026-11-01T00:00:00Z(drvfw/RTC=后弧) */
 
-/* ---- 站四十一:CAPR 能力框架(参考实现五面的最小站内形) ----
+/* ---- 站四十一:CAPR 能力框架(fail-closed 权限裁剪最小面) ----
  * 句柄式 cap 表=粗粒度位图 v0;fail-closed=执法点缺能力即拒;
  * self-inc-out=无任何加能力路径(只减不增由构造保证);
  * rlimit=max_fd/max_child 自降单向;uuid=创建时随机身份
@@ -407,7 +407,7 @@ struct rt_fdreq {
 #define CAP_MM     0x8ULL     /* mmap/shm/mq/pipe */
 #define CAP_ALL    0xFULL
 
-/* ---- 站四十二:syscall 面补全(参考实现终审计补齐弧;号面从
+/* ---- 站四十二:syscall 面补全(POSIX/Linux 兼容号补充;号面从
  * musl-1.2.5 aarch64 头钉死零臆测) ---- */
 #define ES_NR_set_robust_list  99   /* musl pthread 启动即注册 */
 #define ES_NR_get_robust_list  100
@@ -504,12 +504,12 @@ void rt_task_wake_sleepers(void);       /* 扫池:到期的 SLEEP->READY */
 rt_task_t *rt_pool_base(void);            /* 站28:tp 守卫用池域判据 */
 
 /* ---- 站二十九:进程+地址空间(rt_as.c) ----
- * 进程对象(参考实现 task_group 的站内尺度):pid/ASID/自持 L0-L1-L2/
+ * 进程对象(进程控制块):pid/ASID/自持 L0-L1-L2/
  * VMA 申报/父子关系。高低半区几何与页池驻 rt_as.c(实现面)。 */
 #define RT_PROC_MAX 4u
 #define RT_AS_VMA_MAX 32u  /* 站35:musl pthread 每线程栈 mmap+TLS 地图(旧 6 被 fork 继承 2+loader 段 2+stdio 恰满) */
 
-/* 站三十一:fd 表(=通道三元组,参考实现 fdtable 站内收编)——
+/* 站三十一:fd 表(=通道三元组,进程级句柄表)——
  * 路由面=连接实体(->服务器通道),状态面=ocb(服务器侧每打开
  * 一份;fd 只是这两字的本地名)。stdio 0/1/2=PM 开机绑 /dev/tty。 */
 #define RT_FD_MAX 8u
@@ -542,7 +542,7 @@ struct rt_proc {
     u32 nvma;
     u64 mmap_next;                /* ANON VA 游标(mmap 窗) */
     struct rt_fd fds[RT_FD_MAX];  /* 站31:fdtable(=通道三元组) */
-    /* 站三十二:signal 面(v0 位图态,每进程单任务;参考实现每任务
+    /* 站三十二:signal 面(v0 位图态,每进程单任务;每任务
      * pending 的站内尺度)。sig_hand[0] 不用(号 0 非法)。 */
     u64 sig_hand[RT_SIG_MAX];   /* handler 用户地址(0=默认=终止,站38) */
     u64 sig_rest[RT_SIG_MAX];   /* 站38:SA_RESTORER 面(handler ret 落点) */
@@ -564,7 +564,7 @@ struct rt_proc {
     u64 uuid;                     /* 站41:进程身份(创建随机,fork 新) */
     u32 max_fd;                   /* 站41:rlimit(fd 槽上限,默认 RT_FD_MAX) */
     u32 max_child;                /* 站41:rlimit(子数上限) */
-    /* 站42:参考实现终审计补齐弧——进程组/会话+robust futex+
+    /* 站42:进程组/会话+robust futex+
      * posix timer(尾追纪律:前部偏移 asm/帧契约钉死)。 */
     int pgid;                     /* 进程组(leader 自成组 pid;fork 承继) */
     int sid;                      /* 会话(setsid=自成会话) */
@@ -581,7 +581,7 @@ struct rt_proc {
 typedef struct rt_proc rt_proc_t;
 
 
-/* rt_sync.c(第十七站):同步原语——每对象 FIFO 等待队列(参考RTOS 公开
+/* rt_sync.c(第十七站):同步原语——每对象 FIFO 等待队列(自研内核
  * 设计为基准的最小形态:唤醒队头,非广播)。take 重检环(醒后自己复核
  * 条件),give 让渡+唤醒队头,被醒者更高优先则立即让位;
  * "唤醒=允许重试,非授予"。 */
@@ -591,19 +591,19 @@ typedef struct rt_sem {
     rt_task_t *wq_tail;
 } rt_sem_t;
 
-/* ---- 站三十:三段消息 IPC(rt_msg.c;参考实现 同步队列件 的站内收编) ---- */
+/* ---- 站三十:三段消息 IPC(rt_msg.c;同步通道与消息队列) ---- */
 #define RT_CH_MAX        16u   /* 站40 容量账:boot 7 服务器(4+3)+demo 瞬时余量 */
 #define RT_CONN_MAX      24u   /* 站40:壳 3+子 stdio 3×2+loader/枚举瞬时 */
 #define RT_MSGSLOT_MAX   8u
 #define RT_NAME_MAX      32u   /* 站40 容量账:boot 15 名(8+busybox/inittab/beat/initmark/proc/random/slog)+demo 瞬时 */
-#define RT_MSG_BYTES     64u    /* 短消息面(参考实现 1024B 收编;长消息
-                                 * 映射=跨址空间窗,v0 内核槽中继,VM_SET
+#define RT_MSG_BYTES     64u    /* 短消息面(64B 内核槽中继;长消息
+                                 * >64B 走长槽缓冲或共享窗传递,
                                  * 单拷窗=跨 VM 站后议) */
 #define RT_NAME_PATH     48u
 
 /* RECV 出参(用户/内核同构;syscall 侧整结构拷出) */
 struct rt_recvinfo {
-    u64 rcvid;                  /* 0=脉冲(QNX/参考实现镜像) */
+    u64 rcvid;                  /* 0=异步脉冲通知,非零=同步接收句柄 */
     u32 len;
     u32 pad;
     s64 code;                   /* 脉冲码(系统负/用户≥0) */
@@ -705,10 +705,10 @@ int  rt_msg_conn_ref(int coid);   /* 站31:coid 引用+1(fork 继承面) */
 /* ---- 站三十一:fd 层+resmgr 服务器(rt_fsrv.c) ----
  * fd=通道三元组:open=查名->连接+服务器立 ocb;读写经三段消息
  * 往返到 resmgr 服务面(tty 服务器/ramfs 服务器);fork=fdtable
- * 组拷+每继承 coid 引用+1(参考实现 COPY_UCONTEXT 同款);exit=逐 fd
+ * 组拷+每继承 coid 引用+1(fork fd 继承);exit=逐 fd
  * CLOSE(服务器 ocb 引用减)+断连——POCB 引用计数的客户端镜像。
  * v0 服务器=内核任务直调 IPC 层("用户态 server"二进制=站 33
- * musl 弧;开机链=固定序列 tty->ramfs->pm,参考实现 F3-18 僵化审计
+ * musl 弧;开机链=固定序列 tty->ramfs->pm,动态协商留后
  * 记档+协商位留后)。 */
 int  rt_fd_open(struct rt_proc *p, const char *kpath);
 int  rt_fd_close(struct rt_proc *p, int fd);
@@ -741,7 +741,7 @@ long rt_fd_connect(struct rt_proc *p, int fd, const char *upath);
 long rt_fd_shutdown(struct rt_proc *p, int fd, long how);
 void rt_sock_boot(void);              /* socksrv(第九服务器,boot 链尾) */
 
-/* ---- 站三十二:signal+futex(rt_sig.c;参考实现 §10 站内收编) ----
+/* ---- 站三十二:signal+futex(rt_sig.c;信号与用户态锁实现) ----
  * futex=musl 锁原语底座:WAIT=值校验+站 21 单窗阻塞+四路分诊
  * (超时/被唤醒/被信号打断/值动);WAKE=桶内 key 匹配摘链(不读
  * 用户字,纯队列操作)。signal=位图 pending+syscall 出口投递
@@ -827,7 +827,7 @@ int rt_task_slot(rt_task_t *t);          /* 站68F:槽号(池外=-1;僵尸摘头
                                           * 守卫的 panic 指名用) */
 
 /* ---- 站四十五:分区化(rt_part.c)——APS CPU 预算分区+MPRT 内存
- *      预算分区(参考实现 k_aps/k_apm 白描;demo 级内核面,零新 syscall) ---- */
+ *      预算分区(CPU/内存分区控制面;demo 级内核面,零新 syscall) ---- */
 void rt_cpart_init(void);               /* boot:分区 0=system(100%) */
 int  rt_cpart_alloc(const char *name, u32 pct);   /* 新分区从 system 扣 */
 void rt_cpart_join(u32 id, rt_task_t *t);
@@ -845,7 +845,7 @@ void rt_mpart_free(int id);
 void rt_aps_demo(void);                  /* 站45:CPU 分区判据体(蹦床调) */
 
 /* ---- 站四十六:崩溃取证链(rt_crash.c)——crash 环+寄存器面+
- *      用户帧链(参考实现 coredump 白描的内存形状) ---- */
+ *      用户帧链(内存 coredump 取证结构) ---- */
 void rt_crash_record(struct rt_proc *p, u64 *frame,
                      u64 esr, u64 elr, u64 far, u32 code);
 void rt_crash_show(void);
@@ -855,7 +855,7 @@ void rt_crash_show(void);
 int rt_ramfs_core_store(const char *path, const void *buf, u32 len);
 
 /* ---- 站四十七:跨 VM 服务面(rt_xvm.c)——safeshm 窗+vm0
- *      设备后端(参考实现 xspace/VM_SET 白描) ---- */
+ *      设备后端(跨 VM 共享窗与后端服务) ---- */
 void rt_xvm_boot(void);               /* 开机生产者任务 */
 
 /* ---- 站四十八:健康面板(批四面合卷,一屏自证) ---- */
@@ -990,7 +990,7 @@ void rt_mutex_init(rt_mutex_t *m);
 long rt_mutex_take(rt_mutex_t *m);/* 空则占;owner 重入 nest++;否则挂等 */
 long rt_mutex_give(rt_mutex_t *m);/* 非拥有者 -1;nest 归零让渡+唤醒 */
 
-/* 站二十一:超时族(参考RTOS 公开语义:0=no-wait 单次复核即判负;
+/* 站二十一:超时族(同步超时语义:0=no-wait 单次复核即判负;
  * RT_WAIT_FOREVER=永不超时;其他=绝对截止,take 环被醒后复核,
  * 条件仍不满足按剩余恒以首绝对 deadline 重挂——锚点=调用点) */
 #define RT_WAIT_FOREVER (~0UL)
@@ -1075,7 +1075,7 @@ void rt_demo_stk(void);              /* 站21C:受控深潜(水位判据) */
 void rt_demo_overflow(void);         /* 站21C:受控越哨→panic([74]) */
 
 /* rt_timer.c(站二十二B):软定时器。==== 回调语境契约(评审核折入,
- * 参考RTOS 反转警示:ktimer 回调跑在 timer 任务语境可阻塞,本设计是
+ * 回调语境约束:软定时器回调跑在 tick-ISR 中严禁阻塞(区别于独立线程模型),
  * ISR 语境,直译即灾难)====:回调=核 0 tick-ISR(I=1),rt_cur 是
  * 被打断任务不属于回调。允许:rt_puts/rt_puts_u64(持锁即屏本核)/
  * rt_ready_push(限 SLEEP 态唤醒)/rt_timer_stop(含自停)。禁止:

@@ -217,7 +217,7 @@ void el2_unexpected(void)
  * EC 0x24 = data abort -> mmio_dispatch(仿真窗口);非 HVC/非窗口 =
  * guest fault -> 诊断+VM 隔离死亡。帧内改值即改 guest 现场,
  * trap_resume 按帧续跑。 */
-/* HVC 出口的集中调度点(参考实现形态:guest trap 退出即查):量子尽则
+/* HVC 出口的集中调度点(guest trap 退出即查):量子尽则
  * PREEMPT 弃帧走 vcpu_exit(帧已在 el1_trap 存好,无需转写)。
  * getc 轮询风暴下 tick 多落宿主态,slice 递减在 el2_irq_host,
  * PREEMPT 的扳机就位在这里——两处合起来量子才真正闭合。 */
@@ -390,8 +390,8 @@ void el1_sync(struct vcpu *v)
     } else if (ec == 0x18) {               /* 系统寄存器陷阱(站19D):唯一
                                            * 在用例=ICC_SGI1R_EL1 写(Linux
                                            * SMP 引导期 IPI;sysreg(3,0,
-                                           * 12,11,5),ISS 场位按基准参考实现
-                                           * traps.c 实证布局解码)——EL1
+                                           * 12,11,5),ISS 场位按 ARM ARM 规范
+                                           * 解码)——EL1
                                            * 直写无 vGIC 硬件面,截获转
                                            * vgic 挂起面,泵走 LR2 注入。 */
         u32 iss = (u32)esr;

@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站二十八:两区式 stage-1 v0(机制参考参考实现四层裁两层:arch 页表
+/* 站二十八:两区式 stage-1 v0(简化两级页表映射:arch 页表
  * 引擎+core/mm 物理面合为静态阵列;VMA/ASID/缺页全留 29+)。
  *
  * VA=IPA 恒等(0x40000000-0x41000000 VM0 槽+三设备窗),与 stage-2
@@ -18,7 +18,7 @@
  * 设备窗(L0[0]→L1_dev):
  *   0x08000000 块(vGICD 0x08000000+vGICR 0x080A0000 同块)
  *   0x09000000 块(vuart)/0x0A000000 块(virtio-mmio)——EL1-only
- *   +XN+PXN:用户态永无直访设备(参考实现纪律,I/O 走 syscall)。
+ *   +XN+PXN:用户态永无直访设备(硬件隔离纪律,I/O 走 syscall)。
  *
  * 开机序:boot 恒等区先活(建表本身在 MMU-off 语境)→置 MAIR/TCR/
  * TTBR0→SCTLR.M=1+ISB→恒等映射下取指连续,零过渡窗(对照站 14
@@ -62,7 +62,7 @@
 #define MM0_DESC_TABLE(pa) ((pa) | 0x3UL)   /* 有效+table */
 
 /* 静态三表两级走(T0SZ=25=39 位 VA:首查 1GB 步长表,次查即
- * 2MB 块描述符——参考实现四级裁两级即此形)。
+ * 2MB 块描述符——两级映射简形)。
  * 首启故障根因(冒烟无声自陷,站 14 同族):曾按三级链搭表
  * (l0→l1→l2 块),而 39 位 VA 只容三级走且块描述符仅第二级
  * 合法——落末级即保留编码,MMU 开后首条取指 Instruction Abort

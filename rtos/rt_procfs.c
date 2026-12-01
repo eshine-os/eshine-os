@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站四十:procfs——第六个 resmgr 服务器(服务收编段)。参考实现机制
- * 白描:procfs 服务=/proc 统一层(任务表可见性)。站 39 READDIR
+/* 站四十:procfs——第六个 resmgr 服务器(服务收编段)。架构设计:
+ * procfs 服务=/proc 统一层(任务表可见性)。站 39 READDIR
  * 游标协议的第二消费者(非 ramfs 一家)——判据面互为回归。
  *
  * 语义:OPEN=目录把手(服务器侧 ocb 持行游标);READ=任务表文本
@@ -13,7 +13,7 @@
 
 #define PF_OCB_MAX 4u
 
-/* 站50:OPEN 按路径分型(参考实现 seq_file 行游标站内形) */
+/* 站50:OPEN 按路径分型(顺序行游标动态生成) */
 enum { PF_T_TASK = 0, PF_T_MEM, PF_T_CPU, PF_T_IRQ };
 
 struct pf_ocb {
@@ -249,7 +249,7 @@ static void srv_procfs(void *arg)
         }
         case RT_FDOP_STAT:
             /* 站50:按路径分型——meminfo/cpuinfo/interrupts=REG,
-             * /proc 本体=DIR(任务表);参考实现 28 文件面的站内三件) */
+             * /proc 本体=DIR(任务表);当前精选 3 个核心虚拟文件) */
             if (req.data[5] == '/' && req.data[6] == 'm')
                 r = ((long)0x81A4u) << 32;    /* S_IFREG|0644,size 0 */
             else if (req.data[5] == '/' && req.data[6] == 'c')

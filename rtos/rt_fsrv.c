@@ -3,8 +3,8 @@
 #include "rtos.h"
 
 /* 站三十一:server+rootfs——fd=通道三元组与用户态服务的会合。
- * 参考实现 §10 机制基线(fdtable 与 同步队列件 的会合点/QNX resmgr
- * 模型/开机链)的站内尺度收编,机制参考零代码拷贝:
+ * 微内核资源服务基线(fdtable 与消息通道的会合点/用户态 resmgr
+ * 模型/开机链)的自实现:
  *
  *   fd 表(rt_proc.fds):本地名只是 {coid, ocb} 两字——路由面=
  *   连接实体(->服务器通道,站 30 六差距①),状态面=ocb(服务
@@ -19,7 +19,7 @@
  *
  *   服务器 v0=内核任务直调 IPC 层(壳=EL0 用户客户端;"用户态
  *   server"二进制=站 33 musl 弧)。开机链=固定序列 tty->ramfs->pm
- *   (参考实现 PM 固定序列形状,F3-18 僵化审计记档,协商位留后):
+ *   (PM 启动固定序列,协商位留待后续扩展):
  *   壳(5)先跑打横幅后阻塞,服务器(8)同优先级 FIFO 逐个起立
  *   挂名,PM 的 open 一次即中。
  *
@@ -47,7 +47,7 @@ void fd_zero(void *dst, u32 n)     /* 站57 起跨文件共享(rt_sock.c 同吃)
         *d++ = 0;
 }
 
-/* ---- POCB:每打开控制块(引用计数;参考实现 posix_queue 形状) ---- */
+/* ---- POCB:每打开控制块(引用计数;通道打开控制块) ---- */
 
 struct srv_ocb {
     u32 used;
@@ -281,7 +281,7 @@ static int rf_find(const char *path)
 }
 
 /* ---- 站四十:目录前缀柄(openat("/etc") 面) ----
- * 参考实现律:名空间归服务器——目录不是挂名,是 ramfs 服务器对
+ * 设计原则:名空间归服务器——目录不是挂名,是 ramfs 服务器对
  * "前缀匹配"的解析结果(直名未挂者回退路由到元名,解析在此)。
  * 柄编码=0x100|idx,与文件 ocb 1..N 区隔(READ 拒 EISDIR,
  * READDIR 以前缀过滤+basename 出+首现去重)。 */
@@ -679,8 +679,8 @@ static void srv_ramfs(void *arg)
 }
 
 /* ---- PM(一次性):stdio 0/1/2 绑 /dev/tty 后退场 ----
- * 参考实现 PM 固定序列形状的站内残部:真正的"PM 拉服务序列"=
- * 协商位留后(F3-18);本任务只做 stdio 契约面。 */
+ * PM 启动固定序列的当前约束:动态服务协商位留待后续扩展,
+ * 本站先落定 stdio 契约面。 */
 
 static void srv_pm(void *arg)
 {
@@ -993,7 +993,7 @@ int rt_fd_close(struct rt_proc *p, int fd)
     return r < 0 ? r : 0;
 }
 
-/* fork 组拷(参考实现 COPY_UCONTEXT 同款):fdtable 逐槽复制+两侧
+/* fork 组拷(子进程 fd 继承):fdtable 逐槽复制+两侧
  * 引用各+1——客户端 coid(rt_msg_conn_ref)与服务器 ocb(DUP 消息)
  * 互为镜像;任一失败即不继承该槽(不悬空)。 */
 static int fd_dup_server(const struct rt_fd *f)

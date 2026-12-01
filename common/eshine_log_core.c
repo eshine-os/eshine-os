@@ -8,7 +8,7 @@
  * log_emit_panic_char/log_ring_store/log_halt;log_vsnprintf 用本核
  * 自带最小实现——两侧本无 snprintf 面)。不依赖 libc:纯内建类型+
  * __builtin_va_list;bare-metal 可用;-mgeneral-regs-only 无浮点。
- * 参考实现 log/eshine_log_core.c 机制白描,clean-room 自写。
+ * 自实现日志核心(EL2 与 RTOS 双编共享)。
  */
 #include "eshine_log.h"
 

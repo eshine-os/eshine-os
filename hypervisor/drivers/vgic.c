@@ -354,7 +354,7 @@ u8 vgic_ppi_prio(const struct vgic *g, u32 intid)
 
 /* ---- 站十九D:SGI 面:泵取走即清(LR2 单通道,一次一条) ---- */
 
-/* 站十九D:ICC_SGI1R_EL1 写转发(EL2 EC 0x18 截获,基准参考实现同构:
+/* 站十九D:ICC_SGI1R_EL1 写转发(EL2 EC 0x18 截获,按 ARM GICv3 规范:
  * 该写无 vGIC 硬件面可用——QEMU 虚拟面语义外,EL1 直写会陷 EL2)。
  * 值域:IHI0069——TargetList[15:0] / Aff1[23:16](本系恒 0)/ INTID
  * [27:24] / IRM[40](位路由=全部);Aff2/3[39:32]/[55:48] 本系恒 0

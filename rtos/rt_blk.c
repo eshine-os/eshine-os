@@ -7,7 +7,7 @@
 #include "virtio.h"
 
 /* 站三十九:blkdev——第四个 resmgr 服务器 + 参数化 virtio-blk 面。
- * 参考实现机制白描:VFS=用户态 server 统一层;blk=真盘裸面(F5 块
+ * 驱动架构:VFS=用户态 server 统一层;blk=真盘裸面(块设备
  * 设备=裸盘无分区,v0)。**数据后端=宿主 vblk 设备模型**(站 9-10
  * 的静态盘:desc/avail/used 全链由宿主 EMULATED 面服务,免
  * QEMU -drive)——"文件内容只经消息送达"红线不破:扇区缓冲驻

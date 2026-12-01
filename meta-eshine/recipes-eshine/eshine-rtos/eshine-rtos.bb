@@ -2,14 +2,14 @@
 # Copyright (c) 2026 Julian Chu
 
 # 站三十四:eshine-rtos 部署配方——从源归档构建到三镜像部署。
-# 机制镜像参考实现(git archive 单仓进 WORKDIR)而零补丁:Makefile
-# 的 CROSS ?= 环境驱动,宿主工具链一行声明(v0 政策,spec §2);
+# 使用 git archive 打包源码进 WORKDIR,零补丁构建:Makefile
+# 的 CROSS ?= 环境驱动,宿主工具链一行声明(v0 政策);
 # 判据=部署产物真实可靴(verify [93]),非 parse-only。
 
 SUMMARY = "eshine-rtos: from-scratch ARM64 type-1 hypervisor + RTOS"
 DESCRIPTION = "From-scratch clean-room ARM64 Type-1 hypervisor with a \
-QNX-flavored micro RTOS guest (EL0 userland: shell, per-process address \
-spaces, three-phase IPC, resmgr servers, musl userland). Deploy-only \
+microkernel-style RTOS guest (EL0 userland: shell, per-process address \
+spaces, three-phase IPC, resource servers, musl userland). Deploy-only \
 recipe: eshine.elf (EL2 hypervisor) + rtos.bin (VM0) + guest2.bin (bare-metal guest)."
 LICENSE = "Apache-2.0"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=c4f0a156f847eac5ee2c220cb016e034"
@@ -22,7 +22,7 @@ PV = "27.04"
 SRC_URI = "file://eshine-os-${PV}.tar.gz"
 S = "${WORKDIR}/eshine-os-${PV}"
 
-# v0 工具链政策:不拉 gcc-cross(参考实现须 60 补丁切换的面),宿主
+# v0 工具链政策:不拉 gcc-cross,复用宿主
 # aarch64-linux-gnu- 四件经 layer.conf HOSTTOOLS 白名单直入;裸机
 # freestanding 构建(gcc-cross 内建=后弧)。
 INHIBIT_DEFAULT_DEPS = "1"

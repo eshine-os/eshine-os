@@ -3,8 +3,8 @@
 #include "rtos.h"
 #include "eshine_log.h"
 
-/* 站五十二:ham 健康面 v0(参考实现 ham 白描的最小站内形,批次 A 第四站)。
- * 参考实现面:实体/条件(state 型+raise 型)/动作五型/心跳三态/自愈守护。
+/* 站五十二:ham 健康监控面 v0(健康管理服务最小内核面,批次 A 第四站)。
+ * 监控模型:实体/条件(state 型+raise 型)/动作五型/心跳三态/自愈守护。
  * 站内 v0:心跳实体(名+周期+最近拍)——missed 条件(2 周期无拍=>
  * MISSED 态+log 动作[elog 入环+控制台])+恢复拍=>HEALTHY(动作=
  * 记录);动作五型取 log 型,command/signal/message/wait 型=后弧记档;

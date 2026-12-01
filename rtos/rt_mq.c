@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十七:POSIX mqueue——命名优先级消息队列(参考实现 posix_queue
- * 机制白描的站内形状:msg 型 ops+优先级;PNODE/事件位=后弧)。
+/* 站三十七:POSIX mqueue——命名优先级消息队列(资源服务架构
+ * 下 msg 型 ops+优先级队列;异步通知事件位留待后续扩展)。
  * 阻塞=站 17 pend 机器第 N 笔复用(满挂发队/空挂取队,单窗 DAIF
  * 形+成功出口缴械律,与 rt_queue/sem 同款——零新等待逻辑)。
  * 高优先先出,同优先 FIFO(插入点=首个严格更低优先者之前)。

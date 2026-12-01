@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十七:pipe——字节流双端(参考实现 "fdtable×同步队列件 会合点"
- * 机制白描的站内形状)。骑站 31 resmgr 零新 fd 线:pipesrv=第三
+/* 站三十七:pipe——字节流双端(基于 fdtable 与消息通道会合点
+ * 构建)。复用站 31 resmgr 框架零新 fd 线:pipesrv=第三
  * 个内核服务器任务(own channel+挂名 /dev/pipe),fd 三元组
  * {coid, ocb} 的 READ/WRITE/CLOSE 走既有 wire ops。
  *

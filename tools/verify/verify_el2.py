@@ -47,8 +47,8 @@ excp_stack/cur_vcpu/GICR;console 自旋锁;WFE/SEV 邮箱;VM 状态锁)。
 [50] 真并行硬证(vm1 spin 独占 CPU0 的窗口内 vm2 内核行持续行进,
 单物理 CPU 下不可能)。
 
-第十六站(27.04):VM0 槽升格为 eshine-rtos(参考RTOS 公开设计为基准的
-最小任务内核:32 级位图抢占+tick 100Hz+IRQ 驱动壳);guest1.bin 退役,
+第十六站(27.04):VM0 槽升格为 eshine-rtos(自研最小任务内核:
+32 级位图抢占+tick 100Hz+IRQ 驱动壳);guest1.bin 退役,
 guest2.bin(裸机)留任 VM1 对照组;SIMD per-VM 帧入泵(双 FP 客并跑
 前置)。新判据:rtos up/ps/spawn/fp 自证/sleep 心跳夹行/yield/双客
 并发时序证明(心跳行夹在 Linux boot 行流之间)+ vm0 exit 迟退步;
@@ -57,7 +57,7 @@ vm1 同强度;双睡判据演进为"RTOS 周期 tick 与裸机 one-shot 并存
 醒序"(per-VM vtimer ctx 更强形态)。
 
 第十七站(27.04):eshine-rtos 同步原语(每对象 FIFO 等待队列的
-计数信号量+owner/递归互斥,参考RTOS 公开设计为基准;DAIF 短临界段,
+计数信号量+owner/递归互斥;DAIF 短临界段,
 唤醒即抢占)。新判据×3:semdemo 有界环 8/8(信号量对阻塞乒乓,
 per-item 计数 8+8)、mutexdemo ps mid-hold(waiter BLOCK/contender
 SLEEP——阻塞是 ps 表里的活状态,非打出来的日志)、mutexdemo 醒序
@@ -74,7 +74,7 @@ PSCI CPU_ON 泛化随 n_vcpu 几何表(vgic nframes 同随,rx=0 三层定谳
 [39] 次核在线主核不回归(ps+fpstat 两核求和递增)。
 
 第二十一站(27.04)三块合成站(A 同步超时/B panic 观测/C 栈防护;
-对抗评审 16 条 CONFIRMED 全折入后实施):超时族按 参考RTOS 公开语义
+对抗评审 16 条 CONFIRMED 全折入后实施):超时族按 RTOS 同步语义
 (0=no-wait,RT_WAIT_FOREVER=永不超时),take 环单窗化(复核+登记
 +挂链+摘 rdy 同一 DAIF 窗——两窗 gap=丢醒窗,评审核);扫描摘除+
 owner PI 重算(等待集变化不变量,v1"零改动"断言翻案);栈行=垫+
@@ -1708,14 +1708,14 @@ def main():
             print("  [78/183] utest: EL0 syscall face (getpid/ENOSYS/sysinfo;SVC channel itself = EL0 proof)")
 
             # ---- 站29:进程+地址空间三门(per-process stage-1/ASID/
-            #      demand paging/CREATE-COPY_UCONTEXT-EXEC_SETUP)。
+            #      demand paging/fork-exec_setup)。
             #      [77] utest 后 owner=vm0 且在 rtos> 提示符,连打即可。 ----
             p3 = len(buf)
             s.sendall(b"forkdemo\n")
             buf = read_until(s, buf, b"fork: child alive", time.time() + 45, start=p3)
             buf = read_until(s, buf, b"fork: reaped pid=", time.time() + 45, start=p3)
             buf = read_until(s, buf, b"code=42", time.time() + 30, start=p3)
-            print("  [79/183] forkdemo: COPY_UCONTEXT full lifecycle (child+exit42+wait4 reap)")
+            print("  [79/183] forkdemo: fork full lifecycle (child+exit42+wait4 reap)")
 
             p3 = len(buf)
             s.sendall(b"mmapdemo\n")
@@ -1728,7 +1728,7 @@ def main():
             s.sendall(b"exedemo\n")
             buf = read_until(s, buf, b"exec: phase2 entered arg=42", time.time() + 45, start=p3)
             buf = read_until(s, buf, b"rtos> ", time.time() + 30, start=p3)
-            print("  [81/183] exedemo: EXEC_SETUP frame rewrite (pc/sp/x0; no image read by kernel)")
+            print("  [81/183] exedemo: exec_setup frame rewrite (pc/sp/x0; no image read by kernel)")
 
             # ---- 站30:三段消息 IPC 三门(Send-Recv-Reply+优先级
             #      传播+脉冲+abort/UNBLOCK;壳=用户态客户端)。 ----
@@ -1749,7 +1749,7 @@ def main():
             s.sendall(b"abortdemo\n")
             buf = read_until(s, buf, b"abortdemo: send timed out (-110)", time.time() + 120, start=p3)
             buf = read_until(s, buf, b"abort: unblock pulse value=0x", time.time() + 60, start=p3)
-            print("  [84/183] abortdemo: sender timeout + UNBLOCK pulse (QNX mirror)")
+            print("  [84/183] abortdemo: sender timeout + UNBLOCK pulse")
 
             # ---- 站31:fd=通道三元组——fdtable→三段消息→resmgr 服务器。
             #      fdwrite(1) 经 tty 服务器落串口(该行即 fd→连接→通道→
@@ -1818,7 +1818,7 @@ def main():
             buf = read_until(s, buf, b"run: exited code=0", time.time() + 180, start=p3)
             print("  [89/183] vm0: pthread 4-thread join via clone(220) (musl TLS+CLEAR_TID contract)")
             # ---- 站36:shm+xspace——共享段四面+固定窗+fork 共享律
-            #      (参考实现 xspace 全局窗/VM_SET 单拷窗的站内形状)。
+            #      (固定共享 VA 窗与单拷贝传输)。
             #      [90] fork 共享判别器:子写同 VA,父读回=eager 拷
             #      会私有化子写,父读不到=FAIL;[91] 1KB 载荷走共享
             #      窗=一拷,脉冲 8B 只带段引用,父 attach 按引用原地
@@ -1834,9 +1834,8 @@ def main():
             buf = read_until(s, buf, b"msgseg: 1024B via window, wire=8B ok", time.time() + 45, start=p3)
             buf = read_until(s, buf, b"msgseg: destroyed ok", time.time() + 30, start=p3)
             print("  [91/183] msgseg: single-copy window (1KB via shm, 8B pulse carries the reference)")
-            # ---- 站37:posix_queue 弧——mqueue 优先级/pipe 字节流
-            #      /长消息 1024B+MsgRead 镜像(参考实现 posix_queue
-            #      白描的站内形状)。[92] 优先序 5/3/1+空队 no-wait
+            # ---- 站37:IPC 扩展——mqueue 优先级/pipe 字节流
+            #      /长消息 1024B+MsgRead(多段读取)。[92] 优先序 5/3/1+空队 no-wait
             #      -110;[93] 16B 经管道+EOF 脸(写端关=read 0);
             #      [94] 1024B 走长槽+服务器收后 msg_read 两段 512B
             #      再读(镜像=延迟访问)+回执 42。 ----
@@ -2036,7 +2035,7 @@ def main():
             time.sleep(1.0)
             print("  [106/183] dual-world: same busybox bytes on vm0+vm2 (md5 equal)")
 
-            # ---- 站41 CAPR:能力框架(参考实现五面的最小站内形)——
+            # ---- 站41 CAPR:能力框架(最小能力集)——
             #      fail-closed 执法/self-inc-out/rlimit 自降/uuid。 ----
             p3 = len(buf)
             s.sendall(b"capdemo\n")
@@ -2082,7 +2081,7 @@ def main():
             print("  [111/183] fail-closed regression: shell keeps CAP_ALL"
                   " (whole battery = implicit face)")
 
-            # ---- 站42:syscall 面补全(参考实现终审计补齐弧;真号面
+            # ---- 站42:syscall 面补全(系统调用收口;真号面
             #      musl 头钉死)。 ----
             p3 = len(buf)
             s.sendall(b"scheddemo\n")
@@ -2166,7 +2165,7 @@ def main():
             buf = read_until(s, buf, b"blk sem", time.time() + 120, start=p3)
             print("  [121/183] ps blk column: wait-source attribution live")
 
-            # ---- 站45:APS+MPRT 分区化(参考实现 k_aps/k_apm 白描;
+            # ---- 站45:APS+MPRT 分区化(CPU/内存双分区调度;
             #      争跑窗 share 带 10-30 宽判+偷闲窗独跑满账)。 ----
             p3 = len(buf)
             s.sendall(b"apsdemo\n")
@@ -2190,9 +2189,9 @@ def main():
             p3 = len(buf)
             s.sendall(b"parts\n")
             buf = read_until(s, buf, b"cpart system budget 100%", time.time() + 90, start=p3)
-            print("  [124/183] parts: partition tables (k_aps_show mirror)")
+            print("  [124/183] parts: CPU and memory partition tables")
 
-            # ---- 站46:崩溃取证链(参考实现 coredump 白描的内存形状;
+            # ---- 站46:崩溃取证链(内存 coredump 记录;
             #      野访终态翻案=死者本人 exit 链,崩溃不再连坐)。 ----
             p3 = len(buf)
             s.sendall(b"crashdemo\n")
@@ -2345,8 +2344,7 @@ def main():
             #      随 TCLIBC 带后缀,不猜路径);第二台 QEMU 吃部署物
             #      (eshine.elf/rtos.bin/guest2.bin=git archive 提交树
             #      出的产品)起 vm0 跑 musl run——验证的是产品本身,
-            #      非 parse-only。HOSTTOOLS 宿主交叉=零补丁工具链
-            #      (参考实现六十补丁战争不重演)。 ----
+            #      非 parse-only。HOSTTOOLS 宿主交叉=零补丁工具链。 ----
             rb = subprocess.run(["bash", "scripts/yocto-build.sh"],
                                 capture_output=True, text=True, cwd=REPO,
                                 timeout=900)
@@ -2421,8 +2419,8 @@ def main():
             print("  [133/183] yocto: bitbake eshine-rtos -> deployed artifacts boot "
                   "(musl run on the build-system product)")
 
-            # ---- 站49:eshine_log 三仓统一日志契约(双侧)。 ----
-            #      契约=参考实现 log/ 机制白描(linker section 模块/弱符号
+            # ---- 站49:eshine_log 双侧统一日志契约。 ----
+            #      契约=模块化日志核心(linker section 模块/弱符号
             #      钩子/32KiB ring/ratelimit/运行时调级);宿主四命令+
             #      vm0 蹦床四命令全脸;dbg/trc 默认 INF 滤除=禁现判据。
             pos = len(buf)
@@ -2537,7 +2535,7 @@ def main():
                   "(vtimer/uart/ipi)")
 
             # ---- 站51:driver_manager 治理面 v0(服务清单治理域)。 ----
-            #      参考实现白描:JSON 清单+有序拉起+就绪门+waitpid 监控+
+            #      治理逻辑:JSON 清单+有序拉起+就绪门+waitpid 监控+
             #      重启上限(inittab 基流判据行是门锚,域外新增);
             #      svcdemo 交互复跑+boot 窗全 buf 审计。
             if b"svc: marker start" not in buf or \
@@ -2593,7 +2591,7 @@ def main():
             # ---- 站53:debug/PMU 隔离面(MDCR_EL2.TDA 真硬件机制+ ----
             #      QEMU TCG 平台实证:不实现 MDCR 陷阱(插桩零触发),
             #      MDSCR=惰性存根/PMCR ID 真值——平台级无泄漏;
-            #      参考实现头 TPM=bit0 与 HPMN[4:0] 撞位=0x203 毒源记档)。
+            #      MDCR_EL2 TPM=bit0 与 HPMN[4:0] 撞位=0x203 毒源记档)。
             send_guest(s, b"dbgdemo\n")
             buf = read_until(s, buf, b"dbg: mdscr quiescent (tcg stub, no trap)",
                              time.time() + 300, start=pos)

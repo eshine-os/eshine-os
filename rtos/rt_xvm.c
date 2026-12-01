@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站四十七:跨 VM 服务面(safeshm 窗+vm0 设备后端)。参考实现
- * xspace 全局窗/VM_SET 白描的站内形:宿主自有 2MB 物理雕刻
+/* 站四十七:跨 VM 服务面(safeshm 窗+vm0 设备后端)。跨 VM
+ * 固定物理共享窗与设备后端设计:宿主自有 2MB 物理雕刻
  * (PA 0x52000000)经 stage-2 双映 vm0/vm1(IPA 0x41200000 块 9);
  * vm0 侧窗口在 stage-1 入内核 EL1-only(设备后端形:EL0 经
  * demo op 代访=设备驱动同律);vm1 侧裸机直访。
@@ -11,7 +11,7 @@
  * 协议(safeshm):4KB 首页 {seq,ack,text[64]}——写方先 text
  * 后 dmb 再 bump seq(序的诚实);读方见 seq 变→dmb→读 text→
  * ack=seq(代际协议防撕裂复用;复用前写方必等 ack)。零拷
- * (参考实现 VM_SET 单拷的优记档)。 */
+ * (共享内存零拷贝传递路径)。 */
 
 struct xvm_win {
     volatile u64 seq;                /* vm0→vm1 代际(写方先备货后递增) */

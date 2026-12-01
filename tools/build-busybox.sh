@@ -94,7 +94,7 @@ APPLETS="STATIC ECHO CAT LS DATE UNAME MD5SUM SLEEP TRUE FALSE PWD \
  IFCONFIG PING FEATURE_FANCY_PING"
 # 站58:IFCONFIG+PING 入集(eth0 起 link+ARP TX 触发=帧收发设备级判据;
 # FANCY=-c/-W 参数面(实测:无 FANCY 则 "bad address '-c'" 拒参);
-# 参考实现全 applet 面=后弧,精选集纪律不变)
+# 完整 applet 集留待后续扩展,当前保持精选集)
 sed -i "s/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/" .config
 for a in $APPLETS; do
     sed -i "s/^# CONFIG_$a is not set/CONFIG_$a=y/" .config
