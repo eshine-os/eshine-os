@@ -34,13 +34,13 @@ void console_lock(void)
 
         __asm__ volatile("mrs %0, daif" : "=r"(d));
         __asm__ volatile("msr daifset, #0xf" ::: "memory");
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&con_lock));
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&con_lock) : "memory");
         if (!v) {
             unsigned long ok;
 
-            __asm__ volatile("stxr %w0, %w2, [%1]"
+            __asm__ volatile("stxr %w0, %2, [%1]"
                              : "=&r"(ok)
-                             : "r"(&con_lock), "r"(1UL));
+                             : "r"(&con_lock), "r"(1UL) : "memory");
             if (!ok) {
                 con_owner = (long)cpu_id();
                 con_nest = 1;
@@ -55,11 +55,16 @@ void console_lock(void)
 
 void console_unlock(void)
 {
+    u64 d;
+
+    __asm__ volatile("mrs %0, daif" : "=r"(d));
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
     if (--con_nest == 0UL) {
         con_owner = -1;
-        __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&con_lock));
+        __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&con_lock) : "memory");
         __asm__ volatile("sev");
     }
+    __asm__ volatile("msr daif, %0" :: "r"(d) : "memory");
 }
 
 void console_init(void)

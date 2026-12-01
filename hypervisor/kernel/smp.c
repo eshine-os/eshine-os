@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Julian Chu */
+#include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/console.h"
@@ -27,6 +28,7 @@ void secondary_main(u32 cpu)
     __asm__ volatile("isb");
     __asm__ volatile("msr vbar_el2, %0" :: "r"((u64)&el2_vector_table));
     __asm__ volatile("isb");
+    el2_mmu_init();
     gicv3_secondary_init(cpu);
     /* 站19D 收口:补 PPI26 宿主拍(计划本项,首版"专泵无量子不配"
      * 少配了兜底面)。26 在次级不只做量子——el2_irq_host 的 26 分支

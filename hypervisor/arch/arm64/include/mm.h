@@ -45,4 +45,40 @@ int stage2_build(struct vm_space *sp, u64 vmid,
                  const struct mem_region *mem, u32 n_mem,
                  const struct vm_device *dev, u32 n_dev);
 
+/* ---- EL2 Stage-1 MMU (39-bit VA, 4KB granule, W^X) ---- */
+#define EL2_MAIR_NORMAL_WBWA   0xFFUL
+#define EL2_MAIR_DEVICE_nGnRnE 0x00UL
+#define EL2_MAIR_VALUE         ((EL2_MAIR_NORMAL_WBWA << 0) | \
+                                (EL2_MAIR_DEVICE_nGnRnE << 8))
+
+#define EL2_TCR_T0SZ           25UL           /* 39-bit VA, L1 start */
+#define EL2_TCR_IRGN0_WBWA     (1UL << 8)     /* 0b01 */
+#define EL2_TCR_ORGN0_WBWA     (1UL << 10)    /* 0b01 */
+#define EL2_TCR_SH0_IS         (3UL << 12)    /* 0b11 Inner Shareable */
+#define EL2_TCR_TG0_4K         (0UL << 14)    /* 0b00 4KB */
+#define EL2_TCR_PS_40BIT       (2UL << 16)    /* 0b010 40-bit PA */
+#define EL2_TCR_RES1           ((1UL << 23) | (1UL << 31))
+#define EL2_TCR_VALUE          (EL2_TCR_RES1 | EL2_TCR_PS_40BIT | \
+                                EL2_TCR_TG0_4K | EL2_TCR_SH0_IS | \
+                                EL2_TCR_ORGN0_WBWA | EL2_TCR_IRGN0_WBWA | \
+                                EL2_TCR_T0SZ)
+
+#define EL2_S1_ATTR_NORMAL     (0UL << 2)
+#define EL2_S1_ATTR_DEVICE     (1UL << 2)
+#define EL2_S1_AP_RW           (0UL << 6)     /* AP[2]=0: EL2 RW */
+#define EL2_S1_AP_RO           (2UL << 6)     /* AP[2]=1: EL2 RO */
+#define EL2_S1_SH_INNER        (3UL << 8)
+#define EL2_S1_AF              (1UL << 10)
+#define EL2_S1_XN              (1UL << 54)    /* EL2 E2H=0 XN bit */
+
+#define EL2_SCTLR_M            (1UL << 0)
+#define EL2_SCTLR_A            (1UL << 1)
+#define EL2_SCTLR_C            (1UL << 2)
+#define EL2_SCTLR_I            (1UL << 12)
+#define EL2_SCTLR_WXN          (1UL << 19)
+
+void el2_mmu_init(void);
+u64 el2_mmu_walk(u64 va);
+void el2_mmu_dump(void);
+
 #endif /* ESHINE_MM_H */

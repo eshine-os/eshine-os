@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Julian Chu */
+#include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/console.h"
@@ -65,6 +66,7 @@ static void smp_boot_secondary(u64 mpidr, u64 ctx)
 
 void main(void)
 {
+    el2_mmu_init();
     console_init();
     gicv3_init();                     /* GIC 先于解掩(顺序即安全边界) */
     timer_init();

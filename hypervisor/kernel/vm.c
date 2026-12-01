@@ -391,13 +391,13 @@ static void vm_state_lock_take(void)
     for (;;) {
         unsigned long v;
 
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&vm_state_lock));
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&vm_state_lock) : "memory");
         if (!v) {
             unsigned long ok;
 
-            __asm__ volatile("stxr %w0, %w2, [%1]"
+            __asm__ volatile("stxr %w0, %2, [%1]"
                              : "=&r"(ok)
-                             : "r"(&vm_state_lock), "r"(1UL));
+                             : "r"(&vm_state_lock), "r"(1UL) : "memory");
             if (!ok)
                 return;
         }
@@ -407,7 +407,7 @@ static void vm_state_lock_take(void)
 
 static void vm_state_lock_drop(void)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&vm_state_lock));
+    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&vm_state_lock) : "memory");
     __asm__ volatile("sev");
 }
 
@@ -588,9 +588,9 @@ static u64 trail_lock(void)
     for (;;) {
         unsigned long v, ok;
 
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&trail_lk));
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&trail_lk) : "memory");
         if (!v) {
-            __asm__ volatile("stxr %w0, %w2, [%1]"
+            __asm__ volatile("stxr %w0, %2, [%1]"
                              : "=&r"(ok)
                              : "r"(&trail_lk), "r"(1UL) : "memory");
             if (!ok)

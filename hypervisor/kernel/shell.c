@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Julian Chu */
+#include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
 #include "kernel/include/elog.h"
 #include "kernel/include/sched.h"
@@ -163,6 +164,7 @@ static void cmd_help(void)
     console_puts("  (vm2) ping+cat /proc/net/dev -> 42B/1 包 TX 面  [170]\n");
     console_puts("  gdump <hex-pa> [len]    -> 客 RAM 取证(ARMd)    [171]\n");
     console_puts("  (vm0) run /bin/jsontest -> cJSON 解析治理清单   [172]\n");
+    console_puts("  el2mmu                 -> EL2 Stage-1 MMU 探针  [185]\n");
     console_puts("  (vm0) flush+ztest       -> slog 压缩落盘回读    [173]\n");
     console_puts("  3rd 台账完整性(宿主)  -> LEDGER+tarball 在位   [174]\n");
     console_puts("  (vm0) run /bin/cyclictest -> 唤醒延迟直方图    [175]\n");
@@ -428,6 +430,8 @@ static void dispatch(char *line)
         }
     } else if (strncmp(line, "vmdbg", 64) == 0) {
         vm_dbg_dump();                /* 站53:per-VM mdscr 槽倾倒 */
+    } else if (strncmp(line, "el2mmu", 64) == 0) {
+        el2_mmu_dump();
     } else if (strncmp(line, "vms2", 64) == 0) {
         bool ok;
         u32 id = parse_id(args, &ok);

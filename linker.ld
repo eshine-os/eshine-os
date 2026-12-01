@@ -14,6 +14,8 @@ SECTIONS
 {
     . = 0x40200000;
 
+    . = ALIGN(4096);
+    __text_start = .;
     .text : {
         KEEP(*(.text.boot))
         *(.text .text.*)
@@ -22,9 +24,18 @@ SECTIONS
     .vectors ALIGN(2048) : {
         KEEP(*(.vectors))
     } :text
+    . = ALIGN(4096);
+    __text_end = .;
 
-    .rodata : { *(.rodata .rodata.*) } :rodata
-    .data    : { *(.data .data.*) } :data
+    __rodata_start = .;
+    .rodata ALIGN(4096) : { *(.rodata .rodata.*) } :rodata
+    . = ALIGN(4096);
+    __rodata_end = .;
+
+    .data ALIGN(4096) : {
+        __data_start = .;
+        *(.data .data.*)
+    } :data
 
     /* 站49:eshine_log 模块注册段(linker section 聚合,GNU ld 自动
      * 给 __start_/__stop_;level 运行时可改故入 data 段) */
@@ -51,6 +62,9 @@ SECTIONS
                                      * CPU3(vm0.vcpu1 专泵)驻 top-0x2000 */
         secondary_stack_top = .;
     } :data
+
+    . = ALIGN(4096);
+    __image_end = .;
 
     /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }
