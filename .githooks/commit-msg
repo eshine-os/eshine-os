@@ -13,4 +13,4 @@ esac
 [ -d "$GITDIR/rebase-merge" ] || [ -d "$GITDIR/rebase-apply" ] && exit 0
 [ -f "$GITDIR/CHERRY_PICK_HEAD" ] && exit 0
 
-exec python3 "$ROOT/scripts/check-commit-msg.py" --file "$1"
+exec python3 "$ROOT/scripts/check-commit-msg.py" --staged --file "$1"

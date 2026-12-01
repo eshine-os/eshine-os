@@ -7,7 +7,7 @@ Real semantics:
   Model: <model>            primary model, if any (one line)
   Assisted-by: <model>      additional model that actually contributed
   Reviewed-by: <reviewer>   only after a real review; requires Review-Ref
-  Review-Ref: docs/reviews/<file>.md
+  Review-Ref: website:documents/docs/reviews/<file>.md (or legacy docs/reviews/<file>.md)
   Signed-off-by: Julian Chu <rootuliux@gmail.com>   mandatory, last line
 
 The legacy uniform four-line AI block is rejected on new commits. Set
@@ -23,12 +23,20 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGN = 'Signed-off-by: Julian Chu <rootuliux@gmail.com>'
 SUBJECT_RE = re.compile(r'^[a-z][a-z0-9._+/-]*: .+$')
 TRAILER_RE = re.compile(r'^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.+)$')
 REVIEW_REF_RE = re.compile(r'^docs/reviews/[A-Za-z0-9._/-]+\.md$')
+WEBSITE_REVIEW_REF_RE = re.compile(
+    r'^website:(documents/docs/reviews/[A-Za-z0-9._/-]+\.md)$'
+)
+URL_REVIEW_REF_RE = re.compile(
+    r'^https://github\.com/eshine-os/eshine-os/blob/website/'
+    r'(documents/docs/reviews/[A-Za-z0-9._/-]+\.md)$'
+)
 
 ALLOWED_KEYS = {
     'Signed-off-by', 'Model', 'Assisted-by', 'Reviewed-by', 'Review-Ref',
@@ -39,7 +47,8 @@ MODELS = {
     'claude code', 'claude',
     'claude-opus-5.5', 'claude-fable-5.1', 'claude-sonnet-5.5',
     'claude-haiku-5.5', 'glm-5.3', 'deepseek-v4.1-flash', 'deepseek-v4',
-    'qwen3.8-max', 'gemini-4-neon', 'gemini-4-flash', 'antigravity',
+    'qwen3.8-max', 'gemini-4-neon', 'gemini-4-flash', 'gemini-4-carbon',
+    'antigravity', 'codex', 'gpt-6.2-sol', 'gpt-6.2-astra',
 }
 BANNED_VALUES = {'', 'tbd', 'n/a', 'na', 'unknown', 'none'}
 
@@ -78,22 +87,67 @@ def parse_trailers(lines, errors):
     return body, trailers
 
 
-def check_review_ref(ref, commit=None):
-    if not REVIEW_REF_RE.match(ref) or '..' in ref:
-        return 'Review-Ref must be docs/reviews/<name>.md'
-    if commit is None:
-        path = os.path.join(REPO, ref)
-        if not os.path.isfile(path):
-            return 'Review-Ref file does not exist: ' + ref
-        return None
-    r = subprocess.run(['git', '-C', REPO, 'cat-file', '-e',
-                        '%s:%s' % (commit, ref)], capture_output=True)
-    if r.returncode != 0:
-        return 'Review-Ref not in commit %s: %s' % (commit[:7], ref)
+def check_review_ref(ref, commit=None, *, staged=False):
+    if '..' in ref:
+        return 'Review-Ref must not contain "..": ' + ref
+
+    m_web = WEBSITE_REVIEW_REF_RE.match(ref) or URL_REVIEW_REF_RE.match(ref)
+    if m_web:
+        doc_path = m_web.group(1)
+        if Path(doc_path).stem.lower() in {'template', 'readme'}:
+            return 'Review-Ref must point to a completed review: ' + ref
+        has_local_website_ref = False
+        content = None
+        for branch in ('website', 'origin/website'):
+            chk = subprocess.run(
+                ['git', '-C', REPO, 'rev-parse', '--verify', '--quiet', branch],
+                capture_output=True, text=True,
+            )
+            if chk.returncode != 0:
+                continue
+            has_local_website_ref = True
+            r = subprocess.run(
+                ['git', '-C', REPO, 'show', branch + ':' + doc_path],
+                capture_output=True, text=True, errors='replace',
+            )
+            if r.returncode == 0:
+                content = r.stdout
+                break
+        if content is None:
+            if has_local_website_ref:
+                return 'Review-Ref not found on website branch: ' + ref
+            return None
+    elif REVIEW_REF_RE.match(ref):
+        if Path(ref).stem.lower() in {'template', 'readme'}:
+            return 'Review-Ref must point to a completed review: ' + ref
+        if commit is not None or staged:
+            revision = commit or ''
+            r = subprocess.run(['git', '-C', REPO, 'show', revision + ':' + ref],
+                               capture_output=True, text=True, errors='replace')
+            if r.returncode != 0:
+                location = 'commit ' + commit[:7] if commit else 'the index'
+                return 'Review-Ref not in %s: %s' % (location, ref)
+            content = r.stdout
+        else:
+            try:
+                content = (Path(REPO) / ref).read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                return 'Review-Ref file does not exist: ' + ref
+    else:
+        return ('Review-Ref must be website:documents/docs/reviews/<name>.md, '
+                'its GitHub website URL, or legacy docs/reviews/<name>.md')
+
+    scope = re.search(r'^- Scope:[ \t]*(\S[^\n]*)$', content, re.MULTILINE)
+    if not scope or scope[1].startswith('<') or scope[1].strip().lower() in BANNED_VALUES:
+        return 'Review-Ref must record the reviewed scope: ' + ref
+    verdict = re.search(r'^## Verdict[ \t]*\n[ \t\n]*([^\n]+)', content, re.MULTILINE)
+    if not verdict or not re.match(r'^\**pass(?:-with-notes)?(?=$|[\s.*,:])',
+                                   verdict[1].strip(), re.IGNORECASE):
+        return 'Review-Ref must record a passing verdict: ' + ref
     return None
 
 
-def validate(message, commit=None):
+def validate(message, commit=None, *, staged=False):
     errors = []
     if not message.isascii():
         errors.append('message must be ASCII only')
@@ -182,7 +236,7 @@ def validate(message, commit=None):
         if counts.get('Review-Ref', 0) != 1:
             errors.append('Reviewed-by requires exactly one Review-Ref')
         else:
-            err = check_review_ref(values['Review-Ref'][0], commit)
+            err = check_review_ref(values['Review-Ref'][0], commit, staged=staged)
             if err:
                 errors.append(err)
 
@@ -204,6 +258,8 @@ def main():
     ap.add_argument('--file')
     ap.add_argument('--range')
     ap.add_argument('--message-stdin', action='store_true')
+    ap.add_argument('--staged', action='store_true',
+                    help='read review evidence from the Git index')
     args = ap.parse_args()
 
     if args.range:
@@ -239,7 +295,7 @@ def main():
     # Strip git comment lines in commit-editmsg files.
     msg = '\n'.join(line for line in msg.split('\n')
                     if not line.startswith('#'))
-    errs = validate(msg)
+    errs = validate(msg, staged=args.staged)
     if errs:
         for e in errs:
             print('commit-msg: ' + e, file=sys.stderr)
@@ -247,7 +303,7 @@ def main():
               'Model: <primary model>\n'
               'Assisted-by: <model>        # only if actually involved\n'
               'Reviewed-by: <reviewer>     # only after a real review\n'
-              'Review-Ref: docs/reviews/<file>.md\n'
+              'Review-Ref: website:documents/docs/reviews/<file>.md\n'
               'Signed-off-by: Julian Chu <rootuliux@gmail.com>',
               file=sys.stderr)
         return 1
