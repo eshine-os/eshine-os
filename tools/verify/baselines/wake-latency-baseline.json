@@ -1,0 +1,18 @@
+{
+  "station": 60,
+  "date": "2026-11-03",
+  "environment": "QEMU virt 4xCortex-A57 TCG -m 512; vm0 eshine-rtos 100Hz tick",
+  "demo": "/bin/cyclictest",
+  "loops": 200,
+  "period_ms": 10,
+  "buckets": {
+    "0-1ms": 0,
+    "1-5ms": 0,
+    "5-6ms": 1,
+    "6-9ms": 0,
+    "9-10ms": 149,
+    ">10ms": 50
+  },
+  "max_us": 10054,
+  "avg_us": 9972
+}

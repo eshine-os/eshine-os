@@ -40,6 +40,7 @@ advisory in the runner.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -350,16 +351,18 @@ def gate_175(ctx):
                              % s.buf[p:][-200:])
 
 
-@gate(176, "host baseline ledger: docs/benchmark/wake-latency-"
-           "baseline.md recorded (numbers non-gate, trend face) — batch D "
+@gate(176, "host baseline ledger: tools/verify/baselines/wake-latency-"
+           "baseline.json recorded (numbers non-gate, trend face) — batch D "
            "first station", fixture=None, artifacts=("none",),
       timeout_s=30.0)
 def gate_176(ctx):
-    path = os.path.join(artifacts.REPO, "docs/benchmark/",
-                        "wake-latency-baseline.md")
+    path = os.path.join(artifacts.REPO, "tools/verify/baselines/",
+                        "wake-latency-baseline.json")
     with open(path, encoding="utf-8") as bf:
-        if "9-10ms" not in bf.read():
-            raise AssertionError("[176] baseline doc missing bucket")
+        data = json.load(bf)
+    buckets = data.get("buckets", {})
+    if "9-10ms" not in buckets or buckets["9-10ms"] <= 0:
+        raise AssertionError("[176] baseline json missing 9-10ms bucket")
 
 
 @gate(179, "host SBOM integrity: manifest.yaml 8 components, version pin "

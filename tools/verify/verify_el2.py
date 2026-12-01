@@ -109,6 +109,7 @@ lowdemo 贴线深旋恰一次 warn,magic 不误伤)/console 延迟冲刷(泊位
 (vm2 靴流内 vm1 前台)——评审迁窗定谳:初版 [51] 落点 owner=host
 且 vm2 未建,needle 由宿主壳自产,门恒绿空转。79 门。
 """
+import json
 import os
 import re
 import shutil
@@ -2843,13 +2844,14 @@ def main():
                                       "bound: %r" % buf[pos:][-200:])
             print("  [175/183] vm0 cyclictest: wake-latency histogram "
                   "(one-tick bucket dominant, max within 3-tick bound)")
-            with open(os.path.join(REPO, "docs/benchmark/",
-                                   "wake-latency-baseline.md")) as bf:
-                if "9-10ms" not in bf.read():
-                    raise AssertionError("[176] baseline doc missing bucket")
-            print("  [176/183] host baseline ledger: docs/benchmark/wake-"
-                  "latency-baseline.md recorded (numbers non-gate, trend "
-                  "face) — batch D first station")
+            with open(os.path.join(REPO, "tools/verify/baselines/",
+                                   "wake-latency-baseline.json")) as bf:
+                data = json.load(bf)
+                if "9-10ms" not in data.get("buckets", {}):
+                    raise AssertionError("[176] baseline json missing bucket")
+            print("  [176/183] host baseline ledger: tools/verify/baselines/"
+                  "wake-latency-baseline.json recorded (numbers non-gate, "
+                  "trend face) — batch D first station")
 
             # ---- 站61:yocto 镜像聚合(终装)——eshine-image.bb:boot/ ----
             #      四件+run.sh+manifest.json;machine conf=启动参数单一
