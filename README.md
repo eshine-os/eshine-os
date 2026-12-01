@@ -6,118 +6,77 @@
 **[Website](https://www.eshine-os.org/)** · **[中文官网](https://www.eshine-os.org/zh/)** · **[License](LICENSE)** · **[SBOM](3rd/LEDGER.md)**
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
+[![Gates: 180/180 Green](https://img.shields.io/badge/Gates-180%2F180%20Green%20(0%20Quarantined)-1D6838.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v26.10-d9705f.svg)](https://github.com/eshine-os/eshine-os/releases/tag/v26.10)
 [![Arch](https://img.shields.io/badge/Target-ARM64%20EL2-2b2b2b.svg)](#system-architecture)
 
-**An open-source ARM64 Type-1 hypervisor and from-scratch SMP RTOS for automotive autonomous driving and robotics** — running a safety-management RTOS (`VM0`) and upstream Linux 6.6 (`VM2`) side-by-side on one machine with hardware Stage-2 isolation and 173+ replayable QEMU gates.
+**Open-source ARM64 Type-1 hypervisor and from-scratch SMP RTOS** — running a safety RTOS (`VM0`) and upstream Linux 6.6 (`VM2`) on one machine with a 4-core EL2 Stage-1 MMU, hardware Stage-2 isolation, W^X, and **180/180** green QEMU gates (**0** quarantined).
 
 > 底层之光，守护生命 · The light beneath, guarding life.
 
-## Terminal Demo
+| **180 / 180 Green** | **EL2 MMU + S2 + W^X** | **RTOS + Linux 6.6** | **25.7K LOC** |
+|---|---|---|---|
+| 0 quarantined (`+4` heavy release gates) | 4-core L3 W^X, `.ex_table`, `xvmacl` | Identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · 100% SPDX Apache-2.0 |
 
-![eshine-os terminal demo](https://www.eshine-os.org/assets/demo.v1.gif)
+## Live QEMU Demos
 
-*Captured from a single QEMU `virt` (`-smp 4`) session: EL2 hypervisor boot → `VM0` SMP RTOS running musl `/bin/hello` → `VM2` upstream Linux 6.6 running the exact same static musl binary simultaneously (`vmls` shows both `VM_RUNNING`).*
+### 1. Dual-World Boot (`VM0` RTOS + `VM2` Linux 6.6)
+![eshine-os dual-world boot demo](https://www.eshine-os.org/assets/demo-boot.v2.gif)
+
+*EL2 SMP boot → `VM0` RTOS running `/bin/hello` & BusyBox `bsh` → `VM2` Linux 6.6 running the exact same static musl `/bin/hello` → `vmls` shows both `VM_RUNNING`.*
+
+### 2. Hardware Isolation, EL2 MMU & RTOS W^X (`Gates 184–186`)
+![eshine-os hardware isolation and W^X demo](https://www.eshine-os.org/assets/demo-security.v1.gif)
+
+*`el2mmu` 4-core L3 W^X descriptors → `xvmacl 1 off` traps revoked `VM1` to `VM_DEAD` while `VM0` keeps running → `rtos> secprobe` verifies `access_ok`, `.ex_table`, and Stage-1 W^X/TLBI.*
 
 ## System Architecture
 
-![eshine-os architecture](https://www.eshine-os.org/assets/architecture.png)
+![eshine-os mixed-criticality architecture](https://www.eshine-os.org/assets/architecture.v3.png)
 
-One machine, three domains — structured along functional safety (**ISO 26262**) and cybersecurity (**ISO/SAE 21434**) isolation boundaries:
-
-| Layer / Domain | Design Target | Current Status | Key Capabilities |
+| Domain | Target | Status | Core Capabilities |
 |---|---|---|---|
-| **Type-1 Hypervisor (EL2)** | ASIL-D / CAL-4 | **Implemented** | Direct EL2 control with no host OS; per-VM Stage-2 isolation, vGICv3, vtimer, virtio-blk/net, DTB injection, PSCI VM lifecycle, CPU/memory quotas, fail-closed cross-VM windows |
-| **VM0 · Management Domain** | ASIL-D / CAL-3 | **Implemented** | From-scratch 2-vCPU SMP RTOS: 32-priority bitmap scheduler, per-process Stage-1 MMU + ASID, Send/Recv/Reply IPC + pulses, futex/signals, ramfs/procfs, HAM health monitor, musl ELF loader |
-| **VM1 · Cockpit Slot** | QM / CAL-2 | **Reserved** | Bare-metal fault-isolation test guest today; slot reserved for a future Android cockpit / cluster domain |
-| **VM2 · Linux Domain** | ASIL-A/B / CAL-2 | **Implemented** | Upstream Linux 6.6 SMP kernel + busybox initramfs + musl userland for intelligent-driving workloads |
+| **EL2 Hypervisor** | ASIL-D / CAL-4 | **Implemented** | No host OS; 4-core L3 W^X Stage-1 MMU, 64-bit spinlocks, per-VM Stage-2 (`SH=IS`, `tlbi ipas2e1is`), vGICv3, vtimer, virtio-blk/net, PSCI lifecycle, fail-closed `xvmacl` |
+| **VM0 · RTOS** | ASIL-D / CAL-3 | **Implemented** | 2-vCPU SMP kernel: 32-prio bitmap scheduler, Stage-1 W^X + ASID, `.ex_table` uaccess, Send/Recv/Reply IPC, HAM, ramfs/procfs, dual-`PT_LOAD` musl ELFs & `bsh` |
+| **VM1 · Cockpit** | QM / CAL-2 | **Reserved** | Bare-metal fault-isolation test guest today (revoked access traps to `VM_DEAD`); slot reserved for Android cluster / IVI |
+| **VM2 · Linux** | ASIL-A/B / CAL-2 | **Implemented** | Upstream Linux 6.6 SMP kernel + BusyBox 1.36 initramfs + identical static musl userland |
 
-> **Honest boundary:** ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are architectural design targets; formal third-party certification has not yet started. See [Honest Scope & Boundaries](#honest-scope--boundaries) for current scope and open limitations.
+> **Honest boundary:** ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are architectural design targets; formal third-party certification has not started.
+
+## Hardware Defense-in-Depth (`EL0 → EL1 → EL2`)
+
+![ARM64 hardware defense-in-depth](https://www.eshine-os.org/assets/security-layers.v1.png)
+
+## Replayable Verification & Codebase Footprint
+
+![eshine-os 180/180 verification matrix and 25.7K LOC breakdown](https://www.eshine-os.org/assets/verification-matrix.v1.png)
 
 ## 60-Second Quick Start
 
-### Option A — Pinned Docker / Podman Image (No Local Cross-Toolchain)
-
 ```bash
-git clone https://github.com/eshine-os/eshine-os.git
-cd eshine-os
-scripts/container.sh build      # Ubuntu 24.04 + aarch64 cross-gcc + QEMU 8.2.2
-scripts/container.sh run        # build and launch interactive QEMU
+# Option A: Pinned Docker / Podman (Ubuntu 24.04 + cross-gcc + QEMU 8.2.2)
+git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
+scripts/container.sh build && scripts/container.sh run
+
+# Option B: Native Linux (aarch64-linux-gnu-gcc, qemu-system-aarch64 8.2.x, python3)
+make && make verify-fast   # build + smoke gates (1..18)
+make run                   # interactive QEMU virt (artifacts stay in .work/)
 ```
 
-- `scripts/container.sh selftest` runs the container build + fast boot smoke gates (`1..18`).
-- Containers default to `--network none`; to fetch/build Linux guest artifacts inside the container, set `ESHINE_CONTAINER_NETWORK=bridge`. Podman is supported via `ESHINE_CONTAINER_ENGINE=podman` (see [scripts/container.sh](scripts/container.sh)).
-
-### Option B — Native Linux Host
-
-Requirements: `aarch64-linux-gnu-gcc`, `qemu-system-aarch64` (8.2.x), `python3`; optional `dtc`.
-
-```bash
-make                # build eshine.elf + rtos.bin + guest2.bin
-make verify-fast    # smoke gates (1..18): host EL2 + VM0 boot, no external artifacts
-make run            # QEMU virt; auto-fetches Linux/musl/busybox artifacts into .work/
-make verify         # full non-heavy green suite (requires .work/ artifacts)
-make verify-heavy   # Yocto / image / Docker static gates (local / release)
-```
-
-All external artifacts, logs, and sockets stay isolated under `ESHINE_WORK` (default `.work/`). For offline reuse, use `scripts/bootstrap.sh --adopt`.
-
-## What Actually Works Today
-
-- **Clean-room EL2 + RTOS codebase (~24K LOC C/ASM):** Implemented from public ARM architecture and QEMU specifications under Apache-2.0, with SPDX headers on every source file and strict GPL isolation for Linux/BusyBox guest images ([NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md)).
-- **True dual-world musl userland:** The exact same static musl ELF binary (`/bin/hello`, BusyBox) executes on both **VM0** (custom RTOS + user-space ELF loader) and **VM2** (upstream Linux 6.6) on the same hypervisor.
-- **Fixture-based replayable verification:** Stable gate namespace `1..184` where ordinary gates boot a fresh QEMU session and stateful families run isolated scenario fixtures. GitHub Actions runs **173/173 green gates across 3 shards in ~403 s** (`2026-11-18`); **4** quarantined gates are openly tracked in [tools/verify/quarantine.txt](tools/verify/quarantine.txt).
-- **Reproducible packaging:** Kernel-style [Makefile](Makefile), host-independence verification ([scripts/check-host-independence.sh](scripts/check-host-independence.sh)), and a Yocto layer ([meta-eshine/](meta-eshine/)) that builds deployable images from `git archive`.
-
-## AI-Pair Engineering & Evidence Discipline
-
-Initiated by **Julian Chu**, `eshine-os` is built in pair with AI coding models (`Claude Code`, `GLM-5.3`, `DeepSeek V4.1`, `Gemini 4 Neon`) as an engineering experiment in **gate-driven infrastructure development**:
-
-- **AI writes code; replayable QEMU gates judge truth.** Every feature lands as a vertical station slice with automated gate assertions ([tools/verify/gate_suite.py](tools/verify/gate_suite.py)).
-- **Tiered model routing & independent review.** Architecture, security boundaries, and cross-subsystem forensics are separated from implementation throughput and verified via cross-family reviews.
-- **Real commit attribution.** Every commit declares actual participating models via `Model:` / `Assisted-by:` trailers enforced in CI by [scripts/check-commit-msg.py](scripts/check-commit-msg.py) and [.github/workflows/ci.yml](.github/workflows/ci.yml).
+- `make verify` runs all **180** active green gates; `make verify-heavy` runs the **4** Yocto/Docker release gates; `scripts/bootstrap.sh --adopt` reuses offline `.work/` artifacts.
 
 ## Honest Scope & Boundaries
 
-| Area | Verified Today | Current Limitation / Next Step |
+| Area | Verified Today | Next Step |
 |---|---|---|
-| **Platform** | QEMU `virt` ARM64 (`-cpu cortex-a57 -smp 4`) | Real-board bring-up (Board HAL → RPi 5 / RK3588 / SoC) is planned next |
-| **QEMU / EL2 MMU** | Verified green on Ubuntu 24.04 / QEMU 8.2.2 | EL2 Stage-1 MMU is not yet enabled; QEMU 10.2.1 hits an EL2 alignment fault ([.github/workflows/ci.yml](.github/workflows/ci.yml)) |
-| **Safety & Security** | Stage-2 isolation, fail-closed `xvmacl`, per-process Stage-1 MMU | v0 boundary hardening (strict `access_ok`, W^X, 64-bit lock widths, SMP `vmalle1is`, fuzzing) & formal certification pending |
-| **Stability** | 173/173 green CI gates across 3 shards | Quarantined cases openly tracked in [tools/verify/quarantine.txt](tools/verify/quarantine.txt) |
+| **Platform** | QEMU `virt` ARM64 (`-cpu cortex-a57 -smp 4`, QEMU 8.2.2) | Board HAL extraction → RPi 5 / RK3588 → automotive SoC + SMMU |
+| **EL2 MMU & QEMU** | 4-core EL2 Stage-1 MMU (`M\|C\|I`, `A=0`, L3 W^X) green on 8.2.2 | Validate EL2 MMU compatibility on QEMU 10.2+ |
+| **Security Boundaries** | Stage-2 `SH=IS`/`tlbi`, `xvmacl`, `access_ok` + `.ex_table`, Stage-1 W^X, dual-`PT_LOAD` ELFs | Boundary fuzzing, active W^X fault-injection gates & formal certification |
+| **Verification** | **180 / 180** green active gates (**0** quarantined) + **4** heavy release gates | Expand real-silicon latency histograms & VM1 Android cockpit |
 
-## Status & Releases
+## Repository, Releases & AI-Pair Discipline
 
-- **`26.10`** — First release (`2026-10-21`): EL2 boot skeleton, default-deny VM state machine, true-green gate.
-- **`27.04-dev`** — Active mainline: vertical development sequence covering the Type-1 hypervisor, VM0 SMP RTOS, VM2 Linux 6.6 guest, musl userland, and Yocto/container release pipeline.
-- **Cadence:** Semi-annual `YY.MM` releases in April and October ([VERSION](VERSION)).
-
-## Repositories & Website
-
-- **Primary (GitHub):** <https://github.com/eshine-os/eshine-os.git>
-- **Mirror (Gitee):** <https://gitee.com/eshine-os/eshine-os.git>
-- **Website:** <https://www.eshine-os.org/> · [中文](https://www.eshine-os.org/zh/)
-
-## Repository Layout
-
-- [hypervisor/](hypervisor/) — ARM64 EL2 Type-1 hypervisor (`kernel/`, `drivers/`, `arch/arm64/`)
-- [rtos/](rtos/) — From-scratch VM0 SMP RTOS
-- [guest/](guest/) — Shared guest ABI headers and VM1 bare-metal test guest
-- [common/](common/) — Dual-built shared logging core
-- [tools/verify/](tools/verify/) — Fixture-based QEMU gate suite ([quarantine.txt](tools/verify/quarantine.txt))
-- [scripts/](scripts/) — Build, container, bootstrap, and commit-attribution checks
-- [meta-eshine/](meta-eshine/) — Yocto layer for reproducible deployment images
-
-## On the Name
-
-**"eshine"** conveys *"a steady light cast into the foundation"*:
-
-- **e** — embedded, essential base layer;
-- **shine** — a reliable light shining upward from the base that does not go out when failures happen.
-
-*(Naming-positioning reading, not an etymological claim.)*
-
-## License
-
-Licensed under **Apache-2.0** (see [LICENSE](LICENSE)). Every source file carries an SPDX header; third-party notices and license isolation boundaries are tracked in [NOTICE](NOTICE) and [3rd/LEDGER.md](3rd/LEDGER.md).
+- **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,337 LOC) · [rtos/](rtos/) (VM0 · 17,593 LOC) · [guest/](guest/) (ABI & VM1 · 1,139 LOC) · [common/](common/) (shared log · 617 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
+- **AI-Pair Engineering:** Initiated by **Julian Chu**; built with cross-family T3 reviews (`Gemini 4 Neon` ↔ `Codex / GPT-6.2`) alongside `Claude Code`, `GLM-5.3`, and `DeepSeek V4.1` — where replayable QEMU gates judge truth and CI enforces real `Model:` attribution ([check-commit-msg.py](scripts/check-commit-msg.py), [ci.yml](.github/workflows/ci.yml)).
+- **Releases & Mirrors:** `27.04-dev` mainline · **`v26.10`** (`2026-10-21`, [VERSION](VERSION)) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee](https://gitee.com/eshine-os/eshine-os) · **Apache-2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md)).
