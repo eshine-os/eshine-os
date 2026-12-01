@@ -42,7 +42,7 @@ def gate_45(ctx):
     s.expect("vm1: CREATED", 30.0, start=p)
     p = ctx.mark()
     s.send("vmrun 1\n")
-    s.expect("eshine> ", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
     s.expect("[vm1] eshine-guest VM1 @EL1", 60.0, start=p)
     _attach(ctx, 1, "\nvm1> ")
 
@@ -241,7 +241,7 @@ def gate_57(ctx):
     s.send("vmls\n")
     s.expect("[0] VM_RUNNING", 30.0, start=p)
     s.expect("[1] VM_DEAD", 30.0, start=p)
-    s.expect("eshine> ", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
     p = ctx.mark()
     s.send("vmstat\n")
     s.expect("[1] VM_DEAD", 30.0, start=p)

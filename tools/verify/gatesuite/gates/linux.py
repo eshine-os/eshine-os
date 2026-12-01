@@ -76,7 +76,7 @@ def scenario_linux_boot(ctx):
     s.expect("vm1: CREATED", 30.0, start=p)
     p = ctx.mark()
     s.send("vmrun 1\n")
-    s.expect("eshine> ", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
     _attach_setup(ctx, 1, "\nvm1> ")
 
     if 64 in ctx.selected:

@@ -85,7 +85,7 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
                     continue
 
         try:
-            read(b"eshine> ", 30)
+            read(b"hypervisor> ", 30)
             sx.sendall(b"vmcreate 0\n")
             read(b"vm0: CREATED", 15)
             sx.sendall(b"vmrun 0\n")

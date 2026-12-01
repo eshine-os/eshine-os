@@ -49,7 +49,7 @@ def boot_host(s, env: Env, *, timeout_s: float = 30.0) -> None:
     """Session start already consumed the banner; wait for the host prompt."""
     if env.banner not in s.buf:
         s.expect(env.banner, timeout_s)
-    s.expect("eshine> ", timeout_s)
+    s.expect("hypervisor> ", timeout_s)
 
 
 def wait_quiet(s, *, quiet_s: float = 0.25, timeout_s: float = 5.0,
@@ -112,7 +112,7 @@ def vm1_boot(s, env: Env, *, timeout_s: float = 60.0) -> None:
     s.expect("vm1: CREATED", 30.0, start=p)
     p = s.mark()
     s.send("vmrun 1\n")
-    s.expect("eshine> ", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
     s.expect("[vm1] eshine-guest VM1", timeout_s, start=p)
     s.expect("[vm1] uart irq on", timeout_s, start=p)
 
@@ -220,14 +220,14 @@ def wake_host(s, *, timeout_s: float = 25.0) -> None:
     A fault/off teardown returns the console to the host without
     printing a prompt (vm_stop sets sched_console_owner = NULL), and
     0x1d is only an escape while a guest still owns the console.  Pump
-    newlines to run the host shell's line loop and print `eshine> `.
+    newlines to run the host shell's line loop and print `hypervisor> `.
     """
     p = s.mark()
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         s.send("\n")
         try:
-            s.expect("eshine> ", min(1.5, max(0.2, deadline - time.time())),
+            s.expect("hypervisor> ", min(1.5, max(0.2, deadline - time.time())),
                      start=p)
             return
         except TimeoutError:

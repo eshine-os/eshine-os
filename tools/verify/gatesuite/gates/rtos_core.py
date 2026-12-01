@@ -21,8 +21,13 @@ def _send(ctx, line: str, *, guest: bool = False) -> int:
 @gate(19, "RX wake chain: push -> irq -> shell task READY -> prompt",
       fixture="vm0ready", timeout_s=90.0)
 def gate_19(ctx):
+    p = ctx.mark()
     recipes.attach_vm(ctx.s, 0, "\r\nrtos> ", pre_sleep_s=2.5,
                       wake_retries=6, timeout_s=25.0)
+    assert b"hypervisor> " not in ctx.s.buf[p:], "host prompt printed on guest attach"
+    p = ctx.mark()
+    ctx.s.send(b"\x1d")
+    ctx.s.expect("console -> host (escape)\r\nhypervisor> ", 30.0, start=p)
 
 
 @gate(20, "VM0 (rtos) selftest OK (x19/x30 live across 100 MMIO traps)",

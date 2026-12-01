@@ -19,7 +19,33 @@ def gate_1(ctx):
 
 @gate(2, "shell prompt ok", fixture="host", suites=("smoke", "green"))
 def gate_2(ctx):
-    ctx.s.expect("eshine> ", 30.0)
+    s = ctx.s
+    s.expect("Commands: help (list)  vmls (VMs)  version (build)\r\nhypervisor> ",
+             30.0)
+
+    p = ctx.mark()
+    s.send("help\n")
+    s.expect("Hypervisor commands\r\n", 30.0, start=p)
+    start = s.buf.index(b"Hypervisor commands\r\n", p)
+    s.expect("hypervisor> ", 30.0, start=start)
+    end = s.buf.index(b"hypervisor> ", start)
+    overview = s.buf[start:end].splitlines()
+    assert len(overview) <= 10, "help overview exceeds ten lines"
+    for heading in (b"VM:", b"Inspect:", b"Logs:", b"System:"):
+        assert any(line.lstrip().startswith(heading) for line in overview), heading
+    for entry in (b"vms2", b"xvmacl", b"help <command>"):
+        assert entry in s.buf[start:end], entry
+
+    p = ctx.mark()
+    s.send("help vmconsole  \n")
+    s.expect("Usage: vmconsole <id|host>", 30.0, start=p)
+    s.expect("Ctrl-] returns to the hypervisor from a guest.", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("help nonexistent\n")
+    s.expect("No help for that command.", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
 
 
 @gate(3, "cpu1/2/3 online (psci cpu_on) — three secondary cores up",
@@ -43,10 +69,23 @@ def gate_5(ctx):
 
 @gate(6, "vmls: empty table", fixture="host", suites=("smoke", "green"))
 def gate_6(ctx):
-    p = ctx.mark()
-    ctx.s.send("vmls\n")
-    ctx.s.expect("[0] VM_INIT", 30.0, start=p)
-    ctx.s.expect("[1] VM_INIT", 30.0, start=p)
+    for typed in ("vmls", "  vmls\t", "\x7fvmls", "\u3000vmls\xa0",
+                  "\x1b[200~vmls\x1b[201~"):
+        p = ctx.mark()
+        ctx.s.send(typed + "\n")
+        ctx.s.expect("hypervisor> ", 30.0, start=p)
+        out = ctx.s.buf[p:]
+        assert b"VM table:" in out, (typed, out)
+        for slot in range(3):
+            assert ("[%d] VM_INIT" % slot).encode() in out
+
+    for arg in ("0", "1", "5"):
+        p = ctx.mark()
+        ctx.s.send("vmls " + arg + "\n")
+        ctx.s.expect("hypervisor> ", 30.0, start=p)
+        out = ctx.s.buf[p:]
+        assert b"Usage: vmls" in out and b"VM table:" not in out
+
 
 
 @gate(7, "vmcreate 0 -> CREATED", fixture="host",
@@ -77,7 +116,7 @@ def gate_185(ctx):
     p = ctx.mark()
     ctx.s.send("el2mmu\n")
     ctx.s.expect("uart   va=0x", 30.0, start=p)
-    ctx.s.expect("eshine> ", 30.0, start=p)
+    ctx.s.expect("hypervisor> ", 30.0, start=p)
     out = ctx.s.buf[p:]
 
     hdr = re.search(

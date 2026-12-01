@@ -1,5 +1,5 @@
 [
- {"expect": "eshine> "},
+ {"expect": "hypervisor> "},
  {"send": "vmcreate 0", "expect": "vm0: CREATED"},
  {"send": "vmrun 0", "expect": "rtos: up (eshine-rtos"},
  {"expect": "srv: pm bound stdio", "timeout": 90, "fail_if": "pm stdio bind failed"},

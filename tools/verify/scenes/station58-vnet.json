@@ -1,5 +1,5 @@
 [
- {"expect": "eshine> "},
+ {"expect": "hypervisor> "},
  {"send": "vmcreate 2", "expect": "vm2: CREATED"},
  {"send": "vmrun 2", "expect": "Booting Linux on physical CPU", "timeout": 300},
  {"expect": "Run /init as init process", "timeout": 420},

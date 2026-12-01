@@ -70,6 +70,7 @@ struct vcpu *vm_vtimer_runnable_owner(u32 cpu); /* 站28:本核 vtimer 归属的
 u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size);  /* 静态翻译(virtio/vuart 设备数据面) */
 int  vm_kill(u32 id);
 void vm_list(void);
+bool vm_guest_ram_contains(u64 pa, u64 len);
 void vm_dbg_dump(void);
 void vm_s2_ram_dump(u32 id);
 int vm_xvm_acl(u32 id, u32 on);

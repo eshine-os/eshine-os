@@ -115,7 +115,9 @@ def gate_129(ctx):
     s.expect("rtos: alive", 30.0, start=p)
     recipes.hotkey(s, "1", timeout_s=300.0)
     recipes.hotkey(s, "2", timeout_s=300.0)
+    p = ctx.mark()
     recipes.hotkey(s, "h", expect_vm=False, timeout_s=30.0)
+    s.expect("console -> host\r\nhypervisor> ", 30.0, start=p)
 
 
 @gate(130, "rtos exit -> VM_DEAD (HVC#1 face, RX auto-reclaimed)",
@@ -869,14 +871,10 @@ def gate_157_name():
       fixture="dual", timeout_s=180.0)
 def gate_184(ctx):
     s = ctx.s
-    p = _line(s, "help")
-    s.expect("vms2 1 / vmconsole 1 / xvm / host", 30.0, start=p)
-    s.expect("xvmacl 1 off / vmconsole 1 / xvm", 30.0, start=p)
-    s.expect("eshine> ", 30.0, start=p)
 
     p = _line(s, "vms2 1")
     s.expect("vm1: s2 ram l2=0x", 30.0, start=p)
-    s.expect("eshine> ", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
     match = re.search(rb"vm1: s2 ram l2=0x([0-9a-f]{16})\r?\n", s.buf[p:])
     assert match, "missing VM1 L2 RAM descriptor"
     desc = int(match[1], 16)
@@ -953,7 +951,7 @@ def scenario_psci_dfx(ctx):
     ctx.check(158, gate_158_name(), check_158)
 
     # [159] host-side per-VM pump quanta.
-    recipes.escape_pump(s, "eshine> ", timeout_s=25.0)
+    recipes.escape_pump(s, "hypervisor> ", timeout_s=25.0)
 
     def check_159():
         p = ctx.mark()

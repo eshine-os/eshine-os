@@ -1,6 +1,6 @@
 [
  {
-  "expect": "eshine> "
+  "expect": "hypervisor> "
  },
  {
   "send": "vmcreate 0",
@@ -38,7 +38,7 @@
  },
  {
   "send": "\u001d",
-  "expect": "eshine> ",
+  "expect": "hypervisor> ",
   "timeout": 90
  },
  {
@@ -90,8 +90,8 @@
   "timeout": 90
  },
  {
-  "send": "\u001d",
-  "expect": "eshine> ",
+  "send": "\u001eh",
+  "expect": "hypervisor> ",
   "timeout": 90
  },
  {

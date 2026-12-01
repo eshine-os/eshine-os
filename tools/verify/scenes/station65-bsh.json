@@ -1,6 +1,6 @@
 [
  {
-  "expect": "eshine> "
+  "expect": "hypervisor> "
  },
  {
   "send": "vmcreate 0",

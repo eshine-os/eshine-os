@@ -13,171 +13,82 @@
 #include "drivers/include/timer.h"
 
 #define SHELL_BUF_MAX 64
+#define SHELL_PROMPT "hypervisor> "
 
 static char linebuf[SHELL_BUF_MAX];
 
-static void cmd_help(void)
+struct shell_command {
+    const char *name;
+    u8 min_args, max_args;
+    const char *text;
+};
+
+static const struct shell_command command_help[] = {
+    { "vmls", 0, 0, "Usage: vmls\n  List VM slots and their current state.\n" },
+    { "vmcreate", 1, 1, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
+    { "vmrun", 1, 1, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
+    { "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
+        "  Attach to a running VM or select the host console.\n"
+        "  Ctrl-] returns to the hypervisor from a guest.\n"
+        "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
+        "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
+    { "vmstat", 0, 0, "Usage: vmstat\n  Show VM states and scheduling counters.\n" },
+    { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
+    { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
+        "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
+    { "vmrx", 0, 0, "Usage: vmrx\n  Show VM console receive counters.\n" },
+    { "vmtrail", 0, 2, "Usage: vmtrail [N] [cpu0-3]\n"
+        "  Show the latest scheduler trace entries, optionally filtered by CPU.\n"
+        "  N defaults to 512. Use 0 to show the full trace buffer.\n" },
+    { "vmdbg", 0, 0, "Usage: vmdbg\n  Show per-VM debug register state.\n" },
+    { "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
+    { "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
+    { "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
+        "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
+        "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
+    { "logmods", 0, 0, "Usage: logmods\n  List log modules and their levels.\n" },
+    { "loglevel", 1, 2, "Usage: loglevel [<module>] <level>\n"
+        "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n" },
+    { "logdump", 0, 0, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
+    { "logdemo", 0, 0, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
+    { "help", 0, 1, "Usage: help [command]\n"
+        "  List commands or show usage for a single command.\n" },
+    { "version", 0, 0, "Usage: version\n  Show build and platform information.\n" },
+    { "echo", 0, SHELL_BUF_MAX, "Usage: echo [text]\n  Print text back to the console.\n" },
+    { "state", 0, 0, "Usage: state\n  Demonstrate the VM lifecycle state machine.\n" },
+    { "tick", 0, 0, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
+};
+
+static const struct shell_command *find_command(const char *name)
 {
-    console_puts("commands: help version echo <text> state tick vmls vmcreate <id>\n");
-    console_puts("          vmrun <id> vmconsole <id|host> vmstat vmrx vmtrail [N] vmkill <id>\n");
-    console_puts("          logdemo loglevel <lvl|mod lvl> logmods logdump\n");
-    console_puts("rtos 追加: logctrl [flush|stat|echo] logdemo [N] cat /proc/* /var/log/*\n");
-    console_puts("          svcdemo(站51 清单治理域交互复跑)\n");
-    console_puts("    (前台会话期 Ctrl-](0x1d)=宿主夺回控制台)\n");
-    console_puts("    (会话期 Ctrl-^(0x1e) 前缀=控制台快捷键:0|1|2 切 VM,\n");
-    console_puts("     h 回宿主,Ctrl-^ 双击=字面直递;未绑定键=取消照常)\n");
-    console_puts("guest:    selftest sleep [N] spin dwrite dread fault echo <text> host exit\n");
-    console_puts("rtos:     selftest ps spawn <n> sleep [N] fp fpdual fpstat yield semdemo\n");
-    console_puts("          mutexdemo pidemo eventdemo queuedemo smpdemo ipidemo fpsmp\n");
-    console_puts("          tmodemo stkdemo stackcheck overflow host exit\n");
-    console_puts("make verify walkthrough (stable IDs 1..183; independent fixtures,\n");
-    console_puts("make verify-fast=smoke[1-18], make verify=green suite, make run for manual;\n");
-    console_puts("四核拓扑:vm0.v0/vm1 在 CPU0,vm2 双 vCPU 在 CPU1/2,vm0.v1 在 CPU3):\n");
-    console_puts("  echo ESHINEOKx      -> token 双次回显        [4]\n");
-    console_puts("  cpu1/2/3 online    -> psci cpu_on 三辅核起立  [3]\n");
-    console_puts("  tick x2             -> ticks 递增             [5]\n");
-    console_puts("  vmls / vmcreate 0   -> 空表 / CREATED         [6-7]\n");
-    console_puts("  vmconsole 0         -> denied: not running    [8]\n");
-    console_puts("  vmrun 0             -> [vm0] rtos banner      [9]\n");
-    console_puts("  (rtos 自报)         -> fdt ok ×3 / pl011 / gicd / gic / uart irq / virtio [10-17]\n");
-    console_puts("  (rtos 自报)         -> rtos: up 位图+tick     [18]\n");
-    console_puts("  vmconsole 0 + 回车   -> rtos> (RX 唤醒链)      [19]\n");
-    console_puts("  selftest / ps / spawn / fp / sleep 3          [20-24]\n");
-    console_puts("  yield / vmrun 0     -> PAUSED -> resumed      [25]\n");
-    console_puts("  host / vmstat       -> console->host; RUNNING [26]\n");
-    console_puts("  semdemo             -> 环 8/8(信号量阻塞乒乓)[27]\n");
-    console_puts("  mutexdemo + ps      -> waiter BLOCK 活体      [28]\n");
-    console_puts("  (mutexdemo 收尾)     -> 醒序+递归+非拥有者拒绝 [29]\n");
-    console_puts("  pidemo              -> PI 反超(mid 饿死 low,high boost)[30]\n");
-    console_puts("  fpdual              -> 双 FP 任务双精确(帧)[31]\n");
-    console_puts("  eventdemo           -> AND 双拍齐醒+OR 单拍即醒 [32]\n");
-    console_puts("  queuedemo           -> 16 条环+满发阻塞        [33]\n");
-    console_puts("  fpstat              -> lazy: M fp-saves << N switches [34]\n");
-    console_puts("  cpu1 online(rtos psci) -> 次核自报+GIC 帧1 回读 [35]\n");
-    console_puts("  smpdemo             -> 双核计数行交错(cpu1>=2)  [36]\n");
-    console_puts("  ipidemo             -> SGI 往返>=20+跨核唤醒 3   [37]\n");
-    console_puts("  fpsmp               -> per-CPU FP 帧双精确       [38]\n");
-    console_puts("  ps / fpstat         -> 次核在线主核不回归       [39]\n");
-    console_puts("  tmodemo             -> 超时全弧+PI 14->9->14    [40]\n");
-    console_puts("  stkdemo/stackcheck  -> 水位收缩+magic ok+ps 列 [41]\n  swtdemo             -> 软定时器三面(单发/周期/取消)[42]\n");
-    console_puts("  irqdemo            -> 注册表链式包装/计数/恢复  [43]\n");
-    console_puts("  lowdemo            -> 贴线守卫恰一次 warn       [44]\n");
-    console_puts("  vmcreate 1 / vmrun 1 / vmconsole 1          [45-46]\n");
-    console_puts("  vm0 echo(提示符零刷屏)+vm1 dwrite+dread/vm1 echo [47-49]\n");
-    console_puts("  vm1 spin -> spun(preempts 差>=2)            [50]\n");
-    console_puts("  vm0 sleep 公平+vm1 后台醒                    [51-52]\n");
-    console_puts("  双睡醒序(rtos 2s 先于 vm1 one-shot 4s)      [53]\n");
-    console_puts("  双醒后双活 echo                                [54]\n");
-    console_puts("  持久化:重建后旧数据仍在                       [55]\n");
-    console_puts("  fault -> vm1 隔离死,宿主无损                  [56]\n");
-    console_puts("  vmls(rtos RUNNING 留活)/宿主完整/退场后 tick   [57-59; 58->59]\n");
-    console_puts("  vmkill 拒绝路径 / vmstat 收尾                 [60-61; 61->57]\n");
-    console_puts("  vmcreate 2 / vmrun 2 -> Booting Linux          [62]\n");
-    console_puts("  smp: Brought up 1 node, 2 CPUs -> 第二 vCPU 上线 [63]\n");
-    console_puts("  vm1 复活 spin 独占 CPU0,vm2 行进=真并行       [64]\n");
-    console_puts("  echo storm 10/10  -> 延迟冲刷(vm2 靴流内)     [65]\n");
-    console_puts("  Machine model / arch_timer / GICv3          [66-68]\n");
-    console_puts("  hb 注入(站24)  -> tick 递增夹 boot 流=双客并发 [69]\n");
-    console_puts("  ttyAMA0 / vda 128 blocks / initramfs / busybox 壳 [70-73]\n");
-    console_puts("    (0x1d Ctrl-] = 宿主夺回;owner 不再自动归还)\n");
-    console_puts("  echo TOKEN / cat /proc/cpuinfo(cpuinfo 0xd07) [75-76]\n");
-    console_puts("  cat /proc/cpuinfo -> processor 1(双核用户态)  [76]\n");
-    console_puts("  /bin/hello -> 同一 musl ELF 双世界右翼   [77]\n");
-    console_puts("  utest               -> EL0 syscall 面(pid/NI/sysinfo)  [78]\n");
-    console_puts("  forkdemo            -> fork 全生命周期            [79]\n");
-    console_puts("  mmapdemo            -> 缺页零填+rw+munmap         [80]\n");
-    console_puts("  exedemo             -> exec_setup 帧改写(pc/sp/x0)[81]\n");
-    console_puts("  ipcdemo             -> 三段消息+优先级传播       [82]\n");
-    console_puts("  pulsedemo           -> 异步脉冲 5 连发/排空     [83]\n");
-    console_puts("  abortdemo           -> 发送超时+UNBLOCK 脉冲    [84]\n");
-    console_puts("  fddemo              -> fd=通道三元组四脸走服务器 [85]\n");
-    console_puts("  futexdemo           -> WAIT/WAKE 四脸+真阻塞   [86]\n");
-    console_puts("  sigdemo             -> kill 打断重启(ERESTARTSYS)[87]\n");
-    console_puts("  run /bin/hello      -> musl 双世界左翼(用户态 loader) [88]\n");
-    console_puts("  run /bin/pt         -> pthread 4 线程 join(clone/TLS/CLEARTID)[89]\n");
-    console_puts("  shmdemo/msgseg      -> 共享段+固定窗+fork 共享/单拷窗 [90-91]\n");
-    console_puts("  mqdemo/pipedemo/longdemo -> mqueue 优先级/管道 EOF/长消息镜像 [92-94]\n");
-    console_puts("  sigqdemo            -> sigqueue 携值/restorer/默认终止 [95]\n");
-    console_puts("  wrdemo/lsdemo/fblkdemo -> ramfs 写时复制/枚举/块设备 [96-98]\n");
-    console_puts("  rngdemo/clockdemo   -> /dev/random 两脸+时钟真号   [99-100]\n");
-    console_puts("  procdemo/slogdemo   -> /proc 任务表+slogd 环     [101-102]\n");
-    console_puts("  run /bin/busybox echo/cat/ls/date/md5sum -> musl 精选集双世界 [103-106]\n");
-    console_puts("  initrespawn         -> inittab sysinit 落标+门拍 respawn [105]\n");
-    console_puts("  capdemo/capdemo2    -> CAPR fail-closed:VFS/SPAWN 自削拒 [107-108]\n");
-    console_puts("  rlimitdemo/uiddemo  -> max_fd 自降 EMFILE+uuid 身份 [109-110]\n");
-    console_puts("  capdemo(复跑)      -> 壳 CAP_ALL 回归(fail-closed 隐式) [111]\n");
-    console_puts("  scheddemo/unamedemo -> 调度管理面真号+utsname [112-113]\n");
-    console_puts("  pgiddemo/sigdemo2   -> 会话进程组+信号补全三脸 [114-115]\n");
-    console_puts("  timerdemo/robustdemo-> posix timer+itimer+robust 链 [116-117]\n");
-    console_puts("  cloexecdemo         -> F_SETFD 往返+父 fd 存活 [118]\n");
-    console_puts("  calltrace           -> x29 FP 链走查+panic 钩子  [119]\n");
-    console_puts("  polldemo            -> ppoll 超时/POLLIN/排空三脸 [120]\n");
-    console_puts("  ps                  -> blk 归属列(挂起原语名)     [121]\n");
-    console_puts("  apsdemo             -> CPU 分区 20%保证+偷闲     [122]\n");
-    console_puts("  mprtdemo            -> 内存分区上限(fork 也拒)  [123]\n");
-    console_puts("  parts               -> 两分区表(CPU/内存分区视图)[124]\n");
-    console_puts("  crashdemo           -> 野访=进程死非全灭+取证  [125]\n");
-    console_puts("  crashinfo           -> crash 环倾倒(三元+帧链)  [126]\n");
-    console_puts("  xvm(客)/xvmsrv      -> 跨 VM safeshm 窗交换      [127]\n");
-    console_puts("  health               -> 批四面合卷健康面板       [128]\n");
-    console_puts("  ctrl-^ 0/1/2/h      -> 快捷键三台直切+回宿主   [129]\n");
-    console_puts("  vmconsole 0 / exit -> rtos 迟退 VM_DEAD     [130]\n");
-    console_puts("  overflow -> rt_panic 指名(vm0 复活链)       [131]\n");
-    console_puts("  Ctrl-] / vmkill 2    -> 处决壳 VM+宿主完整     [132]\n");
-    console_puts("  yocto bitbake -> 部署产物可靴(musl run)[133]\n");
-    console_puts("  logdemo             -> 三级现身+滤除+限流面    [134]\n");
-    console_puts("  loglevel elog dbg    -> 复跑 dbg/trc 现身(调级) [135]\n");
-    console_puts("  logmods             -> 双模块表(段聚合)       [136]\n");
-    console_puts("  logdump             -> 环倾倒+boot 行环审计    [137]\n");
-    console_puts("  (vm0) logdemo       -> rtos 契约三级+滤除+限流 [138]\n");
-    console_puts("  (vm0) loglevel/logmods -> 调级生效+模块表     [139]\n");
-    console_puts("  (vm0) logctrl flush+cat -> klog 环收割入 /var/log [140]\n");
-    console_puts("  (vm0) slogdemo+cat  -> 用户源 'S [X]' 行入卷    [141]\n");
-    console_puts("  (vm0) logdemo 16+stat -> 双世代轮转(slog+.1)   [142]\n");
-    console_puts("  (vm0) cat /proc/meminfo -> 页池账(前缀路由)    [143]\n");
-    console_puts("  (vm0) cat /proc/cpuinfo -> 双核行              [144]\n");
-    console_puts("  (vm0) cat /proc/interrupts -> 逐中断计数行     [145]\n");
-    console_puts("  (vm0) svcdemo          -> 清单治理域(有序+门)  [146]\n");
-    console_puts("  (vm0) svcdemo(续)       -> respawn 监控+上限   [147]\n");
-    console_puts("  (vm0) svcdemo(收)       -> 治理链收口          [148]\n");
-    console_puts("  (vm0) ham add/beat/ls  -> 心跳实体 HEALTHY      [149]\n");
-    console_puts("  (vm0) sleep4+beat      -> MISSED->recovered   [150]\n");
-    console_puts("  (vm0) cat /var/log     -> ham warn 入卷审计    [151]\n");
-    console_puts("  (vm0) dbgdemo          -> debug/PMU 平台探针    [152]\n");
-    console_puts("  vmdbg                 -> per-VM mdscr 槽倾倒    [153]\n");
-    console_puts("  (vm1) mdscr probe      -> 第二客视图(TCG 存根)  [154]\n");
-    console_puts("  xvmacl 1 off+xvm      -> 窗撤销=fault 隔离死   [155]\n");
-    console_puts("  xvmacl 1 on+vmcreate   -> 授权复活链          [156]\n");
-    console_puts("  xvmacl 开关收口        -> ACL 状态机完整      [157]\n");
-    console_puts("  (vm0) pscidemo         -> AFFINITY_INFO 三脸    [158]\n");
-    console_puts("  vmstat(quanta)         -> per-VM 泵量子会计    [159]\n");
-    console_puts("  (vm0) pscireset        -> 复位链(重建+重启)   [160]\n");
-    console_puts("  (vm0) pscioff          -> 干净关机(无 fault)   [161]\n");
-    console_puts("  vmstat(抢占/量子)      -> per-VM 双会计面       [162]\n");
-    console_puts("  vmtrail N cpu3         -> 迹环 CPU 过滤查询     [163]\n");
-    console_puts("  vmtrail N cpu0         -> 过滤反证(无泄漏)     [164]\n");
-    console_puts("  (vm0) run /bin/sockdemo -> AF_UNIX 八门真号往返 [165]\n");
-    console_puts("  (vm0) sockdemo 重跑     -> socket 对象回收复用   [166]\n");
-    console_puts("  (vm0) run /bin/hello    -> fd 层共存无回归       [167]\n");
-    console_puts("  (vm2) ls /sys/class/net -> virtio_net 绑定      [168]\n");
-    console_puts("  (vm2) cat eth0/address  -> F_MAC 协商+配置区     [169]\n");
-    console_puts("  (vm2) ping+cat /proc/net/dev -> 42B/1 包 TX 面  [170]\n");
-    console_puts("  gdump <hex-pa> [len]    -> 客 RAM 取证(ARMd)    [171]\n");
-    console_puts("  (vm0) run /bin/jsontest -> cJSON 解析治理清单   [172]\n");
-    console_puts("  el2mmu                 -> EL2 Stage-1 MMU 探针  [185]\n");
-    console_puts("  (vm0) flush+ztest       -> slog 压缩落盘回读    [173]\n");
-    console_puts("  3rd 台账完整性(宿主)  -> LEDGER+tarball 在位   [174]\n");
-    console_puts("  (vm0) run /bin/cyclictest -> 唤醒延迟直方图    [175]\n");
-    console_puts("  基线账(宿主)          -> docs/benchmark 落盘   [176]\n");
-    console_puts("  yocto 镜像聚合          -> boot/+run.sh+manifest [177]\n");
-    console_puts("  镜像 run.sh 真靴        -> musl hello(终装产品) [178]\n");
-    console_puts("  sbom-check(宿主)       -> manifest+pin+NOTICE  [179]\n");
-    console_puts("  docker 弧(容器)       -> 钉链镜像+pin 对账    [180]\n");
-    console_puts("  (vm0) crashdemo        -> ELF core 落盘+解析  [181]\n");
-    console_puts("  (vm0) gcore+宿主重组   -> 双解析器对照        [182]\n");
-    console_puts("  (vm0) bsh [cmd]         -> busybox ash 子壳    [183]\n");
-    console_puts("  vms2 1 / vmconsole 1 / xvm / host -> RAM SH/AF + 窗访问预热 [184]\n");
-    console_puts("  xvmacl 1 off / vmconsole 1 / xvm -> Stage-2 fault + VM_DEAD [184]\n");
+    for (u32 i = 0; i < sizeof(command_help) / sizeof(command_help[0]); i++) {
+        if (strncmp(name, command_help[i].name, SHELL_BUF_MAX) == 0)
+            return &command_help[i];
+    }
+    return NULL;
+}
+
+static void cmd_help(const char *args)
+{
+    if (!*args) {
+        console_puts(
+            "Hypervisor commands\n"
+            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl\n"
+            "  Inspect: vmrx  vmtrail  vmdbg  vms2  el2mmu  gdump\n"
+            "  Logs:    logmods  loglevel  logdump  logdemo\n"
+            "  System:  help  version  echo  state  tick\n"
+            "\n"
+            "  Details: help <command>  (e.g. help vmconsole)\n"
+            "  Console: Ctrl-] returns here from a guest.\n");
+        return;
+    }
+
+    const struct shell_command *cmd = find_command(args);
+    if (cmd) {
+        console_puts(cmd->text);
+        return;
+    }
+    console_puts("No help for that command. Type help to list commands.\n");
 }
 
 static void cmd_version(void)
@@ -295,27 +206,91 @@ static void console_to_vm(u32 id)
  * 损坏);0x1d 逃生优先级恒高(前缀态随夺回清零)。 */
 static char vmkey_pending;
 
+/* Parse one complete unsigned argument, leaving the cursor at its delimiter. */
+static bool parse_uint(const char **cursor, unsigned base, u64 *result)
+{
+    const char *p = *cursor;
+    u64 value = 0;
+    while (*p && *p != ' ') {
+        unsigned digit;
+        if (*p >= '0' && *p <= '9')
+            digit = *p - '0';
+        else if (*p >= 'a' && *p <= 'f')
+            digit = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F')
+            digit = *p - 'A' + 10;
+        else
+            return false;
+        if (digit >= base || value > (~(u64)0 - digit) / base)
+            return false;
+        value = value * base + digit;
+        p++;
+    }
+    if (p == *cursor)
+        return false;
+    *cursor = p;
+    *result = value;
+    return true;
+}
+
+/* Treat pasted nonbreaking and full-width spaces as token separators.
+ * Normalize in place so existing argument handlers can scan ASCII spaces. */
+static bool normalize_separator(char *p)
+{
+    if (*p == '\t')
+        *p = ' ';
+    else if ((u8)p[0] == 0xc2 && (u8)p[1] == 0xa0)
+        p[0] = p[1] = ' ';
+    else if ((u8)p[0] == 0xe3 && (u8)p[1] == 0x80 && (u8)p[2] == 0x80)
+        p[0] = p[1] = p[2] = ' ';
+    return *p == ' ';
+}
+
 static void dispatch(char *line)
 {
-    /* 就地拆出第一个词与参数 */
+    while (normalize_separator(line))
+        line++;
+    if (!*line)
+        return;
     char *args = line;
-
-    while (*args && *args != ' ')
+    while (*args && !normalize_separator(args))
         args++;
-    if (*args == ' ') {
+    if (*args)
         *args++ = '\0';
-        while (*args == ' ')
-            args++;
-    } else {
-        *args = '\0';
+    while (normalize_separator(args))
+        args++;
+
+    const struct shell_command *cmd = find_command(line);
+    if (!cmd) {
+        console_puts("unknown command: ");
+        console_puts(line);
+        console_puts(" (try help)\n");
+        return;
+    }
+    if (strncmp(line, "echo", SHELL_BUF_MAX) == 0) {
+        cmd_echo(args);
+        return;
+    }
+
+    unsigned argc = 0;
+    char *end = args;
+    for (char *p = args; *p; p++) {
+        if (normalize_separator(p))
+            continue;
+        if (p == args || p[-1] == ' ')
+            argc++;
+        end = p + 1;
+    }
+    *end = '\0';
+    if (argc < cmd->min_args || argc > cmd->max_args) {
+        console_puts(cmd->text);
+        return;
     }
 
     if (strncmp(line, "help", 64) == 0) {
-        cmd_help();
+        cmd_help(args);
     } else if (strncmp(line, "version", 64) == 0) {
         cmd_version();
-    } else if (strncmp(line, "echo", 64) == 0) {
-        cmd_echo(args);
     } else if (strncmp(line, "state", 64) == 0) {
         cmd_state();
     } else if (strncmp(line, "tick", 64) == 0) {
@@ -324,53 +299,26 @@ static void dispatch(char *line)
         vm_list();
     } else if (strncmp(line, "vmrx", 64) == 0) {
         vm_rx_dump();
-    } else if (strncmp(line, "vmtrail", 7) == 0 &&
-               (line[7] == '\0' || line[7] == ' ')) {
-        /* 站25C:可选 N(最后 N 条,默认 512;0=全量 16K)——
-         * 全量倾倒是串口级灾难,取证只需死线附近窗。评审修真×3:
-         * ①分发层原是 exact strncmp——"vmtrail 1000" 整串不等
-         * 落 unknown(站二十四"vmtrail 40"同型坑的二连),改前缀
-         * 匹配+词界守卫;②parse_id 只吃单字符,多位 N 静默
-         * 回退 512——补多位解析;③非数字参数原静默顶替默认值
-         * (dispatch 表中唯一不报 usage 者,站23 "静默语义错位"
-         * 同律)——补 usage 拒绝:空参=默认,数字=解析,其余拒绝。 */
+    } else if (strncmp(line, "vmtrail", 64) == 0) {
         u32 n = 512;
         int cpu_f = -1;
-
-        if (args[0] != '\0') {
-            const char *p = args;
-            int got_n = 0, got_f = 0;
-
-            for (;;) {
-                const char *q = p;
-                u32 v = 0;
-
-                while (q >= p && *q == ' ')
-                    q++;
-                p = q;
-                if (p[0] == 'c' && p[1] == 'p' && p[2] == 'u'
-                    && p[3] >= '0' && p[3] <= '3'
-                    && (p[4] == '\0' || p[4] == ' ')) {
-                    cpu_f = (int)(p[3] - '0');
-                    got_f = 1;
-                    p += 4;
-                } else if (p[0] >= '0' && p[0] <= '9') {
-                    v = 0;
-                    while (p[0] >= '0' && p[0] <= '9' && v < 100000u)
-                        v = v * 10u + (u32)(*p++ - '0');
-                    n = v;
-                    got_n = 1;
-                } else {
-                    break;
-                }
-                if (*p != ' ')
-                    break;
-                p++;
-            }
-            if (!got_n && !got_f) {
-                console_puts("usage: vmtrail [N] [cpu0-3]\n");
+        bool got_count = false;
+        const char *p = args;
+        while (*p) {
+            u64 count;
+            if (cpu_f < 0 && strncmp(p, "cpu", 3) == 0 &&
+                p[3] >= '0' && p[3] <= '3' && (!p[4] || p[4] == ' ')) {
+                cpu_f = p[3] - '0';
+                p += 4;
+            } else if (!got_count && parse_uint(&p, 10, &count) && count <= ~(u32)0) {
+                n = (u32)count;
+                got_count = true;
+            } else {
+                console_puts(cmd->text);
                 return;
             }
+            while (*p == ' ')
+                p++;
         }
         vm_trail_dump(n, cpu_f);
     } else if (strncmp(line, "vmcreate", 64) == 0) {
@@ -441,31 +389,25 @@ static void dispatch(char *line)
         else
             console_puts("usage: vms2 <id>\n");
     } else if (strncmp(line, "gdump", 64) == 0) {
-        /* 站58 取证(临):客物理内存十六进制倾倒
-         * 用法:gdump <hex-pa> [len-hex]——诊断后撤(dispatch 已
-         * 分词:解析走 args,站54 分词雷同病不再犯) */
-        u64 pa = 0, ln = 0x40UL, v;
+        u64 pa, ln = 0x40;
         const char *p = args;
 
-        while (*p == ' ')
-            p++;
-        while (*p >= '0' && *p <= 'f') {
-            v = (*p <= '9') ? (u64)(*p - '0') : (u64)(*p - 'a' + 10);
-            pa = (pa << 4) | v;
-            p++;
+        if (!parse_uint(&p, 16, &pa)) {
+            console_puts(cmd->text);
+            return;
         }
         while (*p == ' ')
             p++;
-        if (*p >= '0' && *p <= 'f') {
-            ln = 0;
-            while (*p >= '0' && *p <= 'f') {
-                v = (*p <= '9') ? (u64)(*p - '0') : (u64)(*p - 'a' + 10);
-                ln = (ln << 4) | v;
-                p++;
-            }
+        if (*p && !parse_uint(&p, 16, &ln)) {
+            console_puts(cmd->text);
+            return;
         }
-        if (ln > 0x400UL)
-            ln = 0x400UL;
+        if (ln > 0x400)
+            ln = 0x400;
+        if (!vm_guest_ram_contains(pa, ln)) {
+            console_puts("gdump: range outside guest RAM\n");
+            return;
+        }
         console_puts("gdump @");
         console_puthex(pa);
         console_puts(" len=");
@@ -498,10 +440,6 @@ static void dispatch(char *line)
             vm_kill(id);
         else
             console_puts("usage: vmkill <id>\n");
-    } else if (*line) {
-        console_puts("unknown command: ");
-        console_puts(line);
-        console_puts(" (try help)\n");
     }
 }
 
@@ -512,8 +450,10 @@ static void dispatch(char *line)
 void shell_run(void)
 {
     u32 idx = 0;
+    enum { TEXT, ESCAPE, CONTROL_SEQUENCE } input_state = TEXT;
 
-    console_puts("eshine> ");
+    console_puts("Commands: help (list)  vmls (VMs)  version (build)\n");
+    console_puts(SHELL_PROMPT);
     for (;;) {
         int ch = pl011_getc_poll();    /* 恒排空:按 owner 路由,不再门控 */
 
@@ -533,10 +473,7 @@ void shell_run(void)
                 vuart_tx_flush(&vm->vu, (u32)vm->vmid);
                 sched_console_owner = NULL;
                 console_puts("console -> host (escape)\n");
-                /* 站26 补:夺回即印提示符——回宿主必有 eshine> 的统一
-                 * 心智模型(旧版逃生后无提示符,交互者无从判活;
-                 * verify 六处 eshine> 锚均不落逃生窗后,加印零判据风险) */
-                console_puts("eshine> ");
+                console_puts(SHELL_PROMPT);
                 vmkey_pending = 0;
                 continue;
             }
@@ -558,7 +495,7 @@ void shell_run(void)
                      *(用户巡壳实测报告"最后界面卡住"——逃生/h 两路
                      * 无提示符的静止屏是卡死观感的主因之一;命令路径
                      * 的提示符由 dispatch 流程补,勿入公共函数免双印) */
-                    console_puts("eshine> ");
+                    console_puts(SHELL_PROMPT);
                     continue;
                 }
             } else if (c == 0x1e) {
@@ -601,15 +538,26 @@ void shell_run(void)
                 continue;
             }
             if (c == '\r' || c == '\n') {
+                input_state = TEXT;
                 console_putc('\n');
                 linebuf[idx] = '\0';
                 dispatch(linebuf);
                 idx = 0;
-                console_puts("eshine> ");
-            } else if ((c == 0x7f || c == '\b') && idx > 0) {
-                idx--;
-                console_puts("\b \b");
-            } else if (idx < SHELL_BUF_MAX - 1) {
+                if (!sched_console_owner)
+                    console_puts(SHELL_PROMPT);
+            } else if (c == 0x1b) {
+                input_state = ESCAPE;
+            } else if (input_state == ESCAPE) {
+                input_state = (c == '[' || c == 'O') ? CONTROL_SEQUENCE : TEXT;
+            } else if (input_state == CONTROL_SEQUENCE) {
+                if (c >= 0x40 && c <= 0x7e)
+                    input_state = TEXT;
+            } else if (c == 0x7f || c == '\b') {
+                if (idx) {
+                    idx--;
+                    console_puts("\b \b");
+                }
+            } else if (idx < SHELL_BUF_MAX - 1 && (c == '\t' || (u8)c >= ' ')) {
                 linebuf[idx++] = c;
                 console_putc(c);
             }

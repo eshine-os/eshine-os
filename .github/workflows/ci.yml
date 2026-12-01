@@ -12,7 +12,7 @@
 # Runner pin: ubuntu-24.04. The QEMU shipped by ubuntu-latest
 # (26.04 at the time of writing, qemu-system-arm 10.2.1) takes an EL2
 # alignment fault during RTOS boot (runs 43535269610..43854057149:
-# ESR_EL2=0x96000061 DFSC=alignment fault, no `eshine>` prompt).
+# ESR_EL2=0x96000061 DFSC=alignment fault, no `hypervisor>` prompt).
 # 24.04 ships QEMU 8.2.2, the version the gates were developed against.
 name: ci
 on:

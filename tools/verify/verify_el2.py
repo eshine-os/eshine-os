@@ -721,7 +721,7 @@ def main():
         try:
             # ---- 宿主三连 ----
             print("  [1/183] banner ok (" + VER + ")")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30)
             print("  [2/183] shell prompt ok")
 
             # ---- 站十八D/站二十:辅核起立(PSCI CPU_ON;上线打印在提示符
@@ -762,7 +762,7 @@ def main():
             # 站十六:VM0 槽 = eshine-rtos(任务内核客);banner 即 RTOS 身份
             pos = len(buf)
             s.sendall(b"vmrun 0\n")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30, start=pos)
             buf = read_until(s, buf, ("[vm0] eshine-rtos " + VER).encode(),
                              time.time() + 60, start=pos)   # 后台 banner:[vmN] 前缀判据(第六站)
             print("  [9/183] vmrun 0 async -> rtos banner via vuart ([vm0] prefix)")
@@ -1231,7 +1231,7 @@ def main():
             s.sendall(b"vmcreate 1\n")
             buf = read_until(s, buf, b"vm1: CREATED", time.time() + 30, start=pos)
             s.sendall(b"vmrun 1\n")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30, start=pos)
             buf = read_until(s, buf, b"[vm1] eshine-guest VM1 @EL1", time.time() + 60,
                              start=pos)   # 后台 banner 前缀判据(vm1 同律)
             print("  [45/183] vmrun 1 async -> bare-metal banner via vuart ([vm1] prefix)")
@@ -1424,7 +1424,7 @@ def main():
             s.sendall(b"vmcreate 1\n")
             buf = read_until(s, buf, b"vm1: CREATED", time.time() + 30, start=pos)
             s.sendall(b"vmrun 1\n")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30, start=pos)
             buf = read_until(s, buf, b"[vm1] eshine-guest VM1 @EL1", time.time() + 60, start=pos)
             s.sendall(b"vmconsole 1\n")
             buf = read_until(s, buf, b"console -> vm", time.time() + 300, start=pos)
@@ -1459,7 +1459,7 @@ def main():
             s.sendall(b"vmls\n")
             buf = read_until(s, buf, b"[0] VM_RUNNING", time.time() + 30, start=pos)
             buf = read_until(s, buf, b"[1] VM_DEAD", time.time() + 30, start=pos)
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30, start=pos)
             print("  [57/183] vmls: rtos RUNNING (kept for concurrency judge), bare-metal DEAD")
 
             prompt_pos = len(buf)
@@ -1510,7 +1510,7 @@ def main():
             buf = read_until(s, buf, b"vm1: CREATED", time.time() + 30, start=pos)
             p2 = len(buf)
             s.sendall(b"vmrun 1\n")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 30, start=p2)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 30, start=p2)
             s.sendall(b"vmconsole 1\n")
             buf = read_until(s, buf, b"console -> vm", time.time() + 30, start=p2)
             p2 = len(buf)
@@ -2393,7 +2393,7 @@ def main():
                                     ybuf += d
                             except socket.timeout:
                                 pass
-                    yread(b"eshine> ", 30)
+                    yread(b"hypervisor> ", 30)
                     ys.sendall(b"vmcreate 0\n")
                     yread(b"vm0: CREATED", 15)
                     ys.sendall(b"vmrun 0\n")
@@ -2602,7 +2602,7 @@ def main():
             print("  [152/183] vm0 dbgdemo: platform probe (mdscr quiescent "
                   "+ pmu id readable; real-hw variant: trapped/raz)")
             send_guest(s, b"\x1d")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 300, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 300, start=pos)
             s.sendall(b"vmdbg\n")
             buf = read_until(s, buf, b"vm0.v0: mdscr=0x", time.time() + 300,
                              start=pos)
@@ -2626,8 +2626,9 @@ def main():
             buf = read_until(s, buf, b"console -> vm", time.time() + 300, start=pos)
             send_guest(s, b"xvm\n")
             buf = read_until(s, buf, b"fault:", time.time() + 900, start=pos)
-            send_guest(s, b"\x1d")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 300, start=pos)
+            host = len(buf)
+            send_guest(s, b"\x1eh")
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 300, start=host)
             s.sendall(b"vmls\n")
             buf = read_until(s, buf, b"VM_DEAD", time.time() + 300, start=pos)
             print("  [155/183] xvmacl revoke: runtime stage-2 entry clear + "
@@ -2665,7 +2666,7 @@ def main():
             print("  [158/183] vm0 pscidemo: AFFINITY_INFO (0=ON both vcpus, "
                   "DENIED invalid)")
             send_guest(s, b"\x1d")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 300, start=pos)
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 300, start=pos)
             s.sendall(b"vmstat\n")
             buf = read_until(s, buf, b"quanta: vm0=", time.time() + 300, start=pos)
             print("  [159/183] host vmstat: per-VM pump quanta accounting "
@@ -2691,8 +2692,9 @@ def main():
                              start=pos)
             buf = read_until(s, buf, b"vm0: system off (psci)", time.time() + 900,
                              start=pos)
-            send_guest(s, b"\x1d")
-            buf = read_until(s, buf, b"eshine> ", time.time() + 300, start=pos)
+            host = len(buf)
+            send_guest(s, b"\x1eh")
+            buf = read_until(s, buf, b"hypervisor> ", time.time() + 300, start=host)
             s.sendall(b"vmls\n")
             buf = read_until(s, buf, b"VM_DEAD", time.time() + 300, start=pos)
             print("  [161/183] vm0 pscioff: SYSTEM_OFF -> clean VM_DEAD "
@@ -2909,7 +2911,7 @@ def main():
                                     ibuf += d
                             except socket.timeout:
                                 pass
-                    iread(b"eshine> ", 30)
+                    iread(b"hypervisor> ", 30)
                     isx.sendall(b"vmcreate 0\n")
                     iread(b"vm0: CREATED", 15)
                     isx.sendall(b"vmrun 0\n")

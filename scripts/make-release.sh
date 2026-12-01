@@ -119,7 +119,7 @@ try:
                     buf += d
             except socket.timeout:
                 pass
-    read_until(b"eshine> ", 30)
+    read_until(b"hypervisor> ", 30)
     s.sendall(b"vmcreate 0\n")
     read_until(b"vm0: CREATED", 15)
     s.sendall(b"vmrun 0\n")

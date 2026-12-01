@@ -79,6 +79,17 @@ static const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
             eshine_linux_dtb, eshine_linux_dtb_end },
 };
 
+bool vm_guest_ram_contains(u64 pa, u64 len)
+{
+    for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
+        const struct vm_geometry *geo = &vm_geo[id];
+        u64 offset = pa - geo->ram_pa;
+        if (pa >= geo->ram_pa && offset < geo->ram_size && len <= geo->ram_size - offset)
+            return true;
+    }
+    return false;
+}
+
 /* 站十九D:VM×vCPU→pCPU 静态绑定(不做迁移/均衡,YAGNI 红线):
  * vm2 双 vCPU——vcpu0 专泵 CPU1,vcpu1(guest 的 PSCI CPU_ON 后才有
  * 帧)专泵 CPU2。站二十:vm0 升双核——vcpu0 留 CPU0(与宿主 shell/

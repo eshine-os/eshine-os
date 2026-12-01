@@ -1,6 +1,6 @@
 [
   {"expect": "log core up, mods=2"},
-  {"expect": "eshine> "},
+  {"expect": "hypervisor> "},
   {"send": "logdemo", "expect": "logdemo err line 1", "fail_if": "logdemo dbg line"},
   {"expect": "logdemo wrn line 2"},
   {"expect": "logdemo inf line 3"},
