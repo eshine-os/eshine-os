@@ -6,17 +6,22 @@
 
 /* 表描述符: valid|table + next table addr[51:12] */
 #define DSC_TABLE(a)      (((u64)(a) & ~0xFFFULL) | 0x3UL)
+#define DSC_SH_INNER      (0x3UL << 8)
 /* 页/块描述符(DDI 0487 stage-2): addr | MemAttr[5:2] | S2AP[7:6]=RW
  *   | AF(bit10)=1 — AF 必置位,否则首访即 access-flag fault(门禁实测)
- *   | SH[9:8]=0 */
-#define DSC_MAP(a, attr)  (((u64)(a) & ~0xFFFULL) | ((attr) << 2) | (0x3UL << 6) | (0x1UL << 10) | 0x1UL)
+ *   | SH[9:8]=0b11 for Normal RAM, consistent with VTCR_EL2.SH0 */
+#define DSC_MAP(a, attr)  (((u64)(a) & ~0xFFFULL) | ((attr) << 2) | \
+                          (0x3UL << 6) | (0x1UL << 10) | 0x1UL | \
+                          ((attr) == S2_ATTR_NORMAL ? DSC_SH_INNER : 0UL))
 /* L3 页描述符 bit1=1 */
 #define DSC_PAGE(a, attr) (DSC_MAP((a), (attr)) | 0x2UL)
 /* XN[54:53]: EL0/EL1 均不可执行(设备页强制) */
 #define DSC_XN            (0x3UL << 53)
 
-#define BLK_2M  0x200000UL
-#define PG_4K   0x1000UL
+#define BLK_2M        0x200000UL
+#define PG_4K         0x1000UL
+#define RAM_IPA_BASE  0x40000000UL
+#define RAM_IPA_END   0x80000000UL
 
 /* RAM 走 l2_ram 2MB block,设备页走 l2_dev→l3_dev 4KB page(强制 XN)。
  * 配置违规(越界/不对齐/表越界)返回 -1,不 panic —— 调用方可礼貌拒绝。 */
@@ -38,12 +43,12 @@ int stage2_build(struct vm_space *sp, u64 vmid,
 
     for (i = 0; i < n_mem; i++) {
         const struct mem_region *r = &mem[i];
-        u64 base = (r->ipa - 0x40000000UL) >> 21;
+        u64 base = (r->ipa - RAM_IPA_BASE) >> 21;
 
         if (r->size == 0 || (r->size & (BLK_2M - 1)) ||
             (r->ipa & (BLK_2M - 1)) || (r->pa & (BLK_2M - 1)))
             return -1;
-        if (r->ipa < 0x40000000UL || r->ipa + r->size > 0x80000000UL)
+        if (r->ipa < RAM_IPA_BASE || r->ipa + r->size > RAM_IPA_END)
             return -1;                       /* RAM 段必须在 IPA 1-2GB 内 */
         if (base + r->size / BLK_2M > 512)
             return -1;
@@ -75,20 +80,31 @@ int stage2_build(struct vm_space *sp, u64 vmid,
     return 0;
 }
 
-/* 站54:运行时窗开关——l2_ram 单块条目清/置 + 按 VMID 的 IPA TLB 失效。
- * 运行改表三纪律(reference-audit §C2 改表守则的站内形):dsb sy 前置
- * (写落地)->TLBI IPAS2E1IS(IPA[47:12]|VMID<<48,内广播跨核生效)
- * ->dsb sy+isb 收口。窗=单 2MB 块条目(站47 几何)。 */
-void stage2_window_toggle(struct vm_space *sp, u64 vmid, u64 ipa,
-                          u64 pa, u64 attr, int on)
+/* 单个 2MB 窗口。VTTBR_EL2 选 VMID，IPAS2E1IS 的操作数为 IPA[47:12]。
+ * Stage-2 失效完成后，再清该 VM 的 Stage-1 和组合缓存项。 */
+void stage2_window_toggle(struct vm_space *sp, u64 ipa, u64 pa, u64 attr,
+                          int on)
 {
-    u64 idx = (ipa - 0x40000000UL) >> 21;
-    u64 op;
+    u64 saved_vttbr;
+    u64 idx;
 
+    if (ipa < RAM_IPA_BASE || ipa >= RAM_IPA_END || (ipa & (BLK_2M - 1)))
+        return;
+
+    idx = (ipa - RAM_IPA_BASE) >> 21;
     sp->l2_ram[idx] = on ? DSC_MAP(pa, attr) : 0UL;
-    __asm__ volatile("dsb sy");
-    op = ((vmid & 0xFFUL) << 48) | (ipa & ~0xFFFUL);
-    __asm__ volatile("tlbi ipas2e1is, %0" :: "r"(op));
-    __asm__ volatile("dsb sy");
-    __asm__ volatile("isb");
+    __asm__ volatile("dsb ishst\n\t"
+                     "mrs %[saved], vttbr_el2\n\t"
+                     "msr vttbr_el2, %[target]\n\t"
+                     "isb\n\t"
+                     "tlbi ipas2e1is, %[ipa_page]\n\t"
+                     "dsb ish\n\t"
+                     "tlbi vmalle1is\n\t"
+                     "dsb ish\n\t"
+                     "isb\n\t"
+                     "msr vttbr_el2, %[saved]\n\t"
+                     "isb"
+                     : [saved] "=&r"(saved_vttbr)
+                     : [target] "r"(sp->vttbr), [ipa_page] "r"(ipa >> 12)
+                     : "memory");
 }

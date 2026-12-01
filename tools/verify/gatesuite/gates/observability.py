@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Julian Chu
-"""Observability, logging, health, lifecycle and forensics gates 127..183.
+"""Observability, logging, health, lifecycle and forensics gates 127..184.
 
 Ported from the legacy serial verifier tools/verify/verify_el2.py.
 Out of scope here (owned by the heavy module): [133] Yocto build,
@@ -878,6 +878,53 @@ def gate_156_name():
 def gate_157_name():
     return ("xvmacl state machine: kill->revoke->grant (ACL face complete, "
             "vm1 parked clean)")
+
+
+@gate(184, "stage-2: live RAM SH/AF and safeshm revocation after access",
+      fixture="dual", timeout_s=180.0)
+def gate_184(ctx):
+    s = ctx.s
+    p = _line(s, "help")
+    s.expect("vms2 1 / vmconsole 1 / xvm / host", 30.0, start=p)
+    s.expect("xvmacl 1 off / vmconsole 1 / xvm", 30.0, start=p)
+    s.expect("eshine> ", 30.0, start=p)
+
+    p = _line(s, "vms2 1")
+    s.expect("vm1: s2 ram l2=0x", 30.0, start=p)
+    s.expect("eshine> ", 30.0, start=p)
+    match = re.search(rb"vm1: s2 ram l2=0x([0-9a-f]{16})\r?\n", s.buf[p:])
+    assert match, "missing VM1 L2 RAM descriptor"
+    desc = int(match[1], 16)
+    assert desc & 0x3 == 0x1, "expected valid L2 block: %#x" % desc
+    assert (desc >> 8) & 0x3 == 0x3, "RAM must be Inner Shareable: %#x" % desc
+    assert (desc >> 10) & 0x1 == 0x1, "RAM access flag must be set: %#x" % desc
+
+    recipes.attach_vm(s, 1, "\nvm1> ", timeout_s=25.0)
+    p = _line(s, "xvm")
+    s.expect("xvm: got 'ping from vm0'", 45.0, start=p)
+    s.expect("xvm: acked", 30.0, start=p)
+    s.expect("vm1> ", 30.0, start=p)
+    p = _line(s, "host")
+    s.expect("console -> host", 30.0, start=p)
+    recipes.wake_host(s, timeout_s=25.0)
+
+    p = _line(s, "xvmacl 1 off")
+    s.expect("xvm: window revoked", 30.0, start=p)
+    recipes.attach_vm(s, 1, "\nvm1> ", timeout_s=25.0)
+    p = _line(s, "xvm")
+    s.expect("vm1: faulted -> VM_DEAD", 30.0, start=p)
+    fault = s.buf[p:]
+    match = re.search(rb"fault: ESR=0x([0-9a-f]+) FAR=0x([0-9a-f]+) "
+                      rb"HPFAR=0x([0-9a-f]+)", fault)
+    assert match, "missing guest abort syndrome"
+    esr, far, hpfar = (int(value, 16) for value in match.groups())
+    assert esr >> 26 == 0x24 and esr & 0x3f == 0x06, (
+        "expected lower-EL data abort with L2 translation fault: ESR=%#x" % esr)
+    assert far & ~0xfff == 0x41200000 and hpfar << 8 == 0x41200000, (
+        "expected safeshm access fault: FAR=%#x HPFAR=%#x" % (far, hpfar))
+    assert b"xvm: got" not in fault and b"xvm: acked" not in fault, (
+        "guest accessed safeshm after revocation")
+    recipes.wake_host(s, timeout_s=25.0)
 
 
 @gate(158, "vm0 pscidemo: AFFINITY_INFO (0=ON both vcpus, DENIED "

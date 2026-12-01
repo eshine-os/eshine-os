@@ -88,11 +88,12 @@ class RunReport:
             return 1
         return 0
 
-    def summary_line(self) -> str:
+    def summary_line(self, *, allow_skip: bool = True) -> str:
         c = self.counts()
         red = "[" + ",".join(str(r.gate_id) for r in self.red()) + "]"
-        kind = "PARTIAL-PASS" if self.partial else (
-            "PASS" if not self.red() else "FAIL")
+        kind = "PARTIAL-PASS" if self.partial else "PASS"
+        if self.exit_code(allow_skip=allow_skip):
+            kind = "FAIL"
         return ("RESULT %s gates=%d pass=%d fail=%d skip=%d blocked=%d "
                 "flaky=%d red=%s duration=%.1fs"
                 % (kind, len(self.results), c.get(PASS, 0) + c.get(FLAKY, 0),

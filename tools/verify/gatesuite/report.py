@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from .model import BLOCKED, FAIL, FLAKY, GateResult, RunReport
+from .model import BLOCKED, FAIL, GateResult, RunReport
 
 
 def print_result(r: GateResult) -> None:
@@ -22,14 +22,5 @@ def print_result(r: GateResult) -> None:
               flush=True)
 
 
-def print_summary(report: RunReport) -> None:
-    c = report.counts()
-    red = ",".join(str(r.gate_id) for r in report.red())
-    kind = "PARTIAL-PASS" if report.partial else (
-        "PASS" if not report.red() else "FAIL")
-    print("RESULT %s gates=%d pass=%d fail=%d skip=%d blocked=%d flaky=%d "
-          "red=[%s] duration=%.1fs"
-          % (kind, len(report.results),
-             c.get("PASS", 0) + c.get(FLAKY, 0), c.get(FAIL, 0),
-             c.get("SKIP", 0), c.get(BLOCKED, 0), c.get(FLAKY, 0), red,
-             report.duration_s), flush=True)
+def print_summary(report: RunReport, *, allow_skip: bool = True) -> None:
+    print(report.summary_line(allow_skip=allow_skip), flush=True)

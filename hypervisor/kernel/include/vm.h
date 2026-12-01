@@ -71,6 +71,7 @@ u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size);  /* 静态翻译(virt
 int  vm_kill(u32 id);
 void vm_list(void);
 void vm_dbg_dump(void);
+void vm_s2_ram_dump(u32 id);
 int vm_xvm_acl(u32 id, u32 on);
 void vm_request_reset(u32 id);       /* 站55:PSCI SYSTEM_RESET 复位旗 */
 u64 vm_quanta_of(u32 id);            /* 站55:per-VM 泵量子会计 */

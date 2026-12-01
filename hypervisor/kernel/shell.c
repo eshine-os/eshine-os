@@ -174,6 +174,8 @@ static void cmd_help(void)
     console_puts("  (vm0) crashdemo        -> ELF core 落盘+解析  [181]\n");
     console_puts("  (vm0) gcore+宿主重组   -> 双解析器对照        [182]\n");
     console_puts("  (vm0) bsh [cmd]         -> busybox ash 子壳    [183]\n");
+    console_puts("  vms2 1 / vmconsole 1 / xvm / host -> RAM SH/AF + 窗访问预热 [184]\n");
+    console_puts("  xvmacl 1 off / vmconsole 1 / xvm -> Stage-2 fault + VM_DEAD [184]\n");
 }
 
 static void cmd_version(void)
@@ -426,6 +428,14 @@ static void dispatch(char *line)
         }
     } else if (strncmp(line, "vmdbg", 64) == 0) {
         vm_dbg_dump();                /* 站53:per-VM mdscr 槽倾倒 */
+    } else if (strncmp(line, "vms2", 64) == 0) {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (ok && id < ESHINE_MAX_VMS)
+            vm_s2_ram_dump(id);
+        else
+            console_puts("usage: vms2 <id>\n");
     } else if (strncmp(line, "gdump", 64) == 0) {
         /* 站58 取证(临):客物理内存十六进制倾倒
          * 用法:gdump <hex-pa> [len-hex]——诊断后撤(dispatch 已

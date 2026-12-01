@@ -1166,26 +1166,43 @@ int vm_kill(u32 id)
     return 0;
 }
 
-/* 站53:per-VM mdscr 槽倾倒——跨 VM 隔离判据(宿主查槽:vm0 写 0x1234
- * 与 vm1 写 0x5678 并存=陷阱代访真身;物理寄存器容不下两个值)。 */
 /* 站54:跨域 fail-closed 门——safeshm 窗授权(xvmacl 命令体;授权表
  * 定义在 vm_create 之前)。 */
 int vm_xvm_acl(u32 id, u32 on)
 {
-    struct eshine_vm *vm = &vm_table[id];
+    struct eshine_vm *vm;
     int had, now;
 
     if (id >= ESHINE_MAX_VMS || (id != 0 && id != 1))
         return -1;                     /* 窗只属 vm0/vm1(站47 几何) */
+    vm = &vm_table[id];
     had = xvm_acl[id];
     now = on ? 1 : 0;
     xvm_acl[id] = (u8)now;
     if (had != now && vm->state != VM_INIT && vm->state != VM_DEAD)
-        stage2_window_toggle(&vm->space, vm->vmid, 0x41200000UL,
+        stage2_window_toggle(&vm->space, 0x41200000UL,
                              0x52000000UL, S2_ATTR_NORMAL, now);
     return 0;
 }
 
+void vm_s2_ram_dump(u32 id)
+{
+    const struct eshine_vm *vm = &vm_table[id];
+
+    console_lock();
+    vm_id_label(id);
+    if (vm->state == VM_INIT || vm->state == VM_DEAD) {
+        console_puts("no live stage-2 table\n");
+    } else {
+        console_puts("s2 ram l2=0x");
+        console_puthex(vm->space.l2_ram[0]);  /* IPA VM_RAM_IPA */
+        console_puts("\n");
+    }
+    console_unlock();
+}
+
+/* 站53:per-VM mdscr 槽倾倒——跨 VM 隔离判据(宿主查槽:vm0 写 0x1234
+ * 与 vm1 写 0x5678 并存=陷阱代访真身;物理寄存器容不下两个值)。 */
 void vm_dbg_dump(void)
 {
     u32 id, vi;

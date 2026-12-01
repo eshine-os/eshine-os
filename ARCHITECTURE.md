@@ -907,13 +907,20 @@ GPL 恒仓外/NOTICE 列全/许可证本体——五面全绿才 0 退;极简 YA
 
 **站54 跨域 fail-closed 门（[155-157]——safeshm 窗 ACL+运行时 stage-2 改表,批次 B 第二站）**：
 xvmacl 授权表（默认 vm0/vm1 授权=站 47 几何保位,vm2 不授）+运行时
-开关=条目级 stage-2 改表（`stage2_window_toggle`:l2_ram 单块条目
-清/置+**运行改表三纪律**——dsb sy 前置→TLBI IPAS2E1IS（IPA[47:12]|
-VMID<<48,内广播跨核）→dsb sy+isb 收口=reference-audit §C2 改表守则的
-站内形,亦是 demand paging/balloon 的入场券）。revoke→客访问=翻译
+开关=条目级 Stage-2 改表（`stage2_window_toggle` 清/置单个 L2 2MB 块）。
+写表后 `dsb ishst`，保存并切换到目标 VM 的 `VTTBR_EL2`，以 `isb` 同步。
+依次执行 `tlbi ipas2e1is`（操作数为 `IPA >> 12`）、`dsb ish`、
+`tlbi vmalle1is`、`dsb ish`、`isb`，随后恢复原 `VTTBR_EL2` 并 `isb`。
+revoke→客访问=翻译
 fault→隔离死（默认拒绝面不动）;re-grant→DEAD/INIT 下次 vm_create
 按新旗建表（授权跨槽位复用持久）;xvmacl 命令自解析 id+词
 （parse_id 单字符局限记档）。
+
+**Stage-2 描述符与访问后撤权（[184]）**：Normal RAM 块的 `SH[9:8]=0b11`
+与 `VTCR_EL2.SH0` 一致，映射置 `AF[10]=1`。宿主 `vms2 1` 读取 VM1
+首个 L2 RAM 描述符，门禁解码位域，然后让 VM1 通过 `xvm` 读并确认
+safeshm 消息。回宿主运行 `xvmacl 1 off` 后，同一 VM1 的下一次 `xvm`
+必须在 safeshm 首个 4KB 页触发 Stage-2 L2 翻译 fault 并进入 `VM_DEAD`。
 
 **站53 debug/PMU 隔离面（[152-154]——reference-audit 审计"两仓同病"项,批次 B 首站）**：
 MDCR_EL2.TDA（bit9）guest 进场置/宿主还场清（真硬件机制：EL1 的

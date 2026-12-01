@@ -366,5 +366,5 @@ def run(selection, env: artifacts.Env | None = None,
 
     report.results.sort(key=lambda r: r.gate_id)
     report.duration_s = time.time() - t0
-    print_summary(report)
+    print_summary(report, allow_skip=not opts.strict_artifacts)
     return report

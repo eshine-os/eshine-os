@@ -37,9 +37,10 @@ struct vm_space {
     u64 vttbr;                                      /* pgd | vmid<<48 */
 };
 
+/* 运行时窗开关，IPA 必须在 RAM 段内且 2MB 对齐。 */
+void stage2_window_toggle(struct vm_space *sp, u64 ipa, u64 pa, u64 attr,
+                          int on);
 /* 从配置构建 per-VM 表;配置越界/不对齐返回 -1(调用方礼貌拒绝) */
-void stage2_window_toggle(struct vm_space *sp, u64 vmid, u64 ipa,
-                          u64 pa, u64 attr, int on);   /* 站54:运行时窗开关 */
 int stage2_build(struct vm_space *sp, u64 vmid,
                  const struct mem_region *mem, u32 n_mem,
                  const struct vm_device *dev, u32 n_dev);
