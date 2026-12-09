@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 
 from .. import artifacts, recipes, serial
@@ -1087,6 +1088,44 @@ def scenario_vm2_net(ctx):
                                  % s.buf[p:][-200:])
 
     ctx.check(171, gate_171_name(), check_171)
+
+
+@gate(187, "VM0 AF_INET UDP to VM2 Linux eth0 and back, twice across close",
+      fixture="host", artifacts=("elf", "linux"), timeout_s=210.0)
+def gate_187(ctx):
+    s = ctx.s
+    token = secrets.token_hex(5)
+
+    p = _line(s, "help vmnet")
+    s.expect("Usage: vmnet <on|off>", 15.0, start=p)
+    p = _line(s, "vmnet on")
+    s.expect("vmnet: private link enabled", 15.0, start=p)
+    recipes.vm0_ready(s, ctx.env, attach=False)
+    recipes.vm2_ready(s, ctx.env)
+    p = _line(s, "ifconfig eth0 10.0.0.2 netmask 255.255.255.0 up")
+    s.expect("~ # ", 20.0, start=p)
+    p = _line(s, f"/bin/udpdemo server {token} &")
+    s.expect(f"udp vm2 ready {token}", 15.0, start=p)
+
+    recipes.escape_to_host(s)
+    recipes.attach_vm(s, 0, "\r\nrtos> ")
+    p = _line(s, f"run /bin/udpdemo client {token}")
+    s.expect(f"udp vm0 sent {token}", 12.0, start=p)
+    # Console attachment pauses the other VM. The first request is now in
+    # Linux's RX queue, so release the console before waiting for the reply.
+    recipes.escape_to_host(s)
+    for round_no in (1, 2):
+        for vm in ("vm2", "vm0"):
+            s.expect(f"udp {vm} round {round_no} verified {token}",
+                     30.0, start=p)
+
+    p = _line(s, "vmnet off")
+    s.expect("vmnet: stop VM0 and VM2 first", 15.0, start=p)
+    for vmid in (0, 2):
+        p = _line(s, f"vmkill {vmid}")
+        s.expect("killed (host authority)", 15.0, start=p)
+    p = _line(s, "vmnet off")
+    s.expect("vmnet: private link disabled", 15.0, start=p)
 
 
 def gate_168_name():

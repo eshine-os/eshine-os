@@ -30,12 +30,11 @@ static u64 used_off(u32 num)
  * 重建数据保留是结构保证。 */
 static u8 virtio_disk[ESHINE_MAX_VMS][VIRTIO_SECTORS * 512UL];
 
-/* used 环视图(定长转译,深度上限 VIRTIO_QUEUE_MAX) */
+/* Split used ring. The mapped size is derived from the owning queue. */
 struct vq_used {
     u16 flags;
     u16 idx;
-    struct { u32 id; u32 len; } e[VIRTIO_QUEUE_MAX];
-    u16 avail_event;
+    struct { u32 id; u32 len; } e[];
 };
 
 /* 三描述符链服务:header(type/sector) + data(512B) + status(1B)。
@@ -212,132 +211,244 @@ bool virtio_irq_ready(const struct eshine_vm *vm)
            (vm->virtio.int_pend & 1u) != 0u;
 }
 
-/* ---- 站五十八:virtio-net(设备 id 1;OASIS virtio 1.1 spec clean-room) ----
- * 回环后端:tx kick 时读 tx 链(hdr 10B 跳过+帧数据入设备暂存区),再
- * 拷进 guest 预投的 rx 单描述符缓冲(帧前留 10B net 头),双 used 环
- * 同拍完成+int_pend。rx kick=v0 无待灌帧(guest 补缓冲,无积压);
- * rx 缓冲未投=丢帧计数(诚实计数器记边界)。
- *
- * **ARP 回声丢弃(v0 平台边界)**:ethtype 0x0806 的回环递送丢弃
- * (tx 完成照常)。定谳矩阵(九刀二分+插桩,站 53 MDCR/TCG 同例):
- * 撤 vIRQ=活;IRQ+空 poll=活;rx 完成无帧=活;零帧=活;IP ethtype=活;
- * ARP(请求/应答,自/他 IP,单播/广播)=死(6.6 Oops 于
- * __netif_receive_skb_core+0x4 执行 FDT 字节,ESR 0x02000000——
- * QEMU 未实现寄存器同号异常;host 侧 gdump 物理文本净且崩前崩后
- * 不变=客 stage-1/我 stage-2 映射分歧,机制未穿透)。
- * 真实 NIC 也不收自家出向广播——回环回声本就病态;RX 递送的
- * 完整证明走原路设计(宿主侧 QEMU -netdev 桥接弧,roadmap E6)。 */
+/* Host opt-in selects the VM0–VM2 Ethernet link before either VM boots.
+ * Default VM2 operation retains the standalone profile. */
+#define VIRTIO_MAX_FRAME 1526u
+#define VNET_DESC_WRITE  2u
+#define VNET_DESC_FLAGS  (VIRTQ_DESC_F_NEXT | VNET_DESC_WRITE)
 
-#define VIRTIO_MAX_FRAME 1526u         /* 以太网最大帧(v0 MTU 边界) */
-
+static const u8 rt_mac[6] = {0x52, 0x55, 0x0a, 0x00, 0x01, 0x58};
+static const u8 linux_mac[6] = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x58};
 static u8 vnet_frame[VIRTIO_MAX_FRAME];
-static u32 vnet_drop_count;
+static unsigned long vnet_lock_word;
+static bool vnet_link_enabled;
+
+static u64 vnet_lock(void)
+{
+    u64 daif;
+
+    __asm__ volatile("mrs %0, daif" : "=r"(daif));
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    for (;;) {
+        unsigned long value;
+        unsigned int busy;
+
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(value)
+                         : "r"(&vnet_lock_word) : "memory");
+        if (!value) {
+            __asm__ volatile("stxr %w0, %1, [%2]" : "=&r"(busy)
+                             : "r"(1UL), "r"(&vnet_lock_word) : "memory");
+            if (!busy)
+                return daif;
+        }
+        __asm__ volatile("yield");
+    }
+}
+
+static void vnet_unlock(u64 daif)
+{
+    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&vnet_lock_word)
+                     : "memory");
+    __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
+}
+
+void virtio_net_set_link(bool enabled)
+{
+    u64 daif = vnet_lock();
+
+    vnet_link_enabled = enabled;
+    vnet_unlock(daif);
+}
+
+static u32 vnet_queue_max(void)
+{
+    return vnet_link_enabled ? VIRTIO_NET_QUEUE_MAX : VIRTIO_QUEUE_MAX;
+}
+
+void virtio_net_attach(struct eshine_vm *vm)
+{
+    u64 daif = vnet_lock();
+
+    vm->vnet.attached = true;
+    vnet_unlock(daif);
+}
+
+void virtio_net_reset(struct eshine_vm *vm)
+{
+    u64 daif = vnet_lock();
+
+    memset(&vm->vnet, 0, sizeof(vm->vnet));
+    vnet_unlock(daif);
+}
+
+struct vnet_queue {
+    volatile struct vq_desc *desc;
+    volatile u16 *avail;
+    volatile struct vq_used *used;
+    u32 size;
+};
+
+/* Only the device owner's private RAM is a valid DMA target. */
+static void *vnet_dma(const struct eshine_vm *vm, u64 ipa, u64 bytes)
+{
+    const struct mem_region *ram = &vm->mem[0];
+
+    if (ipa < ram->ipa || bytes > ram->size ||
+        ipa - ram->ipa > ram->size - bytes)
+        return NULL;
+    return (void *)(ram->pa + ipa - ram->ipa);
+}
+
+static bool vnet_queue(const struct eshine_vm *vm, u32 id,
+                       struct vnet_queue *queue)
+{
+    const struct virtio_net *vn = &vm->vnet;
+    u64 base = (u64)vn->queue_pfn[id] << 12;
+    u32 n = vn->queue_num[id];
+
+    if (!base || !n || n > vnet_queue_max() || (n & (n - 1u)))
+        return false;
+    queue->size = n;
+    queue->desc = vnet_dma(vm, base, 16UL * n);
+    queue->avail = vnet_dma(vm, base + avail_off(n), 6UL + 2UL * n);
+    queue->used = vnet_dma(vm, base + used_off(n), 6UL + 8UL * n);
+    return queue->desc && queue->avail && queue->used;
+}
+
+static void vnet_complete(struct virtio_net *vn, const struct vnet_queue *q,
+                          u32 queue, u16 head, u32 len)
+{
+    u16 index = q->used->idx;
+    u32 slot = index & (q->size - 1u);
+
+    q->used->e[slot].id = head;
+    q->used->e[slot].len = len;
+    __asm__ volatile("dmb ishst" ::: "memory");
+    q->used->idx = (u16)(index + 1u);
+    vn->last_avail[queue]++;
+    vn->int_pend = 1u;
+}
+
+static bool vnet_live(const struct eshine_vm *vm)
+{
+    return vm->vnet.attached &&
+           (vm->vnet.status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED))
+           == VIRTIO_STATUS_DRIVER_OK;
+}
+
+static void vnet_deliver(struct eshine_vm *vm, u32 len)
+{
+    struct virtio_net *vn = &vm->vnet;
+    struct vnet_queue rx;
+    struct vq_desc desc;
+    u16 last = vn->last_avail[VIRTIO_NET_RX];
+    u16 pending, head;
+    u8 *buf;
+
+    if (!vnet_live(vm) || !vnet_queue(vm, VIRTIO_NET_RX, &rx))
+        return;
+    pending = (u16)(rx.avail[1] - last);
+    if (!pending || pending > rx.size)
+        return;
+    __asm__ volatile("dmb ishld" ::: "memory");
+    head = rx.avail[2 + (last & (rx.size - 1u))];
+    if (head >= rx.size)
+        return;
+    desc = rx.desc[head];
+    if (desc.flags != VNET_DESC_WRITE || desc.len < VIRTIO_NET_HDR + len)
+        return;
+    buf = vnet_dma(vm, desc.addr, VIRTIO_NET_HDR + len);
+    if (!buf)
+        return;
+    memset(buf, 0, VIRTIO_NET_HDR);
+    memcpy(buf + VIRTIO_NET_HDR, vnet_frame, len);
+    vnet_complete(vn, &rx, VIRTIO_NET_RX, head, VIRTIO_NET_HDR + len);
+}
+
+static u32 vnet_read_frame(const struct eshine_vm *vm,
+                           const struct vnet_queue *tx, u16 head)
+{
+    u32 skip = VIRTIO_NET_HDR;
+    u32 len = 0;
+
+    for (u32 i = 0; i < tx->size; ++i) {
+        struct vq_desc desc;
+        const u8 *buf;
+        u32 start;
+
+        if (head >= tx->size)
+            return 0;
+        desc = tx->desc[head];
+        if (desc.flags & ~VIRTQ_DESC_F_NEXT ||
+            desc.len > VIRTIO_MAX_FRAME + VIRTIO_NET_HDR)
+            return 0;
+        if (desc.len) {
+            buf = vnet_dma(vm, desc.addr, desc.len);
+            if (!buf)
+                return 0;
+            start = desc.len < skip ? desc.len : skip;
+            skip -= start;
+            if (desc.len - start > VIRTIO_MAX_FRAME - len)
+                return 0;
+            memcpy(vnet_frame + len, buf + start, desc.len - start);
+            len += desc.len - start;
+        }
+        if (!(desc.flags & VIRTQ_DESC_F_NEXT))
+            return len >= 14u ? len : 0;
+        head = desc.next;
+    }
+    return 0;
+}
+
+static bool vnet_link_frame(u32 vmid)
+{
+    const u8 *src = vmid == 0 ? rt_mac : linux_mac;
+    const u8 *dst = vmid == 0 ? linux_mac : rt_mac;
+    bool unicast = true;
+    bool broadcast = true;
+
+    for (u32 i = 0; i < 6; ++i) {
+        if (vnet_frame[6 + i] != src[i])
+            return false;
+        unicast &= vnet_frame[i] == dst[i];
+        broadcast &= vnet_frame[i] == 0xffu;
+    }
+    return unicast || broadcast;
+}
 
 static void virtio_net_process_tx(struct eshine_vm *vm)
 {
     struct virtio_net *vn = &vm->vnet;
-    u32 n = vn->queue_num[VIRTIO_NET_TX];
-    u64 base = (u64)vn->queue_pfn[VIRTIO_NET_TX] << 12;
-    struct vq_desc *desc, *rdesc;
-    u16 *avail, *ravail;
-    struct vq_used *used, *rused;
-    u16 avail_idx;
+    struct eshine_vm *peer = vm_of_vcpu(vm_vcpu(vm->vmid == 0 ? 2 : 0));
+    struct vnet_queue tx;
+    u16 last, pending;
 
-    if (n == 0u || vn->queue_pfn[VIRTIO_NET_TX] == 0u)
+    if (!vnet_live(vm) || !vnet_queue(vm, VIRTIO_NET_TX, &tx))
         return;
-    desc = (struct vq_desc *)vm_ipa_to_pa(vm, base + desc_off(), 16UL * n);
-    avail = (u16 *)vm_ipa_to_pa(vm, base + avail_off(n), 6UL + 2UL * n);
-    used = (struct vq_used *)vm_ipa_to_pa(vm, base + used_off(n),
-                                          6UL + 8UL * n);
-    if (desc == NULL || avail == NULL || used == NULL)
+    last = vn->last_avail[VIRTIO_NET_TX];
+    pending = (u16)(tx.avail[1] - last);
+    if (pending > tx.size)
         return;
+    __asm__ volatile("dmb ishld" ::: "memory");
+    while (pending--) {
+        u16 head = tx.avail[2 + (last++ & (tx.size - 1u))];
+        u32 len = vnet_read_frame(vm, &tx, head);
 
-    avail_idx = avail[1];
-    while (vn->last_avail[VIRTIO_NET_TX] != avail_idx) {
-        u16 head = avail[2 + (vn->last_avail[VIRTIO_NET_TX] & (n - 1))];
-        struct vq_desc *d = &desc[head];
-        u8 *rxbuf = NULL;
-        u16 rxhead = 0;
-        u32 copied = 0;
-        bool arp = false;
-
-        /* tx 链走读:首描述符=net 头(10B 跳过),续描述符=帧数据(gather);
-         * ethertype 探头(ARP 判定=回声丢弃边界) */
-        while (d->flags & VIRTQ_DESC_F_NEXT) {
-            struct vq_desc *nd = &desc[d->next];
-
-            if (nd->len != 0UL) {
-                u8 *src = (u8 *)vm_ipa_to_pa(vm, nd->addr, nd->len);
-
-                if (src != NULL) {
-                    if (copied == 0u && nd->len >= 14u &&
-                        src[12] == 0x08u && src[13] == 0x06u)
-                        arp = true;
-                    if (rxbuf != NULL && copied < VIRTIO_MAX_FRAME) {
-                        u32 m = nd->len > VIRTIO_MAX_FRAME - copied
-                                    ? VIRTIO_MAX_FRAME - copied : nd->len;
-
-                        memcpy(vnet_frame + copied, src, m);
-                        copied += m;
-                    }
-                }
-            }
-            d = nd;
+        if (len && vnet_link_enabled) {
+            if (vnet_live(peer) && vnet_link_frame(vm->vmid))
+                vnet_deliver(peer, len);
+        } else if (len && !(vnet_frame[12] == 8u && vnet_frame[13] == 6u)) {
+            vnet_deliver(vm, len);
         }
-
-        /* rx 缓冲:guest 预投单描述符(hdr+帧窗口);ARP 回声不递送 */
-        if (!arp) {
-            u32 rn = vn->queue_num[VIRTIO_NET_RX];
-            u64 rbase = (u64)vn->queue_pfn[VIRTIO_NET_RX] << 12;
-
-            if (rn != 0u && vn->queue_pfn[VIRTIO_NET_RX] != 0u) {
-                rdesc = (struct vq_desc *)vm_ipa_to_pa(vm, rbase + desc_off(),
-                                                       16UL * rn);
-                ravail = (u16 *)vm_ipa_to_pa(vm, rbase + avail_off(rn),
-                                              6UL + 2UL * rn);
-                rused = (struct vq_used *)vm_ipa_to_pa(vm, rbase + used_off(rn),
-                                                        6UL + 8UL * rn);
-                if (rdesc != NULL && ravail != NULL && rused != NULL &&
-                    rdesc->len > VIRTIO_NET_HDR &&
-                    copied <= rdesc->len - VIRTIO_NET_HDR &&
-                    vn->last_avail[VIRTIO_NET_RX] != ravail[1]) {
-                    rxhead = ravail[2 + (vn->last_avail[VIRTIO_NET_RX] &
-                                         (rn - 1))];
-                    rxbuf = (u8 *)vm_ipa_to_pa(vm, rdesc[rxhead].addr,
-                                                rdesc[rxhead].len);
-                    if (rxbuf != NULL) {
-                        u32 cap = (u32)rdesc[rxhead].len -
-                                  (u32)VIRTIO_NET_HDR;
-
-                        if (copied > cap)
-                            copied = cap;
-                        for (u32 i = 0; i < VIRTIO_NET_HDR; i++)
-                            rxbuf[i] = 0u;   /* 净头:无 offload 诚形 */
-                        memcpy(rxbuf + VIRTIO_NET_HDR, vnet_frame, copied);
-                        rused->e[rused->idx & (rn - 1u)].id = rxhead;
-                        rused->e[rused->idx & (rn - 1u)].len =
-                            (u32)VIRTIO_NET_HDR + copied;
-                        rused->idx++;
-                        vn->last_avail[VIRTIO_NET_RX]++;
-                    }
-                }
-            }
-        }
-        if (arp || rxbuf == NULL)
-            vnet_drop_count++;         /* ARP 回声/rx 缓冲未投:丢帧记数 */
-        used->e[used->idx & (n - 1)].id = head;
-        used->e[used->idx & (n - 1)].len = (u32)VIRTIO_NET_HDR + copied;
-        used->idx++;
-        vn->last_avail[VIRTIO_NET_TX]++;
+        vnet_complete(vn, &tx, VIRTIO_NET_TX, head, 0);
     }
-    vn->int_pend = 1u;
 }
 
-void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
+static void vnet_write(struct eshine_vm *vm, u64 off, u64 val)
 {
     struct virtio_net *vn = &vm->vnet;
 
-    (void)vmid;
+
     switch (off) {
     case VIRTIO_REG_DRV_FEATURES:
         vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;  /* 只收 MAC 位 */
@@ -348,7 +459,7 @@ void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         vn->queue_sel = (u32)val;           /* 0 rx/1 tx;他值选不中队 */
         return;
     case VIRTIO_REG_QUEUE_NUM:
-        if (((u32)val & ((u32)val - 1u)) == 0u && (u32)val <= VIRTIO_QUEUE_MAX &&
+        if (((u32)val & ((u32)val - 1u)) == 0u && (u32)val <= vnet_queue_max() &&
             vn->queue_sel < VIRTIO_NET_QUEUES)
             vn->queue_num[vn->queue_sel] = (u32)val;
         else
@@ -374,19 +485,23 @@ void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         vn->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
-        vn->status = (u32)val & 0xFFu;
+        if (val == 0) {
+            memset(vn, 0, sizeof(*vn));
+            vn->attached = true;   /* Guest reset leaves the port attached. */
+        } else {
+            vn->status = (u32)val & 0xffu;
+        }
         return;
     default:
         return;
     }
 }
 
-u64 virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
+static u64 vnet_read(struct eshine_vm *vm, u32 vmid, u64 off)
 {
-    static const u8 vnet_mac[6] = { 0x52, 0x55, 0x0a, 0x00, 0x02, 0x58 };
+    const u8 *vnet_mac = vmid == 0 ? rt_mac : linux_mac;
     struct virtio_net *vn = &vm->vnet;
 
-    (void)vmid;
     switch (off) {
     case VIRTIO_REG_MAGIC:
         return 0x74726976UL;
@@ -403,7 +518,7 @@ u64 virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
     case VIRTIO_REG_QUEUE_SEL:
         return vn->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:
-        return VIRTIO_QUEUE_MAX;
+        return vnet_queue_max();
     case VIRTIO_REG_QUEUE_PFN:
         return vn->queue_sel < VIRTIO_NET_QUEUES
                    ? vn->queue_pfn[vn->queue_sel] : 0UL;
@@ -422,8 +537,38 @@ u64 virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
     }
 }
 
+void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
+{
+    u64 daif = vnet_lock();
+
+    (void)vmid;
+    if (vm->vnet.attached && vm->vmid == vmid &&
+        (vmid == 2 || (vmid == 0 && vnet_link_enabled)))
+        vnet_write(vm, off, val);
+    vnet_unlock(daif);
+}
+
+u64 virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
+{
+    u64 daif = vnet_lock();
+    u64 value = 0;
+
+    if (vm->vnet.attached && vm->vmid == vmid &&
+        (vmid == 2 || (vmid == 0 && vnet_link_enabled)))
+        value = vnet_read(vm, vmid, off);
+
+    vnet_unlock(daif);
+    return value;
+}
+
 bool virtio_net_irq_ready(const struct eshine_vm *vm)
 {
-    return (vm->vnet.status & VIRTIO_STATUS_DRIVER_OK) != 0u &&
-           (vm->vnet.int_pend & 1u) != 0u;
+    /* VM0's sockets poll their RX ring. Linux uses the existing vIRQ. */
+    if (vm->vmid != 2)
+        return false;
+    u64 daif = vnet_lock();
+    bool pending = vnet_live(vm) && (vm->vnet.int_pend & 1u);
+
+    vnet_unlock(daif);
+    return pending;
 }

@@ -65,13 +65,11 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_irq_ready(const struct eshine_vm *vm);
 
-/* ---- 站五十八:virtio-net(设备 id 1;OASIS virtio 1.1 spec clean-room,
- * 唯一参照为 OASIS VirtIO 公开规范)。
- * 消费者=vm2 Linux virtio_net(设备级判据:驱动绑定+帧收发);
- * 后端=回环(TX 帧入设备即回灌 guest 预投的 RX 缓冲)——无栈先设备级
- * (路线 spec 诚实形),宿主侧网络弧=后弧记边界。 ---- */
+/* Legacy virtio-net on the VM0–VM2 private link. Public contract:
+ * OASIS VirtIO 1.1 legacy MMIO and network device sections. */
 #define VIRTIO_NET_BASE   0x0A001000UL   /* 第二窗口(blk 后次页,净设备独立 4K) */
 #define VIRTIO_NET_F_MAC  (1UL << 5)     /* 特性位 5:配置区 MAC(OASIS §5.1.3) */
+#define VIRTIO_NET_QUEUE_MAX 32UL          /* Allows a full Linux TX chain. */
 #define VIRTIO_NET_QUEUES 2UL            /* q0 rx(收缓冲)/q1 tx;ctrl 队不供(零特性诚形) */
 #define VIRTIO_NET_RX     0UL
 #define VIRTIO_NET_TX     1UL
@@ -81,6 +79,7 @@ bool virtio_irq_ready(const struct eshine_vm *vm);
                                          * Linux tx hdr desc len=10) */
 
 struct virtio_net {
+    bool attached;                      /* Lifecycle state, not guest status. */
     u32 status;
     u32 drv_features;
     u32 queue_pfn[VIRTIO_NET_QUEUES];    /* legacy 队列基址(逐队列) */
@@ -93,6 +92,9 @@ struct virtio_net {
 
 void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
+void virtio_net_set_link(bool enabled);
+void virtio_net_attach(struct eshine_vm *vm);
+void virtio_net_reset(struct eshine_vm *vm);
 bool virtio_net_irq_ready(const struct eshine_vm *vm);
 
 #endif /* ESHINE_VIRTIO_H */

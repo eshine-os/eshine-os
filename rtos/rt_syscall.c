@@ -547,8 +547,8 @@ static long sys_msg_send(u64 *frame)
         return -ES_EFAULT;
     if (rlen && !access_ok((void *)rbuf, rlen))
         return -ES_EFAULT;
-    return rt_msg_send((int)FR(0), (const void *)sbuf, slen,
-                       (void *)rbuf, rlen, FR(5));
+    return rt_msg_send_user((int)FR(0), (const void *)sbuf, slen,
+                            (void *)rbuf, rlen, FR(5));
 }
 
 static long sys_msg_recv(u64 *frame)
@@ -563,8 +563,10 @@ static long sys_msg_recv(u64 *frame)
     if (!access_ok(uinfo, sizeof(ki)))
         return -ES_EFAULT;
     r = rt_msg_recv((int)FR(0), (void *)buf, buflen, FR(3), &ki);
-    if (r == 0)
+    if (r == 0) {
+        ki.from_user = 0;
         *uinfo = ki;
+    }
     return r;
 }
 
@@ -2240,11 +2242,16 @@ static long sys_socket(u64 *frame)
 {
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (FR(0) != 1)                   /* AF_UNIX=1(v0 唯一域) */
+    if (FR(0) == 2) {                /* AF_INET */
+        if (FR(1) != 2 || (FR(2) != 0 && FR(2) != 17))
+            return -ES_EPROTONOSUPPORT;
+        return rt_fd_socket(rt_cur->proc, 1);
+    }
+    if (FR(0) != 1)                   /* AF_UNIX */
         return -ES_EAFNOSUPPORT;
     if (FR(1) != 1)                   /* SOCK_STREAM=1(v0 唯一型) */
         return -ES_EPROTONOSUPPORT;
-    return rt_fd_socket(rt_cur->proc);
+    return rt_fd_socket(rt_cur->proc, 0);
 }
 
 static long sys_sockpath(u64 *frame, int connect)   /* bind/connect 共面 */
@@ -2267,10 +2274,45 @@ static long sys_sockpath(u64 *frame, int connect)   /* bind/connect 共面 */
     return -ES_ENAMETOOLONG;          /* v0:路径窗 25 截界 */
 }
 
+static int udp_address(struct rt_udp_addr *addr, const void *user, u64 len)
+{
+    if (len < sizeof(*addr))
+        return -ES_EINVAL;
+    if (!access_ok(user, sizeof(*addr)) ||
+        rt_copy_from_user(addr, user, sizeof(*addr)))
+        return -ES_EFAULT;
+    return addr->family == 2 ? 0 : -ES_EAFNOSUPPORT;
+}
+
+static int udp_ip_matches(const u8 *ip, u8 last)
+{
+    return ip[0] == 10 && ip[1] == 0 && ip[2] == 0 && ip[3] == last;
+}
+
+static u16 udp_port(const struct rt_udp_addr *addr)
+{
+    return (u16)((u16)addr->port[0] << 8 | addr->port[1]);
+}
+
 static long sys_bind(u64 *frame)
 {
     if (!rt_cur->proc)
         return -ES_EINVAL;
+    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0))) {
+        struct rt_udp_addr addr;
+        struct rt_fdreq req;
+        int ret = udp_address(&addr, (const void *)FR(1), FR(2));
+
+        if (ret < 0)
+            return ret;
+        if ((addr.ip[0] | addr.ip[1] | addr.ip[2] | addr.ip[3]) &&
+            !udp_ip_matches(addr.ip, 1))
+            return -99; /* EADDRNOTAVAIL */
+        fd_zero(&req, sizeof(req));
+        req.op = RT_FDOP_BIND;
+        req.a = udp_port(&addr);
+        return rt_fd_udp(rt_cur->proc, (int)FR(0), &req, NULL);
+    }
     return sys_sockpath(frame, 0);
 }
 
@@ -2296,8 +2338,76 @@ static long sys_connect(u64 *frame)
     return sys_sockpath(frame, 1);
 }
 
+static long sys_udp_sendto(u64 *frame)
+{
+    struct rt_fdreq req;
+    struct rt_udp_addr addr;
+    const void *buf = (const void *)FR(1);
+    u64 len = FR(2);
+    int ret;
+
+    if (FR(3) & ~0x40UL)  /* MSG_DONTWAIT */
+        return -95;
+    if (len > RT_FD_DATA)
+        return -90; /* EMSGSIZE */
+    ret = udp_address(&addr, (const void *)FR(4), FR(5));
+    if (ret < 0)
+        return ret;
+    if (!udp_ip_matches(addr.ip, 2))
+        return -101; /* ENETUNREACH */
+    fd_zero(&req, sizeof(req));
+    if (len && (!access_ok(buf, len) || rt_copy_from_user(req.data, buf, len)))
+        return -ES_EFAULT;
+    req.op = RT_FDOP_UDP_SEND;
+    req.a = (u32)len;
+    req.rsv = udp_port(&addr);
+    return rt_fd_udp(rt_cur->proc, (int)FR(0), &req, NULL);
+}
+
+static long sys_udp_recvfrom(u64 *frame)
+{
+    struct rt_fdreq req;
+    struct rt_udp_packet packet;
+    void *buf = (void *)FR(1);
+    void *addr = (void *)FR(4);
+    void *addrlen = (void *)FR(5);
+    u32 size = sizeof(packet.addr);
+    u32 supplied;
+    long ret;
+
+    /* This slice implements explicit nonblocking receive. */
+    if (FR(3) != 0x40UL)
+        return -95;
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_UDP_RECV;
+    req.a = FR(2) > RT_FD_DATA ? RT_FD_DATA : (u32)FR(2);
+    if (req.a && !access_ok(buf, req.a))
+        return -ES_EFAULT;
+    if (addr) {
+        if (!access_ok(addrlen, sizeof(supplied)) ||
+            rt_copy_from_user(&supplied, addrlen, sizeof(supplied)))
+            return -ES_EFAULT;
+        if (supplied > size)
+            supplied = size;
+        if (supplied && !access_ok(addr, supplied))
+            return -ES_EFAULT;
+    } else {
+        supplied = 0;
+    }
+    ret = rt_fd_udp(rt_cur->proc, (int)FR(0), &req, &packet);
+    if (ret < 0)
+        return ret;
+    if ((ret && rt_copy_to_user(buf, packet.data, (u64)ret)) ||
+        (supplied && rt_copy_to_user(addr, &packet.addr, supplied)) ||
+        (addr && rt_copy_to_user(addrlen, &size, sizeof(size))))
+        return -ES_EFAULT;
+    return ret;
+}
+
 static long sys_sendto(u64 *frame)
 {
+    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0)))
+        return sys_udp_sendto(frame);
     const char *ub = (const char *)FR(1);
     u64 len = FR(2);
     char kbuf[64];
@@ -2313,6 +2423,8 @@ static long sys_sendto(u64 *frame)
 
 static long sys_recvfrom(u64 *frame)
 {
+    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0)))
+        return sys_udp_recvfrom(frame);
     char *ub = (char *)FR(1);
     u64 len = FR(2);
     char kbuf[64];

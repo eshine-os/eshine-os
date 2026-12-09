@@ -337,8 +337,8 @@ long rt_msg_pulse(int coid, s64 code, u64 value)
 
 /* ---- 三段之一:SEND(阻塞至 REPLY/超时) ---- */
 
-long rt_msg_send(int coid, const void *sbuf, u32 slen,
-                 void *rbuf, u32 rlen, u64 ticks)
+static long msg_send(int coid, const void *sbuf, u32 slen,
+                     void *rbuf, u32 rlen, u64 ticks, u32 from_user)
 {
     struct rt_chan *ch;
     struct rt_msg *m;
@@ -361,6 +361,7 @@ long rt_msg_send(int coid, const void *sbuf, u32 slen,
     m->used = 1;
     m->sender_pid = rt_cur->proc ? rt_cur->proc->pid : 0;
     m->sender = rt_cur;
+    m->from_user = from_user;
     m->sprio = rt_cur->prio;
     m->len = slen;
     if (slen > RT_MSG_BYTES) {        /* 站37:长路拷槽 */
@@ -425,6 +426,18 @@ long rt_msg_send(int coid, const void *sbuf, u32 slen,
     return r;
 }
 
+long rt_msg_send(int coid, const void *sbuf, u32 slen,
+                 void *rbuf, u32 rlen, u64 ticks)
+{
+    return msg_send(coid, sbuf, slen, rbuf, rlen, ticks, 0);
+}
+
+long rt_msg_send_user(int coid, const void *sbuf, u32 slen,
+                      void *rbuf, u32 rlen, u64 ticks)
+{
+    return msg_send(coid, sbuf, slen, rbuf, rlen, ticks, 1);
+}
+
 /* ---- 三段之二:RECV(阻塞/超时;脉冲 rcvid=0) ---- */
 
 long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
@@ -449,6 +462,7 @@ long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
         info->rcvid = m->is_pulse ? 0 :
             (((u64)chid << 4) | ((u64)(m - msgs) + 1));
         info->len = m->is_pulse ? 0 : m->len;
+        info->from_user = m->from_user;
         info->code = m->code;
         info->value = m->value;
     }

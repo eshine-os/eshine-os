@@ -91,6 +91,9 @@ cp "$REPO/tools/ramfs/etc/motd" "$ROOT/etc/motd"
 # 站33:双 musl 世界右翼——与 vm0 ramfs 同一 ELF 字节(tools/
 # ramfs/bin/hello,build-musl.sh 产物入仓);48KB vs 8MB 槽余量足
 cp "$REPO/tools/ramfs/bin/hello" "$ROOT/bin/hello"
+if [ -f "$REPO/tools/ramfs/bin/udpdemo" ]; then
+    cp "$REPO/tools/ramfs/bin/udpdemo" "$ROOT/bin/udpdemo"
+fi
 # 内核 initramfs 默认 init=/init:挂 proc/sys(/proc/cpuinfo 自证判据的
 # 前提)后 exec sh,PID 1 平滑过渡给 shell
 cat > "$ROOT/init" <<'EOF_INIT'
@@ -107,7 +110,7 @@ done
 
 echo "== 打包 newc(定长 ${SLOT} 槽) =="
 python3 "$REPO/tools/mkinitcpio.py" "$ROOT" --size "$SLOT" \
-        --dev console:5:1 --dev null:1:3 \
+        --dev console:5:1 --dev null:1:3 --dev dev/null:1:3 \
         --dev dev/mem:1:1 > "$DIR/initramfs.cpio"   # 站58:mem=内核文本客侧取证
 
 size=$(stat -c%s "$DIR/initramfs.cpio")

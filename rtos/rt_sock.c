@@ -81,6 +81,21 @@ static void srv_sock(void *arg)
             continue;
         if (ri.rcvid == 0)
             continue;
+        if (ri.len != sizeof(req)) {
+            rt_msg_reply(chid, ri.rcvid, NULL, 0, -ES_EINVAL);
+            continue;
+        }
+        if (req.op == RT_FDOP_UDP_OPEN || req.ocb >= RT_UDP_OCB) {
+            struct rt_udp_packet packet;
+
+            /* UDP handles come from the process fd table, never raw IPC. */
+            r = ri.from_user ? -ES_EPERM : rt_udp_request(&req, &packet);
+            if (req.op == RT_FDOP_UDP_RECV && r >= 0)
+                rt_msg_reply(chid, ri.rcvid, &packet, sizeof(packet), r);
+            else
+                rt_msg_reply(chid, ri.rcvid, NULL, 0, r);
+            continue;
+        }
         r = -22;
         switch (req.op) {
         case RT_FDOP_SOCKET: {
@@ -307,7 +322,7 @@ static int sock_coid(void)
     return rt_msg_name_open("/dev/sock");
 }
 
-int rt_fd_socket(struct rt_proc *p)
+int rt_fd_socket(struct rt_proc *p, int udp)
 {
     struct rt_fdreq req;
     int coid, fd, r;
@@ -320,7 +335,7 @@ int rt_fd_socket(struct rt_proc *p)
     if (coid < 0)
         return coid;
     fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_SOCKET;
+    req.op = udp ? RT_FDOP_UDP_OPEN : RT_FDOP_SOCKET;
     r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, 100u);
     if (r < 0) {
         rt_msg_conn_detach(coid);
@@ -330,6 +345,9 @@ int rt_fd_socket(struct rt_proc *p)
         if (!p->fds[fd].used)
             break;
     if (fd == (int)RT_FD_MAX) {
+        req.op = RT_FDOP_CLOSE;
+        req.ocb = (u32)r;
+        rt_msg_send(coid, &req, sizeof(req), NULL, 0, 100u);
         rt_msg_conn_detach(coid);
         return -12;
     }
@@ -337,6 +355,21 @@ int rt_fd_socket(struct rt_proc *p)
     p->fds[fd].coid = coid;
     p->fds[fd].ocb = (u32)r;
     return fd;
+}
+
+int rt_fd_is_udp(struct rt_proc *p, int fd)
+{
+    return p && fd_slot_ok(p, fd) && p->fds[fd].ocb >= RT_UDP_OCB;
+}
+
+long rt_fd_udp(struct rt_proc *p, int fd, struct rt_fdreq *req,
+               struct rt_udp_packet *reply)
+{
+    if (!rt_fd_is_udp(p, fd))
+        return -ES_EBADF;
+    req->ocb = p->fds[fd].ocb;
+    return rt_msg_send(p->fds[fd].coid, req, sizeof(*req), reply,
+                       reply ? sizeof(*reply) : 0, 100u);
 }
 
 static long sock_op(struct rt_proc *p, int fd, u32 op, u32 a, u32 b,

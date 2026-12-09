@@ -73,6 +73,7 @@ void vm_list(void);
 bool vm_guest_ram_contains(u64 pa, u64 len);
 void vm_dbg_dump(void);
 void vm_s2_ram_dump(u32 id);
+int vm_net_configure(bool enabled);
 int vm_xvm_acl(u32 id, u32 on);
 void vm_request_reset(u32 id);       /* 站55:PSCI SYSTEM_RESET 复位旗 */
 u64 vm_quanta_of(u32 id);            /* 站55:per-VM 泵量子会计 */

@@ -197,6 +197,7 @@ fetch() {
     "$REPO/tools/build-cjson.sh"
     "$REPO/tools/build-zlib.sh"
     "$REPO/tools/build-busybox.sh"
+    make -C "$REPO" udp-demo
     "$REPO/scripts/build-initramfs.sh"
     if [ "$WITH_YOCTO" = 1 ]; then
         "$REPO/scripts/setup-yocto.sh"

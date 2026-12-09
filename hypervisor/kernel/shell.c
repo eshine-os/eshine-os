@@ -36,6 +36,8 @@ static const struct shell_command command_help[] = {
     { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
     { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
         "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
+    { "vmnet", 1, 1, "Usage: vmnet <on|off>\n"
+        "  Configure the private VM0-VM2 Ethernet link before creating either VM.\n" },
     { "vmrx", 0, 0, "Usage: vmrx\n  Show VM console receive counters.\n" },
     { "vmtrail", 0, 2, "Usage: vmtrail [N] [cpu0-3]\n"
         "  Show the latest scheduler trace entries, optionally filtered by CPU.\n"
@@ -73,7 +75,7 @@ static void cmd_help(const char *args)
     if (!*args) {
         console_puts(
             "Hypervisor commands\n"
-            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl\n"
+            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet\n"
             "  Inspect: vmrx  vmtrail  vmdbg  vms2  el2mmu  gdump\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
@@ -376,6 +378,16 @@ static void dispatch(char *line)
         } else {
             console_puts("usage: xvmacl <id> <on|off> (id 0|1)\n");
         }
+    } else if (strncmp(line, "vmnet", 64) == 0) {
+        bool on = strncmp(args, "on", 64) == 0;
+
+        if (!on && strncmp(args, "off", 64) != 0)
+            console_puts("usage: vmnet <on|off>\n");
+        else if (vm_net_configure(on) != 0)
+            console_puts("vmnet: stop VM0 and VM2 first\n");
+        else
+            console_puts(on ? "vmnet: private link enabled\n" :
+                              "vmnet: private link disabled\n");
     } else if (strncmp(line, "vmdbg", 64) == 0) {
         vm_dbg_dump();                /* 站53:per-VM mdscr 槽倾倒 */
     } else if (strncmp(line, "el2mmu", 64) == 0) {

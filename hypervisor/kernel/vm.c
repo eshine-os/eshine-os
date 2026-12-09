@@ -55,8 +55,6 @@ void vm_preempt_tick(u32 id)
 #define VM_UART_IPA   0x09000000UL
 #define VM_UART_PA    0x09000000UL
 #define VM_UART_SIZE  0x1000UL
-#define VM_DTB_IPA    0x40F00000UL    /* guest 视角 DTB 指针(= RAM_IPA + 0xF00000) */
-#define VM_DTB_OFF    0xF00000UL      /* 第十一站:固定偏移,bootloader 同构 */
 #define VM_DTB_BUDGET 0x10000UL        /* 64KB 预算 */
 
 struct vm_geometry {
@@ -66,16 +64,17 @@ struct vm_geometry {
     u32 n_vcpu;                    /* 站二十:槽位 vCPU 数入几何表(拆 19D
                                    * 的 id==2 硬编码)——vm0 双核/裸机
                                    * 对照组单核/Linux 双核 */
+    u64 dtb_off;                   /* Offset into this VM's private RAM. */
     const unsigned char *dtb;      /* per-slot 树(第十四站:裸机/Linux 两树) */
     const unsigned char *dtb_end;
 };
 
 static const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
-    [0] = { 0x50000000UL, 0x1000000UL, 0x40000000UL, 2,
+    [0] = { 0x50000000UL, 0x1000000UL, 0x40000000UL, 2, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [1] = { 0x51000000UL, 0x1000000UL, 0x40000000UL, 1,
+    [1] = { 0x51000000UL, 0x1000000UL, 0x40000000UL, 1, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [2] = { 0x58000000UL, 0x8000000UL, 0x40080000UL, 2,   /* Linux:128MB,Image@+0x80000 */
+    [2] = { 0x58000000UL, 0x8000000UL, 0x40080000UL, 2, 0x7F00000UL,
             eshine_linux_dtb, eshine_linux_dtb_end },
 };
 
@@ -173,6 +172,7 @@ int vm_create(u32 id)
         return -1;
     }
 
+    virtio_net_reset(vm);
     vm->vmid = id;
     vm->n_mem = 1;
     vm->mem[0].ipa  = VM_RAM_IPA;
@@ -203,9 +203,8 @@ int vm_create(u32 id)
     vm->devices[1].attr = S2_ATTR_EMULATED;
     vm->devices[1].dev  = VM_DEV_VIRTIO;
 
-    /* DTB 注入(第十一站):整树拷进 guest RAM 固定偏移,bootloader 同构。
-     * 头校验(magic+totalsize==实测)+预算检查,坏 blob 默认拒绝 create;
-     * 双 VM 共树(IPA 硬件一致),EL2 恒等映射直写 PA 即可。 */
+    /* VM2 uses the end of RAM, past the Linux Image and initramfs.
+     * The bare-metal slots retain their existing DTB address. */
     {
         const unsigned char *blob = vm_geo[id].dtb;
         u64 dtb_size = (u64)(vm_geo[id].dtb_end - blob);
@@ -214,16 +213,17 @@ int vm_create(u32 id)
         u32 be32_4 = ((u32)blob[4] << 24) | ((u32)blob[5] << 16) |
                      ((u32)blob[6] << 8) | (u32)blob[7];
         if (be32_0 != 0xd00dfeedUL || be32_4 != dtb_size ||
-            dtb_size > VM_DTB_BUDGET) {
+            dtb_size > VM_DTB_BUDGET ||
+            vm_geo[id].dtb_off > vm_geo[id].ram_size ||
+            dtb_size > vm_geo[id].ram_size - vm_geo[id].dtb_off) {
             vm_id_label(id);
             console_puts("dtb rejected (bad blob)\n");
             return -1;
         }
-        memcpy((void *)(vm_geo[id].ram_pa + VM_DTB_OFF), blob, dtb_size);
+        memcpy((void *)(vm_geo[id].ram_pa + vm_geo[id].dtb_off), blob, dtb_size);
     }
     vuart_init(&vm->vu);
     memset(&vm->virtio, 0, sizeof(vm->virtio));  /* regs 复位;磁盘数据不在生命周期内 */
-    memset(&vm->vnet, 0, sizeof(vm->vnet));       /* 站58:net regs 复位(回环无跨代数据) */
     /* 站二十:重分发帧数随几何表(拆 19D 的 id==2 硬码)——vm0 双核后
      * 次核同样要帧 1 面;nframes=1 时 vgic 的挂起循环(f<nframes)与
      * sgi_take/重分发读写的帧卫兵把帧 1 全 WI/RAZ,次核的 SGI0 使能
@@ -246,14 +246,14 @@ int vm_create(u32 id)
      * SGI/PPI 面(ipidemo rx=0 定谳:窗口单帧=次核使能写落空)。 */
     vm->devices[3].attr = S2_ATTR_EMULATED;
     vm->devices[3].dev  = VM_DEV_VGICR;
-    /* 站58:virtio-net 第二窗口(blk 后次页;消费者=vm2 Linux virtio_net,
-     * DTB 节点决定可见性——vm0/vm1 树无节点=死窗,零暴露面) */
+    /* Linux discovers the NIC from its DTB; VM0 probes the fixed MMIO
+     * address on socket open. VM1 has no network device mapping. */
     vm->devices[4].ipa  = VIRTIO_NET_BASE;
     vm->devices[4].pa   = 0;
     vm->devices[4].size = 0x1000UL;
     vm->devices[4].attr = S2_ATTR_EMULATED;
     vm->devices[4].dev  = VM_DEV_VIRTIO_NET;
-    vm->n_dev = 5;                     /* 五设备满编 */
+    vm->n_dev = id == 1 ? 4 : 5;
     {
         /* 站19D:vCPU 阵列初始化——vcpu0 恒为引导帧;次核(vi>0)
          * 无帧停泊(wait_state=1 泵滤掉),待 guest 的 PSCI CPU_ON
@@ -301,8 +301,7 @@ int vm_create(u32 id)
                 v->pc = vm_geo[id].entry;      /* 帧即真相:新跑=初始化帧 */
                 v->sp = 0x40200000UL;          /* guest 自会重设 */
                 v->pstate = 0x3C5UL;           /* EL1h + DAIF 全掩 */
-                v->gprs[0] = VM_DTB_IPA;       /* x0=DTB 指针(bootloader 义务;
-                                                 * 裸机 guest 不读,Linux 入口协议) */
+                v->gprs[0] = VM_RAM_IPA + vm_geo[id].dtb_off;  /* Boot ABI: DTB IPA. */
             } else {
                 v->pc = 0UL;
                 v->sp = 0UL;
@@ -366,6 +365,8 @@ int vm_start(u32 id)
             return -1;
         }
     }
+    if (!resumed && id != 1)
+        virtio_net_attach(vm);
     vm_transition(vm, VM_RUNNING);           /* 断点续跑 / 新跑 */
     if (!resumed) {
         /* VM 出生即清 stage-1(第十四站从 vcpu_run 收编至此:进场不许
@@ -451,6 +452,7 @@ static void vm_finish(u32 id, u64 reason)
         vm_id_label(id);
         console_puts("yielded -> PAUSED (vmrun to resume)\n");
     } else if (dead) {
+        virtio_net_reset(vm);
         vm_id_label(id);
         if (reason == VCPU_FAULT)
             console_puts("faulted -> VM_DEAD\n");
@@ -1166,6 +1168,7 @@ int vm_kill(u32 id)
         console_puts("kill denied (already closing)\n");
         return -1;
     }
+    virtio_net_reset(vm);
     if (id == 2) {
         sched_poke_cpu1();          /* 站十八D:即扫即停 */
         sched_poke_cpu2();          /* 站19D:CPU2 同扫(其 vcpu1 一并收尸) */
@@ -1174,6 +1177,23 @@ int vm_kill(u32 id)
     vm_id_label(id);
     console_puts("killed (host authority)\n");
     return 0;
+}
+
+int vm_net_configure(bool enabled)
+{
+    enum vm_state rt_state, linux_state;
+    int ret = -1;
+
+    vm_state_lock_take();
+    rt_state = vm_table[0].state;
+    linux_state = vm_table[2].state;
+    if ((rt_state == VM_INIT || rt_state == VM_DEAD) &&
+        (linux_state == VM_INIT || linux_state == VM_DEAD)) {
+        virtio_net_set_link(enabled);
+        ret = 0;
+    }
+    vm_state_lock_drop();
+    return ret;
 }
 
 /* 站54:跨域 fail-closed 门——safeshm 窗授权(xvmacl 命令体;授权表

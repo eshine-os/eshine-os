@@ -278,6 +278,12 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 #define RT_FDOP_CONNECT 16u    /* data=路径;寻听者即建对(accepted 预入队) */
 #define RT_FDOP_SHUTDOWN 17u   /* 断对(对端 EOF 面:READ 回 0) */
 
+/* Private VM0/VM2 IPv4 UDP socket operations in the socket server. */
+#define RT_FDOP_UDP_OPEN 18u
+#define RT_FDOP_UDP_SEND 19u
+#define RT_FDOP_UDP_RECV 20u
+#define RT_UDP_OCB      0x10000u
+
 /* 站43:阻塞对象归属(查询任务阻塞原语信息)。
  * 语义=最近一次阻塞原语(醒后不清=ps 排障语义:"卡在哪")。 */
 enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
@@ -605,7 +611,7 @@ typedef struct rt_sem {
 struct rt_recvinfo {
     u64 rcvid;                  /* 0=异步脉冲通知,非零=同步接收句柄 */
     u32 len;
-    u32 pad;
+    u32 from_user;               /* Kernel metadata; zeroed on EL0 copyout. */
     s64 code;                   /* 脉冲码(系统负/用户≥0) */
     u64 value;
 };
@@ -616,6 +622,7 @@ struct rt_msg {
     u32 is_pulse;               /* 单向 8B,无回执 */
     u32 aborted;                /* 发送者超时先走:REPLY 静默收尾 */
     int sender_pid;
+    u32 from_user;
     rt_task_t *sender;          /* NULL=脉冲 */
     u32 sprio;                  /* 到达优先级序+提权依据 */
     s64 code;                   /* 脉冲码(系统负/用户>=0) */
@@ -662,6 +669,8 @@ int  rt_msg_name_open(const char *path);
 int  rt_msg_name_prefix_open(const char *path);  /* 站50:最长前缀寻径 */
 long rt_msg_send(int coid, const void *sbuf, u32 slen,
                  void *rbuf, u32 rlen, u64 ticks);
+long rt_msg_send_user(int coid, const void *sbuf, u32 slen,
+                      void *rbuf, u32 rlen, u64 ticks);
 long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
                 struct rt_recvinfo *info);
 long rt_msg_read(int chid, u64 rcvid, u64 off,
@@ -733,7 +742,21 @@ u32  fd_used_count(struct rt_proc *p);
 /* 站五十七:AF_UNIX sock 层(rt_sock.c;真号 198/200-203/206/207/210
  * 的内核客户端面)。socket=建对象换 ocb;bind/connect=路径挂;accept=
  * 出队换新 fd;sendto/recvfrom 骑既有 fd WRITE/READ 数据面。 */
-int  rt_fd_socket(struct rt_proc *p);
+struct rt_udp_addr {
+    u16 family;
+    u8 port[2];
+    u8 ip[4];
+    u8 pad[8];
+};
+struct rt_udp_packet {
+    struct rt_udp_addr addr;
+    char data[RT_FD_DATA];
+};
+int  rt_fd_socket(struct rt_proc *p, int udp);
+int  rt_fd_is_udp(struct rt_proc *p, int fd);
+long rt_fd_udp(struct rt_proc *p, int fd, struct rt_fdreq *req,
+               struct rt_udp_packet *reply);
+long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply);
 long rt_fd_bind(struct rt_proc *p, int fd, const char *upath);
 long rt_fd_listen(struct rt_proc *p, int fd, long backlog);
 int  rt_fd_accept(struct rt_proc *p, int fd);
