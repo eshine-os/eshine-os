@@ -11,13 +11,13 @@
 [![Release](https://img.shields.io/badge/Release-v26.10-d9705f.svg)](https://github.com/eshine-os/eshine-os/releases/tag/v26.10)
 [![Arch](https://img.shields.io/badge/Target-ARM64%20EL2-2b2b2b.svg)](#system-architecture)
 
-**Open-source ARM64 Type-1 hypervisor and from-scratch SMP RTOS** — running a safety RTOS (`VM0`) and upstream Linux 6.6 (`VM2`) on one machine with a 4-core EL2 Stage-1 MMU, hardware Stage-2 isolation, W^X, and **180/180** green QEMU gates (**0** quarantined).
+**Open-source ARM64 Type-1 hypervisor and from-scratch SMP RTOS** — running a safety RTOS (`VM0`) and upstream Linux 6.6 (`VM2`) on one machine with a 4-core EL2 Stage-1 MMU, hardware Stage-2 isolation, **Write-XOR-Execute (`W^X` — no page both writable & executable)**, and **180/180** green QEMU gates (**0** quarantined).
 
 > 底层之光，守护生命 · The light beneath, guarding life.
 
-| **180 / 180 Green** | **EL2 MMU + S2 + W^X** | **RTOS + Linux 6.6** | **25.7K LOC** |
+| **180 / 180 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **25.7K LOC** |
 |---|---|---|---|
-| 0 quarantined (`+4` heavy release gates) | 4-core L3 W^X, `.ex_table`, `xvmacl` | Identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · 100% SPDX Apache-2.0 |
+| 0 quarantined (`+4` heavy release gates) | 4-core `W^X` (`RO+X` / `RW+XN`), `.ex_table`, `xvmacl` | Identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · 100% SPDX Apache-2.0 |
 
 ## Live QEMU Demos
 
@@ -26,19 +26,19 @@
 
 *EL2 SMP boot → `VM0` RTOS running `/bin/hello` & BusyBox `bsh` → `VM2` Linux 6.6 running the exact same static musl `/bin/hello` → `vmls` shows both `VM_RUNNING`.*
 
-### 2. Hardware Isolation, EL2 MMU & RTOS W^X (`Gates 184–186`)
+### 2. Hardware Isolation, EL2 MMU & `W^X` Memory Protection (`Gates 184–186`)
 ![eshine-os hardware isolation and W^X demo](https://www.eshine-os.org/assets/demo-security.v1.gif)
 
-*`el2mmu` 4-core L3 W^X descriptors → `xvmacl 1 off` traps revoked `VM1` to `VM_DEAD` while `VM0` keeps running → `rtos> secprobe` verifies `access_ok`, `.ex_table`, and Stage-1 W^X/TLBI.*
+*`el2mmu` 4-core L3 `W^X` (`RO+X` code / `RW+XN` data) → `xvmacl 1 off` traps revoked `VM1` to `VM_DEAD` while `VM0` keeps running → `rtos> secprobe` verifies `access_ok`, `.ex_table`, and Stage-1 `W^X`/TLBI.*
 
 ## System Architecture
 
-![eshine-os mixed-criticality architecture](https://www.eshine-os.org/assets/architecture.v3.png)
+![eshine-os mixed-criticality architecture](https://www.eshine-os.org/assets/architecture.v4.png)
 
 | Domain | Target | Status | Core Capabilities |
 |---|---|---|---|
-| **EL2 Hypervisor** | ASIL-D / CAL-4 | **Implemented** | No host OS; 4-core L3 W^X Stage-1 MMU, 64-bit spinlocks, per-VM Stage-2 (`SH=IS`, `tlbi ipas2e1is`), vGICv3, vtimer, virtio-blk/net, PSCI lifecycle, fail-closed `xvmacl` |
-| **VM0 · RTOS** | ASIL-D / CAL-3 | **Implemented** | 2-vCPU SMP kernel: 32-prio bitmap scheduler, Stage-1 W^X + ASID, `.ex_table` uaccess, Send/Recv/Reply IPC, HAM, ramfs/procfs, dual-`PT_LOAD` musl ELFs & `bsh` |
+| **EL2 Hypervisor** | ASIL-D / CAL-4 | **Implemented** | No host OS; 4-core L3 `W^X` (`RO+X` / `RW+XN`) Stage-1 MMU, 64-bit spinlocks, per-VM Stage-2 (`SH=IS`, `tlbi ipas2e1is`), vGICv3, vtimer, virtio-blk/net, PSCI lifecycle, fail-closed `xvmacl` |
+| **VM0 · RTOS** | ASIL-D / CAL-3 | **Implemented** | 2-vCPU SMP kernel: 32-prio bitmap scheduler, Stage-1 `W^X` (`RO+X` / `RW+XN`) + ASID, `.ex_table` uaccess, Send/Recv/Reply IPC, HAM, ramfs/procfs, dual-`PT_LOAD` musl ELFs & `bsh` |
 | **VM1 · Cockpit** | QM / CAL-2 | **Reserved** | Bare-metal fault-isolation test guest today (revoked access traps to `VM_DEAD`); slot reserved for Android cluster / IVI |
 | **VM2 · Linux** | ASIL-A/B / CAL-2 | **Implemented** | Upstream Linux 6.6 SMP kernel + BusyBox 1.36 initramfs + identical static musl userland |
 
@@ -46,7 +46,7 @@
 
 ## Hardware Defense-in-Depth (`EL0 → EL1 → EL2`)
 
-![ARM64 hardware defense-in-depth](https://www.eshine-os.org/assets/security-layers.v1.png)
+![ARM64 hardware defense-in-depth](https://www.eshine-os.org/assets/security-layers.v2.png)
 
 ## Replayable Verification & Codebase Footprint
 
@@ -71,8 +71,8 @@ make run                   # interactive QEMU virt (artifacts stay in .work/)
 | Area | Verified Today | Next Step |
 |---|---|---|
 | **Platform** | QEMU `virt` ARM64 (`-cpu cortex-a57 -smp 4`, QEMU 8.2.2) | Board HAL extraction → RPi 5 / RK3588 → automotive SoC + SMMU |
-| **EL2 MMU & QEMU** | 4-core EL2 Stage-1 MMU (`M\|C\|I`, `A=0`, L3 W^X) green on 8.2.2 | Validate EL2 MMU compatibility on QEMU 10.2+ |
-| **Security Boundaries** | Stage-2 `SH=IS`/`tlbi`, `xvmacl`, `access_ok` + `.ex_table`, Stage-1 W^X, dual-`PT_LOAD` ELFs | Boundary fuzzing, active W^X fault-injection gates & formal certification |
+| **EL2 MMU & QEMU** | 4-core EL2 Stage-1 MMU (`M\|C\|I`, `A=0`, L3 `W^X`: `RO+X` / `RW+XN`) green on 8.2.2 | Validate EL2 MMU compatibility on QEMU 10.2+ |
+| **Security Boundaries** | Stage-2 `SH=IS`/`tlbi`, `xvmacl`, `access_ok` + `.ex_table`, Stage-1 `W^X` (`RO+X` / `RW+XN`), dual-`PT_LOAD` ELFs | Boundary fuzzing, active `W^X` fault-injection gates & formal certification |
 | **Verification** | **180 / 180** green active gates (**0** quarantined) + **4** heavy release gates | Expand real-silicon latency histograms & VM1 Android cockpit |
 
 ## Repository, Releases & AI-Pair Discipline
