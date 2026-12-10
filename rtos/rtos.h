@@ -182,6 +182,9 @@ void rt_block_rx(void);
 const char *rt_state_name(u32 s);
 
 /* ---- 站二十八:EL0 用户态+syscall 骨架 ---- */
+rt_task_t *rt_task_prepare_el0(const char *name, void (*entry)(void *),
+                               void *arg, u32 prio, void *ustack_top);
+void rt_task_cancel_prepared(rt_task_t *task);
 rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
                               void *arg, u32 prio, void *ustack_top);
 void rt_syscall_dispatch(u64 *frame);
@@ -540,7 +543,7 @@ struct rt_fd {
     u32 cloexec;                   /* 站42:FD_CLOEXEC 位(fcntl F_SETFD) */
 };
 
-enum { RT_PROC_CREATE, RT_PROC_RUN, RT_PROC_ZOMBIE };
+enum { RT_PROC_CREATE, RT_PROC_RUN, RT_PROC_ZOMBIE, RT_PROC_EXITING };
 
 struct rt_vma {
     u64 start, end;               /* [start, end) */
@@ -550,7 +553,7 @@ struct rt_vma {
 
 struct rt_proc {
     u32 used;
-    u32 state;                    /* CREATE(挂起)/RUN/ZOMBIE */
+    u32 state;                    /* CREATE/RUN/EXITING/ZOMBIE */
     int pid;
     int parent;
     int exit_code;
@@ -808,6 +811,8 @@ void rt_sock_boot(void);              /* socksrv(第九服务器,boot 链尾) */
  * 用户字,纯队列操作)。signal=位图 pending+syscall 出口投递
  * (帧手术:sig_saved 整帧存+elr=handler/x0=sig)+rt_sigreturn
  * 恢复。跨进程信号打断 futex 等待=两原语互为判据(spec §0)。 */
+int rt_get_user_u32(u32 *dst, const void *src);
+int rt_put_user_u32(void *dst, u32 val);
 long rt_futex(struct rt_proc *p, u64 uaddr, u32 op, u32 val, u64 ticks);
 long rt_futex_wake_key(struct rt_proc *p, u64 va, u32 n);
 int  rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer);
@@ -855,7 +860,7 @@ int  rt_proc_create(rt_task_t *leader, struct rt_proc **out); /* CREATE 挂起�
 u64  rt_proc_ttbr(struct rt_proc *p);     /* 切换值 asid<<48|L0 */
 void rt_as_declare(struct rt_proc *p, u64 start, u64 end);   /* VMA 申报 */
 int  rt_pfault(u64 va, u64 esr);           /* 缺页补页;0=已补,-1=VMA 外 */
-void rt_proc_exit(struct rt_proc *p, int code);  /* 退场+页池回收+TLB 冲 */
+void rt_proc_exit(struct rt_proc *p, int code);  /* tear down before publishing the zombie */
 int  rt_proc_fork_as(struct rt_proc *parent,
                      struct rt_proc *child);     /* eager 全拷 */
 long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,

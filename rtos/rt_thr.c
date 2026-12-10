@@ -28,6 +28,7 @@
  * (musl 默认 mutex 纯 WAIT/WAKE);线程全核 0 亲和(无跨核迁移);
  * 非 CLONE_THREAD 的 clone 族拒;tid=发号器(0=非法,leader=pid)。 */
 
+static unsigned long thread_publish_lock;
 static u64 thr_tid_ctr;         /* 发号器(0x100 起,免与 pid 混) */
 
 long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
@@ -35,10 +36,10 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
 {
     struct rt_proc *p = rt_cur->proc;
     rt_task_t *ct;
-    u64 tid;
+    u64 tid, daif, d;
+    long error;
     u32 i;
 
-    (void)ptid;                     /* PARENT_SETTID 写在包装层 */
     if (!p)
         return -22;
     if ((flags & RT_CLONE_NEEDS) != RT_CLONE_NEEDS ||
@@ -46,10 +47,15 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
         return -22;                 /* v0:只认线程族旗集 */
     if (!stack || (stack & 15u))
         return -22;                 /* AAPCS64:SP 16 对齐 */
-    ct = rt_task_create_el0("thr", NULL, NULL, rt_cur->prio,
-                            (void *)(unsigned long)stack);
-    if (!ct)
-        return -11;                 /* 池满 */
+    /* Finish or release the unpublished slot before this creator can
+     * be descheduled by group exit. No blocking operation is needed. */
+    daif = rt_daif_save();
+    ct = rt_task_prepare_el0("thr", NULL, NULL, rt_cur->prio,
+                             (void *)(unsigned long)stack);
+    if (!ct) {
+        rt_daif_load(daif);
+        return -11;                 /* EAGAIN: task pool is full */
+    }
     {   /* 帧整拷(fork 同款)+x0=0:子回 svc 后继指令零号返 */
         u64 *dst = (u64 *)(void *)ct->sp;
 
@@ -58,37 +64,52 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
         dst[2] = 0;                 /* x0 槽@16 */
     }
     ct->usp = stack;                /* musl 父压的 func/arg 在栈顶 */
-    ct->proc = p;                   /* 共享:同 AS/fd/handler 面 */
-    ct->ttbr = rt_proc_ttbr(p);
     ct->tpidr_el0 = (flags & RT_CLONE_SETTLS) ? tls : 0;
     ct->ctid = (flags & RT_CLONE_CHILD_CLEARTID) ? ctid : 0;
     ct->sig_pending = 0;             /* 站38:任务级信号面,新槽必清 */
     ct->sig_val = 0;
+    d = rt_spin_lock(&thread_publish_lock);
+    if (p->state != RT_PROC_RUN || rt_cur->state == RT_DEAD) {
+        error = -3;             /* ESRCH: the group has stopped accepting threads */
+        goto cancel;
+    }
     tid = ++thr_tid_ctr + 0x100;
+    if ((flags & RT_CLONE_PARENT_SETTID) && ptid &&
+        rt_put_user_u32((void *)ptid, (u32)tid)) {
+        error = -14;
+        goto cancel;
+    }
+    ct->ttbr = rt_proc_ttbr(p);
+    ct->proc = p;                   /* share address space, FDs and handlers */
     ct->tid = tid;
+    rt_ready_push(ct);
+    rt_spin_unlock(&thread_publish_lock, d);
+    rt_daif_load(daif);
     return (long)tid;
+
+cancel:
+    rt_spin_unlock(&thread_publish_lock, d);
+    rt_task_cancel_prepared(ct);
+    rt_daif_load(daif);
+    return error;
 }
 
-/* 线程退场(rt_syscall.c sys_exit 的非 leader 支):CLEARTID 兑现
- * =本人语境写 *ctid=0+futex 唤醒(地址已过包装层校验,同 proc
- * mm),然后纯任务死。noreturn。 */
+/* CHILD_CLEARTID runs in the exiting thread's address space. A word
+ * registered earlier can be unmapped by the time the thread exits. */
 void rt_thr_exit(void)
 {
     struct rt_proc *p = rt_cur->proc;
 
-    if (p && rt_cur->ctid) {
-        *(u64 *)(unsigned long)rt_cur->ctid = 0;
-        rt_futex_wake_key(p, rt_cur->ctid, 1);
-    }
+    u64 ctid = rt_cur->ctid;
+
+    if (p && ctid && rt_put_user_u32((void *)ctid, 0) == 0)
+        rt_futex_wake_key(p, ctid, 1);
     rt_task_exit();                 /* noreturn:DEAD+切走 */
     __builtin_unreachable();
 }
 
-/* leader 退场前的线程群清扫:孤儿 futex/sem 持有者不悬空——
- * 摘 pend 队(rt_timeout_unpend 同站 32 信号唤醒同律)+清
- * wait_mask+READY 者摘 rdy+置 DEAD。单核亲和下无人正在别核
- * 跑(leader 退场时线程必不在 RUN);DEAD 槽由 create 复用面
- * (entry 非空判)接管。 */
+/* Close thread publication before scanning the group. Unpublished
+ * slots remain owned by their creators, including a failed clone. */
 void rt_thr_group_kill(struct rt_proc *p)
 {
     unsigned int idx;
@@ -97,9 +118,14 @@ void rt_thr_group_kill(struct rt_proc *p)
 
     if (!p)
         return;
+    d = rt_spin_lock(&thread_publish_lock);
+    p->state = RT_PROC_EXITING;
+    rt_spin_unlock(&thread_publish_lock, d);
+
     d = rt_daif_save();
     for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx)) {
-        if (t == p->leader || t->proc != p || t->state == RT_DEAD)
+        if (t->state == RT_FREE || t->state == RT_DEAD ||
+            t->state == RT_CREATING || t == p->leader || t->proc != p)
             continue;
         if (t->state == RT_READY)
             rdy_remove(t);

@@ -10,6 +10,7 @@ rt_task_t *volatile rt_cur_arr[RT_NCPU];   /* 站二十:per-CPU(rtos.h 宏保旧
 volatile u64 rt_ticks;
 
 static rt_task_t pool[RT_POOL_MAX];
+static unsigned long task_slot_lock;
 
 /* 站35:素槽显式化——bss 零态与 RT_READY 同貌,槽判升维后须
  * 开机一遍清池置 RT_FREE(rt_syscall_init 首调,先于一切建池)。 */
@@ -49,6 +50,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
 {
     unsigned int i, slot;
     rt_task_t *t = NULL;
+    u64 d = rt_spin_lock(&task_slot_lock);
 
     for (i = 0; i < RT_POOL_MAX; i++) {
         /* 站35:槽复用判=FREE/DEAD 态判。旧判 entry==NULL 把活的
@@ -76,6 +78,9 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
                     continue;      /* 栈现役:本轮跳过,换下一槽 */
             }
             t = &pool[i];
+            t->proc = NULL;
+            t->tid = 0;
+            t->state = RT_CREATING;   /* claim with no published identity */
             slot = i;              /* 栈下标=池槽位,与名字长度无关
                                      * (站 16 潜伏 bug:名字循环曾复用
                                      * i,frame_init 拿到的是名字长度当
@@ -87,6 +92,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
             break;
         }
     }
+    rt_spin_unlock(&task_slot_lock, d);
     if (!t)
         return NULL;                /* 池满:调用方自报(门禁不触发) */
     for (i = 0; i < sizeof(t->name); i++)
@@ -105,13 +111,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
         while (w < end)
             *w++ = 0xA5A5A5A5A5A5A5A5ULL;
     }
-    /* 站21A:复用槽必清清单(评审核 blocker:残留 stale deadline
-     * =复用槽首个挂等假超时;wait_mask/wq_next/wake_tick 旧三件沿用)。
-     * 站68F root-f:置 RT_CREATING——半创建态守卫族经 TASK_LIVE
-     * 免检(同 FREE/DEAD 律),入队闸放行(新生首推合法;旧置
-     * RT_FREE 会在 create 尾推时被僵尸闸在锁内置 READY 之前读
-     * 出=丢推=initmark 子永不调度=引导停摆,实测定谳)。 */
-    t->state = RT_CREATING;
+    /* Clear the previous task's wait state before publication. */
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
@@ -122,7 +122,6 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
                                       * 进程创建路径(proc_boot_shell/
                                       * fork)另赋——复用槽必清,
                                       * 站16 帧复用教训同律 */
-    t->proc = NULL;
     t->fd_pins[0] = t->fd_pins[1] = NULL;
     t->entry = entry;
     t->arg = arg;
@@ -151,13 +150,6 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
                                       * (站16 帧复用教训同律:新域
                                       * 入槽清单) */
     t->sig_val = 0;
-    t->tid = 0;                     /* 站40 定谳([95] 十案):tid 域
-                                      * 站35 入槽时漏清单——复用槽残
-                                      * tid=亡 fork 子的 pid,活驻任
-                                      * 务(deepdiver)顶名截走
-                                      * sigqueueinfo 的 tid 定向
-                                      * (电池序才撞:孤立跑任务位
-                                      * 干净不现;站38 律第四现)。 */
     t->wait_src = RT_WSRC_NONE;     /* 站43:归属列,复用槽必清(站38 律) */
     t->cpart = 0;                   /* 站45:CPU 分区(0=system,复用槽
                                      * 必清——站38 律第五案预防位) */
@@ -221,7 +213,7 @@ u64 rt_pid_of(rt_task_t *t)
  * 锻首帧(psr=EL0t,elr=entry 直达);el0 旗置位(tick 栈守卫对
  * 用户栈不适用——守卫读点在内核语境,lim/ksp 二坐标系混用会假阳,
  * 豁免并记档)。 */
-rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
+rt_task_t *rt_task_prepare_el0(const char *name, void (*entry)(void *),
                               void *arg, u32 prio, void *ustack_top)
 {
     rt_task_t *t = task_alloc_kernel(name, entry, arg, prio, rt_cpu_id());
@@ -251,8 +243,25 @@ rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
                              : "x30", "memory");
         }
     }
-    rt_ready_push(t);   /* 站68E:EL0 帧+el0 旗全就位后才入队(消灭
-                         * 半创建窗:入队即可调度/可扫描,故必待帧成) */
+    return t;
+}
+
+/* The creator still owns this slot and has never enqueued the task. */
+void rt_task_cancel_prepared(rt_task_t *task)
+{
+    u64 d = rt_spin_lock(&task_slot_lock);
+
+    task->state = RT_FREE;
+    rt_spin_unlock(&task_slot_lock, d);
+}
+
+rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
+                             void *arg, u32 prio, void *ustack_top)
+{
+    rt_task_t *t = rt_task_prepare_el0(name, entry, arg, prio, ustack_top);
+
+    if (t)
+        rt_ready_push(t);
     return t;
 }
 

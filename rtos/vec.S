@@ -543,6 +543,40 @@ rt_copy_to_user:
     .balign 8
     .quad   2b, .Lcopy_efault
 .popsection
+
+/* Naturally aligned futex and TID words use one user access each. */
+.global rt_load_user_u32
+rt_load_user_u32:
+1:  ldtr    w2, [x1]
+    str     w2, [x0]
+    mov     x0, #0
+    ret
+.pushsection .ex_table, "a", %progbits
+    .balign 8
+    .quad   1b, .Lcopy_efault
+.popsection
+
+/* A robust-list link is read as one aligned pointer. */
+.global rt_load_user_u64
+rt_load_user_u64:
+1:  ldtr    x2, [x1]
+    str     x2, [x0]
+    mov     x0, #0
+    ret
+.pushsection .ex_table, "a", %progbits
+    .balign 8
+    .quad   1b, .Lcopy_efault
+.popsection
+
+.global rt_store_user_u32
+rt_store_user_u32:
+1:  sttr    w1, [x0]
+    mov     x0, #0
+    ret
+.pushsection .ex_table, "a", %progbits
+    .balign 8
+    .quad   1b, .Lcopy_efault
+.popsection
 .popsection
 
 /* ================= 站二十八:EL0 异常入口(lower-EL 槽) =================

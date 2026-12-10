@@ -269,7 +269,8 @@ u32 rt_proc_count(void)                  /* 站48:health 面板出数 */
     u32 i, n = 0;
 
     for (i = 0; i < RT_PROC_MAX; i++)
-        if (procs[i].used && procs[i].state != RT_PROC_ZOMBIE)
+        if (procs[i].used && procs[i].state != RT_PROC_ZOMBIE &&
+            procs[i].state != RT_PROC_EXITING)
             n++;
     return n;
 }
@@ -857,7 +858,7 @@ struct rt_proc *rt_proc_lookup(int pid)
 
     for (i = 0; i < RT_PROC_MAX; i++)
         if (procs[i].used && procs[i].state != RT_PROC_ZOMBIE &&
-            procs[i].pid == pid)
+            procs[i].state != RT_PROC_EXITING && procs[i].pid == pid)
             return &procs[i];
     return NULL;
 }
@@ -870,7 +871,6 @@ void rt_proc_exit(struct rt_proc *p, int code)
     u32 bi, pi;
 
     p->exit_code = code;
-    p->state = RT_PROC_ZOMBIE;
     rt_mpart_exit_all(p);         /* 站45:声明窗全退(fork 承继同律) */
     rt_shm_exit(p);
     p->l1[AS_BLK_USER] = 0;

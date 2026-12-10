@@ -40,6 +40,9 @@
 
 extern int rt_copy_from_user(void *dst, const void *src, u64 len);
 extern int rt_copy_to_user(void *dst, const void *src, u64 len);
+extern int rt_load_user_u32(u32 *dst, const void *src);
+extern int rt_store_user_u32(void *dst, u32 val);
+extern int rt_load_user_u64(u64 *dst, const void *src);
 extern u64 rt_as_mmap_prot(struct rt_proc *p, u64 hint, u64 len, u32 prot);
 extern int rt_as_mprotect(struct rt_proc *p, u64 start, u64 len, u32 prot);
 extern int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot);
@@ -56,6 +59,34 @@ static int access_ok(const void *p, u64 len)
             return 1;
     }
     return 0;
+}
+
+static int copy_from_user_checked(void *dst, const void *src, u64 len)
+{
+    if (!access_ok(src, len))
+        return -ES_EFAULT;
+    return rt_copy_from_user(dst, src, len);
+}
+
+static int copy_to_user_checked(void *dst, const void *src, u64 len)
+{
+    if (!access_ok(dst, len))
+        return -ES_EFAULT;
+    return rt_copy_to_user(dst, src, len);
+}
+
+int rt_get_user_u32(u32 *dst, const void *src)
+{
+    if (((u64)src & (sizeof(*dst) - 1)) || !access_ok(src, sizeof(*dst)))
+        return -ES_EFAULT;
+    return rt_load_user_u32(dst, src);
+}
+
+int rt_put_user_u32(void *dst, u32 val)
+{
+    if (((u64)dst & (sizeof(val) - 1)) || !access_ok(dst, sizeof(val)))
+        return -ES_EFAULT;
+    return rt_store_user_u32(dst, val);
 }
 
 /* ---------------- 标准面 ---------------- */
@@ -179,6 +210,10 @@ static long sys_sysinfo(u64 *frame)
  * 池驻内核(8 槽),rt_ptimer.exit 面在 sys_exit 死者本人语境先于
  * 地址空间拆除跑(tick 回调持有 owner 指针=收件人死后必先摘池)。 */
 static struct rt_ptimer ptimer_pool[8];
+/* Serialize syscall-side slot selection, publication, and retirement. */
+static unsigned long ptimer_slots_lock;
+/* Serialize wait registration with zombie publication and reaping. */
+static unsigned long proc_wait_lock;
 
 /* 站42:posix timer 池=tp 守卫的合法第二驻地(站 28 守卫谓词
  * 原只认任务池槽——vtimer 时代唯一合法居所;posix timer 的
@@ -199,14 +234,15 @@ static void ptimer_fire(void *arg)
     rt_task_t *t;
     unsigned int idx;
 
-    if (!p || !p->used || p->state == RT_PROC_ZOMBIE) {
+    if (!p || !p->used || p->state == RT_PROC_EXITING ||
+        p->state == RT_PROC_ZOMBIE) {
         rt_timer_stop(&pt->tm);       /* 收件人先死:停摆即安 */
         return;
     }
     if (pt->target_tid) {
         for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
             if (t->state != RT_FREE && t->state != RT_DEAD &&
-                t->tid && t->tid == pt->target_tid)
+                t->state != RT_CREATING && t->tid && t->tid == pt->target_tid)
                 break;
     } else {
         t = p->leader;
@@ -223,6 +259,7 @@ static void ptimer_fire(void *arg)
 
 static void ptimer_exit_all(struct rt_proc *p)
 {
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
     u32 i;
 
     for (i = 0; i < 8; i++)
@@ -230,22 +267,25 @@ static void ptimer_exit_all(struct rt_proc *p)
             rt_timer_stop(&ptimer_pool[i].tm);
             ptimer_pool[i].owner = NULL;
         }
+    rt_spin_unlock(&ptimer_slots_lock, d);
 }
 
-/* robust futex 链收尾(站42 v0):持锁者死=遍历注册链逐节点唤醒。
- * musl 律:节点基址=锁字(futex offset 0),next@+0;野环保险丝=
- * 上限 100 跳+用户窗范围门(链数据在死者自己地址空间,exit 语境
- * 页表未拆=直读合法)。 */
+/* Fetch the next link before waking a waiter. The walk is best effort
+ * because the registered list is in the exiting process's address space. */
 static void robust_exit_walk(struct rt_proc *p)
 {
     u64 node = p->robust_head;
     u32 guard = 0;
 
     while (node && guard++ < 100) {
-        if (node < 0x40200000ULL || node >= 0x41200000ULL)
+        u64 next;
+
+        if ((node & (sizeof(next) - 1)) ||
+            !access_ok((const void *)node, sizeof(next)) ||
+            rt_load_user_u64(&next, (const void *)node))
             break;
         rt_futex_wake_key(p, node, 1);
-        node = *(u64 *)(void *)node;
+        node = next;
     }
 }
 
@@ -257,6 +297,8 @@ static long sys_exit(u64 *frame)
     rt_msg_abandon_task(rt_cur);
     rt_fd_abandon_task(rt_cur);
     if (p) {
+        u64 d;
+
         if (p->leader != rt_cur) {
             /* 站35:线程退场=纯任务死(proc/wait4 不动);CLEARTID
              * 兑现(*ctid=0+futex 唤醒)=musl join/thread_list 锁面 */
@@ -272,7 +314,12 @@ static long sys_exit(u64 *frame)
         rt_thr_group_kill(p);             /* cancel task pins before dropping the table */
         rt_fd_close_all(p);
         rt_proc_exit(p, (int)code);       /* 页池回收+L2 清+TLB 冲 */
-        rt_task_wake_all(RT_PROC_BIT);    /* 父 wait4 的收尸唤醒 */
+
+        d = rt_spin_lock(&proc_wait_lock);
+
+        p->state = RT_PROC_ZOMBIE;
+        rt_task_wake_all(RT_PROC_BIT);
+        rt_spin_unlock(&proc_wait_lock, d);
     }
     rt_task_exit();                      /* 任务 DEAD+切走,noreturn */
     __builtin_unreachable();
@@ -326,59 +373,43 @@ static long sys_munmap(u64 *frame)
 
 static long sys_wait4(u64 *frame)
 {
+    struct rt_proc *parent = rt_cur->proc;
     long pid = (long)FR(0);
-    u64 *ust = (u64 *)FR(1);
-    struct rt_proc *z;
-    int code = 0;
+    void *ust = (void *)FR(1);
+    bool nohang = FR(2) & 1u;
 
-    if (pid <= 0)
+    if (!parent || pid <= 0)
         return -ES_EINVAL;
-    if (FR(2) & 1u) {                 /* 站40:WNOHANG(respawn 探询面) */
-        z = rt_proc_zombie_find((int)pid, &code);
-        if (!z) {
-            if (rt_proc_child_alive(rt_cur->proc, (int)pid) > 0)
-                return 0;             /* 活着:0=未收(POSIX 面) */
-            return -10;               /* -ECHILD */
-        }
-        rt_proc_reap(z);
-        if (ust) {
-            if (!access_ok(ust, 8))
-                return -ES_EFAULT;
-            *ust = (u64)(u32)code;
-        }
-        return pid;
-    }
     for (;;) {
-        z = rt_proc_zombie_find((int)pid, &code);
-        if (z)
-            break;
-        /* 站40 定谳(七轮全息画像):阻塞路径从无 ECHILD 路——
-         * 已收/非子 pid 永挂(sync respawn 首撞;站 29 v0 子集
-         * 无人走此路)。POSIX 正身:非活非尸即 -ECHILD 即返。 */
-        if (rt_proc_child_alive(rt_cur->proc, (int)pid) <= 0)
-            return -10;
-        /* 站17 纪律同 rt_block_rx:判-挂-摘同入 DAIF 屏蔽窗,
-         * 窗内终判已 ZOMBIE 则不挂(零窗竞);窗后挂起已可见,
-         * 子 exit 的广播唤醒走回流令牌兑付。 */
-        {
-            u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&proc_wait_lock);
+        int code;
+        struct rt_proc *z = rt_proc_zombie_find((int)pid, &code);
 
-            if (rt_proc_zombie_find((int)pid, &code))
-                break;
-            rt_cur->wait_mask = RT_PROC_BIT;
-            rt_cur->state = RT_BLOCK;
-            rdy_remove(rt_cur);
-            rt_daif_load(d);
+        if (z) {
+            u64 status = (u32)code;
+            long ret = pid;
+
+            if (ust && copy_to_user_checked(ust, &status, sizeof(status)))
+                ret = -ES_EFAULT;
+            else
+                rt_proc_reap(z);
+            rt_spin_unlock(&proc_wait_lock, d);
+            return ret;
         }
+        if (rt_proc_child_alive(parent, (int)pid) <= 0) {
+            rt_spin_unlock(&proc_wait_lock, d);
+            return -10;             /* ECHILD */
+        }
+        if (nohang) {
+            rt_spin_unlock(&proc_wait_lock, d);
+            return 0;
+        }
+        rt_cur->wait_mask = RT_PROC_BIT;
+        rt_cur->state = RT_BLOCK;
+        rdy_remove(rt_cur);
+        rt_spin_unlock(&proc_wait_lock, d);
         rt_sched();
     }
-    rt_proc_reap(z);
-    if (ust) {
-        if (!access_ok(ust, 8))
-            return -ES_EFAULT;
-        *ust = (u64)(u32)code;
-    }
-    return pid;
 }
 
 /* fork 实现:子进程 eager 全拷+子任务帧整拷
@@ -457,16 +488,15 @@ static long sys_exec_setup(u64 *frame)
 
 static int copy_in_str(char *dst, u64 uptr, u32 max)
 {
-    u32 i = 0;
+    u32 i;
 
-    if (!access_ok((const void *)uptr, max))
-        return -1;
-    for (; i + 1 < max; i++) {
-        dst[i] = ((const char *)uptr)[i];
+    for (i = 0; i + 1 < max; i++) {
+        if (copy_from_user_checked(&dst[i], (const void *)(uptr + i), 1))
+            return -ES_EFAULT;
         if (!dst[i])
             return 0;
     }
-    dst[max - 1] = '\0';
+    dst[i] = '\0';
     return 0;
 }
 
@@ -850,16 +880,16 @@ static long sys_futex(u64 *frame)
     if (op == RT_FUTEX_WAIT_BITSET)
         op = RT_FUTEX_WAIT;
     if (op == RT_FUTEX_WAIT) {
-        if (!access_ok((const void *)uaddr, 4))
+        if (uaddr & (sizeof(u32) - 1))
+            return -ES_EINVAL;
+        if (!access_ok((const void *)uaddr, sizeof(u32)))
             return -ES_EFAULT;
         if (tmo) {
-            u64 sec, nsec;
+            u64 ts[2];
 
-            if (!access_ok((const void *)tmo, 16))
+            if (copy_from_user_checked(ts, (const void *)tmo, sizeof(ts)))
                 return -ES_EFAULT;
-            sec = *(const u64 *)tmo;
-            nsec = *(const u64 *)(tmo + 8);
-            ticks = sec * RT_HZ + nsec / (1000000000ULL / RT_HZ);
+            ticks = ts[0] * RT_HZ + ts[1] / (1000000000ULL / RT_HZ);
             if (!ticks)
                 return -110;          /* 零时长=立即到点 */
         }
@@ -1070,36 +1100,26 @@ static long sys_set_tid_address(u64 *frame)
 
 static long sys_rt_sigprocmask(u64 *frame)
 {
-    /* 站32 位图掩码的 syscall 兑现面:musl sigset=8B,v0 位图 32 位
-     * (上 32 清零);how 面 POSIX 三态;old 先于 how 判出(POSIX:
-     * how 非法=EINVAL,old 未定义——先判更严)。 */
     struct rt_proc *p = rt_cur->proc;
     u32 how = (u32)FR(0);
-    const u64 *uset = (const u64 *)FR(1);
-    u64 *uold = (u64 *)FR(2);
+    const void *uset = (const void *)FR(1);
+    void *uold = (void *)FR(2);
+    u64 set, old;                 /* 8-byte user ABI, 32-bit signal mask */
 
-    if (!p)
+    if (!p || (uset && how > 2))
         return -ES_EINVAL;
+    if (uset && copy_from_user_checked(&set, uset, sizeof(set)))
+        return -ES_EFAULT;
+    old = p->sig_blocked;
+    if (uold && copy_to_user_checked(uold, &old, sizeof(old)))
+        return -ES_EFAULT;
     if (uset) {
-        if (how > 2)
-            return -ES_EINVAL;
-        if (!access_ok(uset, 8))
-            return -ES_EFAULT;
-    }
-    if (uold) {
-        if (!access_ok(uold, 8))
-            return -ES_EFAULT;
-        *uold = (u64)p->sig_blocked;
-    }
-    if (uset) {
-        u32 set = (u32)(*uset & 0xFFFFFFFFULL);
-
         if (how == 0)
-            p->sig_blocked |= set;      /* SIG_BLOCK */
+            p->sig_blocked |= (u32)set;
         else if (how == 1)
-            p->sig_blocked &= ~set;     /* SIG_UNBLOCK */
+            p->sig_blocked &= ~(u32)set;
         else
-            p->sig_blocked = set;       /* SIG_SETMASK */
+            p->sig_blocked = (u32)set;
     }
     return 0;
 }
@@ -1121,17 +1141,16 @@ static long sys_clone(u64 *frame)
 {
     u32 flags = (u32)FR(0);
     u64 stack = FR(1), ptid = FR(2), tls = FR(3), ctid = FR(4);
-    long tid;
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
     if (!(rt_cur->proc->caps & CAP_SPAWN))
         return -1;                     /* 站41:CAP_SPAWN fail-closed */
     if ((flags & RT_CLONE_PARENT_SETTID) && ptid &&
-        !access_ok((void *)ptid, 8))
+        !access_ok((void *)ptid, sizeof(u32)))
         return -ES_EFAULT;             /* 父语境写,先校 */
     if ((flags & RT_CLONE_CHILD_CLEARTID) && ctid &&
-        !access_ok((void *)ctid, 8))
+        !access_ok((void *)ctid, sizeof(u32)))
         return -ES_EFAULT;             /* 线程退出时本人语境写 */
     if ((flags & RT_CLONE_SETTLS) && tls &&
         tls < 0x40200000UL)
@@ -1145,10 +1164,7 @@ static long sys_clone(u64 *frame)
     if (!(flags & RT_CLONE_THREAD) &&
         !(flags & ~(RT_CLONE_VM | RT_CLONE_VFORK | 0xFFu)))
         return sys_fork(frame);
-    tid = sys_clone_impl(frame, flags, stack, ptid, tls, ctid);
-    if (tid >= 0 && (flags & RT_CLONE_PARENT_SETTID) && ptid)
-        *(u64 *)ptid = (u64)tid;
-    return tid;
+    return sys_clone_impl(frame, flags, stack, ptid, tls, ctid);
 }
 
 static long sys_gettid(u64 *frame)
@@ -1289,29 +1305,23 @@ static long sys_fcntl(u64 *frame)
 
 static long sys_clock_gettime(u64 *frame)
 {
-    u64 *ts = (u64 *)FR(1);
-    u64 ns;
+    u64 ts[2], ns;
 
     if (FR(0) > 1u)
-        return -ES_EINVAL;             /* 0=REALTIME 1=MONOTONIC */
-    if (!access_ok(ts, 16))
-        return -ES_EFAULT;
+        return -ES_EINVAL;
     ns = FR(0) == 0 ? rt_time_real_ns() : rt_time_mono_ns();
     ts[0] = ns / 1000000000ULL;
     ts[1] = ns % 1000000000ULL;
-    return 0;
+    return copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
 }
 
 static long sys_clock_getres(u64 *frame)
 {
-    u64 *ts = (u64 *)FR(1);
+    const u64 ts[2] = { 0, 1 };     /* 1 ns counter resolution */
+
     if (FR(0) > 1u)
         return -ES_EINVAL;
-    if (!access_ok(ts, 16))
-        return -ES_EFAULT;
-    ts[0] = 0;
-    ts[1] = 1;                          /* 1ns(计数器面) */
-    return 0;
+    return copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
 }
 
 /* 站60:nanosleep(真号 35)——EL0 周期睡眠面(cyclictest 消费者)。
@@ -1320,10 +1330,9 @@ static long sys_clock_getres(u64 *frame)
  * cyclictest 基线直方图的分布本源;hrtimer 亚拍精度=后弧)。 */
 static long sys_nanosleep(u64 *frame)
 {
-    u64 *ts = (u64 *)FR(0);
-    u64 ns, period = 1000000000ULL / RT_HZ;
+    u64 ts[2], ns, period = 1000000000ULL / RT_HZ;
 
-    if (!access_ok(ts, 16))
+    if (copy_from_user_checked(ts, (const void *)FR(0), sizeof(ts)))
         return -ES_EFAULT;
     ns = ts[0] * 1000000000ULL + ts[1];
     if (ns == 0)
@@ -1334,17 +1343,15 @@ static long sys_nanosleep(u64 *frame)
 
 static long sys_gettimeofday(u64 *frame)
 {
-    u64 *tv = (u64 *)FR(0);
-    u64 ns;
+    void *utv = (void *)FR(0);
+    u64 tv[2], ns;
 
-    if (!tv)
+    if (!utv)
         return 0;
-    if (!access_ok(tv, 16))
-        return -ES_EFAULT;
     ns = rt_time_real_ns();
     tv[0] = ns / 1000000000ULL;
-    tv[1] = (ns % 1000000000ULL) / 1000ULL;   /* usec;tz 恒 NULL 面 */
-    return 0;
+    tv[1] = (ns % 1000000000ULL) / 1000ULL;
+    return copy_to_user_checked(utv, tv, sizeof(tv));
 }
 
 static long sys_brk(u64 *frame)
@@ -1370,19 +1377,16 @@ static long sys_brk(u64 *frame)
 
 static long sys_getrandom(u64 *frame)
 {
-    char *ub = (char *)FR(0);
+    void *ub = (void *)FR(0);
     u32 len = (u32)FR(1);
     char kb[512];
-    u32 i;
 
     if (len > sizeof(kb))
-        return -ES_EINVAL;             /* v0:每调 ≤512B */
+        return -ES_EINVAL;
     if (len && !access_ok(ub, len))
         return -ES_EFAULT;
     rt_rng_fill(kb, len);
-    for (i = 0; i < len; i++)
-        ub[i] = kb[i];
-    return (long)len;
+    return rt_copy_to_user(ub, kb, len) ? -ES_EFAULT : (long)len;
 }
 
 static long sys_uid0(u64 *frame)
@@ -1516,6 +1520,22 @@ static void k_fpstat(void)
     rt_puts_u64("", rt_fp_saves, " fp-saves\n");
 }
 
+static long sys_demo_string(long id, u64 uptr, u32 period)
+{
+    char args[64];
+
+    if (copy_in_str(args, uptr, sizeof(args)))
+        return -ES_EFAULT;
+    switch (id) {
+    case RT_U_SPAWN:    k_spawn(args); break;
+    case RT_U_LOGLEVEL: k_loglevel_args(args); break;
+    case RT_U_LOGCTRL:  k_logctrl(args); break;
+    case RT_U_HAM_ADD:  k_ham_add(args, period); break;
+    case RT_U_HAM_BEAT: k_ham_beat(args); break;
+    }
+    return 0;
+}
+
 static long sys_demo(u64 *frame)
 {
     long id = (long)FR(0);          /* 首参 x0:壳 sys2(nr,id,0) 映射
@@ -1529,7 +1549,12 @@ static long sys_demo(u64 *frame)
         return rt_as_secprobe(rt_cur->proc, FR(1), (u32)FR(2));
     case RT_U_SELFTEST:  k_selftest();   break;
     case RT_U_PS:         k_ps();         break;
-    case RT_U_SPAWN:      k_spawn((const char *)FR(1)); break;
+    case RT_U_SPAWN:
+    case RT_U_LOGLEVEL:
+    case RT_U_LOGCTRL:
+    case RT_U_HAM_ADD:
+    case RT_U_HAM_BEAT:
+        return sys_demo_string(id, FR(1), (u32)FR(2));
     case RT_U_FP:
         if (rt_task_create("fptest", rt_fp_task, NULL, 12))
             rt_puts("fp: task spawned\n");
@@ -1605,12 +1630,8 @@ static long sys_demo(u64 *frame)
         rt_mpart_free((int)FR(1));
         break;
     case RT_U_LOGDEMO:    k_logdemo(FR(1)); break;
-    case RT_U_LOGLEVEL:   k_loglevel_args((const char *)FR(1)); break;
     case RT_U_LOGMODS:    k_logmods();      break;
     case RT_U_LOGDUMP:    k_logdump();      break;
-    case RT_U_LOGCTRL:    k_logctrl((const char *)FR(1)); break;
-    case RT_U_HAM_ADD:    k_ham_add((const char *)FR(1), (u32)FR(2)); break;
-    case RT_U_HAM_BEAT:    k_ham_beat((const char *)FR(1)); break;
     case RT_U_HAM_LS:      k_ham_ls();    break;
     case RT_U_DBGDEMO:     k_dbgdemo();   break;
     case RT_U_PSCIDEMO:    k_pscidemo();  break;
@@ -1694,48 +1715,45 @@ static void sched_apply_prio(rt_task_t *t, u32 np)
     rt_daif_load(d);
 }
 
-static u32 user_r32(u64 up)
-{
-    return access_ok((void *)up, 4) ? *(u32 *)(void *)up : 0;
-}
-
 static long sys_sched_getparam(u64 *frame)
 {
     rt_task_t *t = sched_target((long)FR(0), NULL);
+    u32 prio;
 
-    if (!t || !access_ok((void *)FR(1), 4))
+    if (!t)
         return -ES_EINVAL;
-    *(u32 *)(void *)FR(1) = t->base_prio;
-    return 0;
+    prio = t->base_prio;
+    return copy_to_user_checked((void *)FR(1), &prio, sizeof(prio));
 }
 
 static long sys_sched_setparam(u64 *frame)
 {
     rt_task_t *t = sched_target((long)FR(0), NULL);
-    u32 np;
+    u32 prio;
 
-    if (!t || !access_ok((void *)FR(1), 4))
+    if (!t)
         return -ES_EINVAL;
-    np = *(u32 *)(void *)FR(1);
-    if (np >= 32u)
+    if (copy_from_user_checked(&prio, (const void *)FR(1), sizeof(prio)))
+        return -ES_EFAULT;
+    if (prio >= 32u)
         return -ES_EINVAL;
-    sched_apply_prio(t, np);
+    sched_apply_prio(t, prio);
     return 0;
 }
 
 static long sys_sched_setscheduler(u64 *frame)
 {
     rt_task_t *t = sched_target((long)FR(0), NULL);
-    u32 np;
+    u32 prio;
 
-    /* 站42 v0:策略字收下(FIFO/OTHER)但调度类不分档(位图调度
-     * 即 FIFO 形;CFS 公平调度未实现并记档)。 */
-    if (!t || (long)FR(1) > SCHED_FIFO || !access_ok((void *)FR(2), 4))
+    /* The scheduler still uses the same priority queue for either policy. */
+    if (!t || (long)FR(1) > SCHED_FIFO)
         return -ES_EINVAL;
-    np = *(u32 *)(void *)FR(2);
-    if (np >= 32u)
+    if (copy_from_user_checked(&prio, (const void *)FR(2), sizeof(prio)))
+        return -ES_EFAULT;
+    if (prio >= 32u)
         return -ES_EINVAL;
-    sched_apply_prio(t, np);
+    sched_apply_prio(t, prio);
     return 0;
 }
 
@@ -1768,46 +1786,55 @@ static long sys_sched_get_priority_min(u64 *frame)
 
 static long sys_sched_rr_get_interval(u64 *frame)
 {
-    if (!access_ok((void *)FR(1), 16))
+    const u64 ts[2] = { 0, (u64)RT_SLICE * 10 * 1000 * 1000 };
+    void *uts = (void *)FR(1);
+
+    if (!access_ok(uts, sizeof(ts)))
         return -ES_EFAULT;
     if (!sched_target((long)FR(0), NULL))
         return -ES_ESRCH;
-    *(u64 *)(void *)FR(1) = 0;
-    *(u64 *)(void *)(FR(1) + 8) = (u64)RT_SLICE * 10 * 1000 * 1000;
-    return 0;
+    return rt_copy_to_user(uts, ts, sizeof(ts));
 }
 
 static long sys_sched_setaffinity(u64 *frame)
 {
     rt_task_t *t = sched_target((long)FR(0), NULL);
-    u32 mask = user_r32(FR(2));
+    u32 mask;
 
-    if (!t || !mask)
+    if (!t)
         return -ES_EINVAL;
-    mask &= 3u;                       /* 双核拓扑(RT_NCPU=2) */
+    if (copy_from_user_checked(&mask, (const void *)FR(2), sizeof(mask)))
+        return -ES_EFAULT;
+    mask &= 3u;                 /* RT_NCPU=2 */
     if (!mask)
         return -ES_EINVAL;
-    t->cpu = (mask & 1u) ? 0 : 1;     /* v0:下次入队生效(就绪者
-                                      * 不强迁,醒来各归其 cpu) */
+    t->cpu = (mask & 1u) ? 0 : 1;  /* Takes effect on the next enqueue. */
     return 0;
 }
 
 static long sys_sched_getaffinity(u64 *frame)
 {
     rt_task_t *t = sched_target((long)FR(0), NULL);
+    u32 mask;
 
-    if (!t || !access_ok((void *)FR(2), 4))
+    if (!t)
         return -ES_EFAULT;
-    *(u32 *)(void *)FR(2) = 1u << t->cpu;
-    return 4;
+    mask = 1u << t->cpu;
+    return copy_to_user_checked((void *)FR(2), &mask, sizeof(mask))
+           ? -ES_EFAULT : (long)sizeof(mask);
 }
 
 static long sys_getcpu(u64 *frame)
 {
-    if (FR(0) && access_ok((void *)FR(0), 4))
-        *(u32 *)(void *)FR(0) = rt_cpu_id();
-    if (FR(1) && access_ok((void *)FR(1), 4))
-        *(u32 *)(void *)FR(1) = 0;   /* node v0 恒 0 */
+    void *ucpu = (void *)FR(0), *unode = (void *)FR(1);
+    u32 cpu = rt_cpu_id(), node = 0;
+
+    if ((ucpu && !access_ok(ucpu, sizeof(cpu))) ||
+        (unode && !access_ok(unode, sizeof(node))))
+        return -ES_EFAULT;
+    if ((ucpu && rt_copy_to_user(ucpu, &cpu, sizeof(cpu))) ||
+        (unode && rt_copy_to_user(unode, &node, sizeof(node))))
+        return -ES_EFAULT;
     return 0;
 }
 
@@ -1840,24 +1867,23 @@ static long sys_getpriority(u64 *frame)
 static long sys_rt_sigpending(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
-    u64 set = (p ? ((u64)p->sig_pending | rt_cur->sig_pending) : 0);
+    u64 set = p ? ((u64)p->sig_pending | rt_cur->sig_pending) : 0;
 
-    if (!access_ok((void *)FR(0), 8))
-        return -ES_EFAULT;
-    *(u64 *)(void *)FR(0) = set;
-    return 0;
+    return copy_to_user_checked((void *)FR(0), &set, sizeof(set));
 }
 
 static long sys_rt_sigsuspend(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
-    u32 old, mask;
+    u32 old;
+    u64 mask;
 
-    if (!p || !access_ok((void *)FR(0), 8))
+    if (!p)
         return -ES_EINVAL;
-    mask = (u32)*(u64 *)(void *)FR(0);
+    if (copy_from_user_checked(&mask, (const void *)FR(0), sizeof(mask)))
+        return -ES_EFAULT;
     old = p->sig_blocked;
-    p->sig_blocked = mask;
+    p->sig_blocked = (u32)mask;
     /* 站17 等待机器正牌形状(站24 rx 同律:判查+发布 BLOCK+摘队同
      * DAIF 窗,窗后挂起已可见,投递者唤醒走 sig_wake wait_mask 支);
      * 站41 教训反面教材=漏 BLOCK 态直调 rt_sched=调用者驻车。 */
@@ -1889,21 +1915,23 @@ static long sys_rt_sigsuspend(u64 *frame)
 static long sys_sigaltstack(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
+    const void *unew = (const void *)FR(0);
+    void *uold = (void *)FR(1);
+    u64 new[2], old[2];           /* Existing registration ABI: SP, size. */
 
     if (!p)
         return -ES_EINVAL;
-    if (FR(1) && access_ok((void *)FR(1), 16)) {   /* 回读旧注册 */
-        *(u64 *)(void *)FR(1) = p->sig_altsp;
-        *(u64 *)(void *)(FR(1) + 8) = p->sig_altsize;
+    if (unew && copy_from_user_checked(new, unew, sizeof(new)))
+        return -ES_EFAULT;
+    old[0] = p->sig_altsp;
+    old[1] = p->sig_altsize;
+    if (uold && copy_to_user_checked(uold, old, sizeof(old)))
+        return -ES_EFAULT;
+    if (unew) {
+        p->sig_altsp = new[0];
+        p->sig_altsize = (u32)new[1];
     }
-    if (FR(0) && access_ok((void *)FR(0), 16)) {
-        u64 sp = *(u64 *)(void *)FR(0);
-        u64 sz = *(u64 *)(void *)(FR(0) + 8);
-
-        p->sig_altsp = sp;
-        p->sig_altsize = (u32)sz;
-    }
-    return 0;                         /* v0:注册+回读;切栈投递=后弧 */
+    return 0;
 }
 
 static long sys_setsid(u64 *frame)
@@ -1965,246 +1993,255 @@ static long sys_get_robust_list(u64 *frame)
 {
     struct rt_proc *p = (long)FR(0) <= 0 ? rt_cur->proc
                                          : rt_proc_lookup((int)FR(0));
+    void *uhead = (void *)FR(1), *ulen = (void *)FR(2);
+    u64 head;
+    u32 len;
 
     if (!p)
         return -ES_ESRCH;
-    if (!access_ok((void *)FR(1), 8) ||
-        (FR(2) && !access_ok((void *)FR(2), 4)))
+    head = p->robust_head;
+    len = p->robust_len;
+    if (!access_ok(uhead, sizeof(head)) || (ulen && !access_ok(ulen, sizeof(len))))
         return -ES_EFAULT;
-    *(u64 *)(void *)FR(1) = p->robust_head;
-    if (FR(2))
-        *(u32 *)(void *)FR(2) = p->robust_len;
+    if (rt_copy_to_user(uhead, &head, sizeof(head)) ||
+        (ulen && rt_copy_to_user(ulen, &len, sizeof(len))))
+        return -ES_EFAULT;
     return 0;
 }
 
 static long sys_uname(u64 *frame)
 {
-    static const char *const f[6] = {
+    static const char fields[6][65] = {
         "eshine-os", "eshine-os", "27.04", "eshine-rtos 27.04-dev",
         "aarch64", "(none)"
     };
-    char *u = (char *)(void *)FR(0);
-    u32 i, j;
 
-    if (!access_ok(u, 6 * 65))
-        return -ES_EFAULT;
-    for (i = 0; i < 6; i++)
-        for (j = 0; j < 65; j++)
-            u[i * 65 + j] = (j == 64 || f[i][j]) ? f[i][j] : '\0';
-    return 0;
+    return copy_to_user_checked((void *)FR(0), fields, sizeof(fields));
 }
 
-/* ---- 站42:posix timer+itimer(真号 107-111/102/103) ---- */
+/* ---- POSIX timers and ITIMER_REAL ---- */
 
 static struct rt_ptimer *ptimer_find(struct rt_proc *p, u64 id)
 {
-    if (id == 0 || id > 8u)
-        return NULL;
-    if (ptimer_pool[id - 1].owner != p)
+    if (id == 0 || id > 8u || ptimer_pool[id - 1].owner != p)
         return NULL;
     return &ptimer_pool[id - 1];
 }
 
-static long sys_timer_create(u64 *frame)
+static struct rt_ptimer *ptimer_free_slot(void)
 {
-    struct rt_proc *p = rt_cur->proc;
-    u64 sev = FR(1);
-    struct rt_ptimer *pt = NULL;
-    u32 i, signo, notify, tid;
-    u64 value;
+    u32 i;
 
-    if (!p || FR(0) > 1u)
-        return -ES_EINVAL;
-    if (!access_ok((void *)sev, 24) || !access_ok((void *)FR(2), 8))
-        return -ES_EFAULT;
-    value = *(u64 *)(void *)sev;                   /* sigev_value */
-    signo = *(u32 *)(void *)(sev + 8);             /* sigev_signo */
-    notify = *(u32 *)(void *)(sev + 12);           /* sigev_notify */
-    tid = *(u32 *)(void *)(sev + 16);              /* SIGEV_THREAD_ID 目标 */
-    if (notify != 4 || signo == 0 || signo >= RT_SIG_MAX)
-        return -ES_EINVAL;            /* v0:仅 SIGEV_THREAD_ID 面单形 */
     for (i = 0; i < 8; i++)
-        if (!ptimer_pool[i].owner) {
-            pt = &ptimer_pool[i];
-            break;
-        }
-    if (!pt)
-        return -12;                   /* -ENOMEM */
-    pt->owner = p;
-    pt->slot = (int)i;
-    pt->interval_ns = 0;
-    pt->overrun = 0;
-    pt->is_itimer = 0;
-    pt->value = value;
-    pt->signo = (int)signo;
-    pt->target_tid = tid;
-    rt_timer_init(&pt->tm, ptimer_fire, pt);
-    *(u64 *)(void *)FR(2) = (u64)i + 1;
-    return 0;
+        if (!ptimer_pool[i].owner)
+            return &ptimer_pool[i];
+    return NULL;
 }
 
-static long sys_timer_delete(u64 *frame)
-{
-    struct rt_proc *p = rt_cur->proc;
-    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
-
-    if (!pt)
-        return -ES_EINVAL;
-    rt_timer_stop(&pt->tm);
-    pt->owner = NULL;
-    return 0;
-}
-
-static long sys_timer_settime(u64 *frame)
-{
-    struct rt_proc *p = rt_cur->proc;
-    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
-    u64 nint, nval, oint = 0, orem = 0;
-    u64 ticks;
-
-    if (!pt)
-        return -ES_EINVAL;
-    if (FR(3) && access_ok((void *)FR(3), 32)) {  /* 回写旧值先取 */
-        oint = pt->interval_ns;
-        orem = pt->tm.deadline ?
-               (pt->tm.deadline - rt_ticks) * 10 * 1000 * 1000 : 0;
-    }
-    if (!access_ok((void *)FR(2), 32))
-        return -ES_EFAULT;
-    nint = *(u64 *)(void *)(FR(2) + 8);            /* it_interval.nsec */
-    nint += *(u64 *)(void *)FR(2) * 1000000000ULL;
-    nval = *(u64 *)(void *)(FR(2) + 24);           /* it_value.nsec */
-    nval += *(u64 *)(void *)(FR(2) + 16) * 1000000000ULL;
-    rt_timer_stop(&pt->tm);
-    pt->interval_ns = nint;
-    if (nval) {
-        ticks = (nval + 9999999ULL) / 10000000ULL;
-        if (!ticks)
-            ticks = 1;
-        rt_timer_start(&pt->tm, ticks, nint != 0);
-    }
-    if (FR(3) && access_ok((void *)FR(3), 32)) {
-        *(u64 *)(void *)FR(3) = oint / 1000000000ULL;
-        *(u64 *)(void *)(FR(3) + 8) = oint % 1000000000ULL;
-        *(u64 *)(void *)(FR(3) + 16) = orem / 1000000000ULL;
-        *(u64 *)(void *)(FR(3) + 24) = orem % 1000000000ULL;
-    }
-    return 0;
-}
-
-static long sys_timer_gettime(u64 *frame)
-{
-    struct rt_proc *p = rt_cur->proc;
-    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
-    u64 rem, ns;
-
-    if (!pt || !access_ok((void *)FR(1), 32))
-        return -ES_EINVAL;
-    rem = pt->tm.deadline && pt->tm.deadline > rt_ticks
-          ? pt->tm.deadline - rt_ticks : 0;
-    ns = rem * 10 * 1000 * 1000;
-    *(u64 *)(void *)FR(1) = pt->interval_ns / 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 8) = pt->interval_ns % 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 16) = ns / 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 24) = ns % 1000000000ULL;
-    return 0;
-}
-
-static long sys_timer_getoverrun(u64 *frame)
-{
-    struct rt_proc *p = rt_cur->proc;
-    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
-    u32 r;
-
-    if (!pt)
-        return -ES_EINVAL;
-    r = pt->overrun;
-    pt->overrun = 0;
-    return (long)r;
-}
-
-/* itimer:仅 ITIMER_REAL(0)——SIGALRM 到 leader,同池骑坐。 */
-static struct rt_ptimer *itimer_of(struct rt_proc *p, int create)
+static struct rt_ptimer *itimer_find(struct rt_proc *p)
 {
     u32 i;
 
     for (i = 0; i < 8; i++)
         if (ptimer_pool[i].owner == p && ptimer_pool[i].is_itimer)
             return &ptimer_pool[i];
-    if (!create)
-        return NULL;
-    for (i = 0; i < 8; i++)
-        if (!ptimer_pool[i].owner) {
-            ptimer_pool[i].owner = p;
-            ptimer_pool[i].is_itimer = 1;
-            ptimer_pool[i].signo = 14;             /* SIGALRM */
-            ptimer_pool[i].target_tid = 0;
-            ptimer_pool[i].value = 0;
-            ptimer_pool[i].interval_ns = 0;
-            ptimer_pool[i].overrun = 0;
-            rt_timer_init(&ptimer_pool[i].tm, ptimer_fire, &ptimer_pool[i]);
-            return &ptimer_pool[i];
-        }
     return NULL;
+}
+
+static void ptimer_snapshot(const struct rt_ptimer *pt, u64 spec[4])
+{
+    u64 now = rt_ticks;
+    u64 interval = pt ? pt->interval_ns : 0;
+    u64 deadline = pt ? pt->tm.deadline : 0;
+    u64 remaining = deadline > now ? (deadline - now) * 10000000ULL : 0;
+
+    spec[0] = interval / 1000000000ULL;
+    spec[1] = interval % 1000000000ULL;
+    spec[2] = remaining / 1000000000ULL;
+    spec[3] = remaining % 1000000000ULL;
+}
+
+static void ptimer_arm(struct rt_ptimer *pt, const u64 spec[4])
+{
+    u64 interval = spec[0] * 1000000000ULL + spec[1];
+    u64 value = spec[2] * 1000000000ULL + spec[3];
+
+    rt_timer_stop(&pt->tm);
+    pt->interval_ns = interval;
+    if (value) {
+        u64 ticks = (value + 9999999ULL) / 10000000ULL;
+
+        rt_timer_start(&pt->tm, ticks ? ticks : 1, interval != 0);
+    }
+}
+
+static long sys_timer_create(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    struct {
+        u64 value;
+        u32 signo, notify, tid, pad;
+    } ev;
+    struct rt_ptimer *pt;
+    u64 d, id;
+    long status;
+
+    if (!p || FR(0) > 1u)
+        return -ES_EINVAL;
+    if (copy_from_user_checked(&ev, (const void *)FR(1), sizeof(ev)) ||
+        !access_ok((void *)FR(2), sizeof(id)))
+        return -ES_EFAULT;
+    if (ev.notify != 4 || ev.signo == 0 || ev.signo >= RT_SIG_MAX)
+        return -ES_EINVAL;       /* SIGEV_THREAD_ID */
+
+    d = rt_spin_lock(&ptimer_slots_lock);
+    pt = ptimer_free_slot();
+    if (!pt) {
+        status = -ES_ENOMEM;
+        goto out;
+    }
+    id = (u64)(pt - ptimer_pool) + 1;
+    status = rt_copy_to_user((void *)FR(2), &id, sizeof(id));
+    if (status)
+        goto out;
+    pt->slot = (int)(id - 1);
+    pt->interval_ns = 0;
+    pt->overrun = 0;
+    pt->is_itimer = 0;
+    pt->value = ev.value;
+    pt->signo = (int)ev.signo;
+    pt->target_tid = ev.tid;
+    rt_timer_init(&pt->tm, ptimer_fire, pt);
+    pt->owner = p;
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
+}
+
+static long sys_timer_delete(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+
+    if (pt) {
+        rt_timer_stop(&pt->tm);
+        pt->owner = NULL;
+    }
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return pt ? 0 : -ES_EINVAL;
+}
+
+static long sys_timer_settime(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    void *uold = (void *)FR(3);
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+    u64 spec[4], old[4];
+    long status = -ES_EINVAL;
+
+    if (!pt)
+        goto out;
+    status = -ES_EFAULT;
+    if (copy_from_user_checked(spec, (const void *)FR(2), sizeof(spec)))
+        goto out;
+    if (uold) {
+        ptimer_snapshot(pt, old);
+        if (copy_to_user_checked(uold, old, sizeof(old)))
+            goto out;
+    }
+    ptimer_arm(pt, spec);
+    status = 0;
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
+}
+
+static long sys_timer_gettime(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+    u64 spec[4];
+
+    if (pt)
+        ptimer_snapshot(pt, spec);
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    if (!pt)
+        return -ES_EINVAL;
+    return copy_to_user_checked((void *)FR(1), spec, sizeof(spec));
+}
+
+static long sys_timer_getoverrun(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+    long status = -ES_EINVAL;
+
+    if (pt) {
+        status = (long)pt->overrun;
+        pt->overrun = 0;
+    }
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
 }
 
 static long sys_setitimer(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
     struct rt_ptimer *pt;
-    u64 nint, nval, oint = 0, orem = 0;
+    void *uold = (void *)FR(2);
+    u64 d, spec[4], old[4];
+    long status = 0;
 
     if (!p || (long)FR(0) != 0)
-        return -ES_EINVAL;             /* 仅 ITIMER_REAL v0 */
-    if (FR(2) && access_ok((void *)FR(2), 32)) {
-        pt = itimer_of(p, 0);
-        if (pt) {
-            oint = pt->interval_ns;
-            orem = pt->tm.deadline ?
-                   (pt->tm.deadline - rt_ticks) * 10 * 1000 * 1000 : 0;
-        }
-    }
-    if (!access_ok((void *)FR(1), 32))
+        return -ES_EINVAL;          /* ITIMER_REAL */
+    if (copy_from_user_checked(spec, (const void *)FR(1), sizeof(spec)))
         return -ES_EFAULT;
-    nint = *(u64 *)(void *)(FR(1) + 8);
-    nint += *(u64 *)(void *)FR(1) * 1000000000ULL;
-    nval = *(u64 *)(void *)(FR(1) + 24);
-    nval += *(u64 *)(void *)(FR(1) + 16) * 1000000000ULL;
-    pt = itimer_of(p, 1);
-    if (!pt)
-        return -12;
-    rt_timer_stop(&pt->tm);
-    pt->interval_ns = nint;
-    if (nval) {
-        u64 ticks = (nval + 9999999ULL) / 10000000ULL;
 
-        rt_timer_start(&pt->tm, ticks ? ticks : 1, nint != 0);
+    d = rt_spin_lock(&ptimer_slots_lock);
+    pt = itimer_find(p);
+    if (uold)
+        ptimer_snapshot(pt, old);
+    if (!pt)
+        pt = ptimer_free_slot();
+    if (!pt) {
+        status = -ES_ENOMEM;
+        goto out;
     }
-    if (FR(2) && access_ok((void *)FR(2), 32)) {
-        *(u64 *)(void *)FR(2) = oint / 1000000000ULL;
-        *(u64 *)(void *)(FR(2) + 8) = oint % 1000000000ULL;
-        *(u64 *)(void *)(FR(2) + 16) = orem / 1000000000ULL;
-        *(u64 *)(void *)(FR(2) + 24) = orem % 1000000000ULL;
+    if (uold) {
+        status = copy_to_user_checked(uold, old, sizeof(old));
+        if (status)
+            goto out;
     }
-    return 0;
+    if (!pt->owner) {
+        pt->is_itimer = 1;
+        pt->signo = 14;             /* SIGALRM to the leader */
+        pt->target_tid = 0;
+        pt->value = 0;
+        pt->overrun = 0;
+        rt_timer_init(&pt->tm, ptimer_fire, pt);
+        pt->owner = p;
+    }
+    ptimer_arm(pt, spec);
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
 }
 
 static long sys_getitimer(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
-    struct rt_ptimer *pt = p ? itimer_of(p, 0) : NULL;
-    u64 rem, ns;
+    u64 d, spec[4];
 
-    if (!p || (long)FR(0) != 0 || !access_ok((void *)FR(1), 32))
+    if (!p || (long)FR(0) != 0)
         return -ES_EINVAL;
-    rem = pt && pt->tm.deadline && pt->tm.deadline > rt_ticks
-          ? pt->tm.deadline - rt_ticks : 0;
-    ns = rem * 10 * 1000 * 1000;
-    *(u64 *)(void *)FR(1) = (pt ? pt->interval_ns : 0) / 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 8) = (pt ? pt->interval_ns : 0) % 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 16) = ns / 1000000000ULL;
-    *(u64 *)(void *)(FR(1) + 24) = ns % 1000000000ULL;
-    return 0;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    ptimer_snapshot(itimer_find(p), spec);
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return copy_to_user_checked((void *)FR(1), spec, sizeof(spec));
 }
 
 /* 站43:ppoll 73(musl poll 即走此;fd 串行 POLL 往返+tick 轮询

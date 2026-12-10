@@ -57,17 +57,26 @@ static void fx_disarm(void)
 static long rt_futex_wait(struct rt_proc *p, u64 va, u32 expect, u64 ticks)
 {
     struct rt_futex_q *b = fx_bucket(p, va);
-    volatile u32 *w = (volatile u32 *)(unsigned long)va;
+    const void *word = (const void *)va;
     u64 deadline = (ticks == RT_WAIT_FOREVER) ? 0 : rt_ticks + ticks;
+    u32 value;
 
-    if (*w != expect)
+    if (rt_get_user_u32(&value, word))
+        return -14;
+    if (value != expect)
         return -11;                     /* -EAGAIN:入口值错(Linux 契约) */
     if (ticks == 0)
         return -11;                     /* no-wait 探测:值合而无可等 */
     for (;;) {
         u64 d = rt_daif_save();
 
-        if (*w != expect) {             /* 窗内终判:值动即释放 */
+        if (rt_get_user_u32(&value, word)) {
+            fx_disarm();
+            rt_daif_load(d);
+            return -14;
+        }
+        if (value != expect) {         /* Recheck before publishing the waiter. */
+            fx_disarm();
             rt_daif_load(d);
             return 0;
         }
@@ -225,7 +234,7 @@ long rt_sig_queueinfo(long pid_or_tid, u32 sig, u64 value)
         return -22;
     for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
         if (t->state != RT_FREE && t->state != RT_DEAD &&
-            t->tid && t->tid == (u64)pid_or_tid) {
+            t->state != RT_CREATING && t->tid && t->tid == (u64)pid_or_tid) {
             /* 站40 定谳([95] 两轮同点):rt_ps_first/next=裸池
              * 遍历,死槽残 tid 抢路由——94 门长跑后死 tid=2/3/4
              * 槽早于活子,任务级信号入死槽=handler 永不上场
@@ -257,7 +266,7 @@ long rt_sig_queueinfo_ctx(long pid_or_tid, u32 sig, u64 value)
         return -22;
     for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
         if (t->state != RT_FREE && t->state != RT_DEAD &&
-            t->tid && t->tid == (u64)pid_or_tid) {
+            t->state != RT_CREATING && t->tid && t->tid == (u64)pid_or_tid) {
             t->sig_pending |= 1u << sig;
             t->sig_val = value;
             sig_wake_task_i(t, 0);
