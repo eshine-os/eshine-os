@@ -20,6 +20,7 @@
  * ionotify/扩展位后议。 */
 
 static struct rt_chan chans[RT_CH_MAX];
+static unsigned long chan_slot_lock;
 static struct rt_conn conns[RT_CONN_MAX];
 static struct rt_msg  msgs[RT_MSGSLOT_MAX];
 static struct rt_name names[RT_NAME_MAX];
@@ -71,28 +72,38 @@ static void msg_zero(void *dst, u32 n)
 
 int rt_msg_ch_create(u32 flags)
 {
+    u64 d = rt_spin_lock(&chan_slot_lock);
     u32 i;
 
+    /* Claim and initialize one slot before another creator can select it. */
     for (i = 0; i < RT_CH_MAX; i++) {
         if (!chans[i].used) {
             msg_zero(&chans[i], sizeof(chans[i]));
-            chans[i].used = 1;
             chans[i].flags = flags;
             chans[i].owner_pid = rt_cur->proc ? rt_cur->proc->pid : 0;
             rt_sem_init(&chans[i].msgs, 0);
+            chans[i].used = 1;
+            rt_spin_unlock(&chan_slot_lock, d);
             return (int)i + 1;          /* chid 1..N(0=非法) */
         }
     }
+    rt_spin_unlock(&chan_slot_lock, d);
     return -12;                        /* -ENOMEM */
 }
 
 int rt_msg_ch_destroy(int chid)
 {
     struct rt_chan *ch;
+    u64 d;
 
-    if (chid <= 0 || (u32)chid > RT_CH_MAX || !chans[chid - 1].used)
+    if (chid <= 0 || (u32)chid > RT_CH_MAX)
         return -22;
+    d = rt_spin_lock(&chan_slot_lock);
     ch = &chans[chid - 1];
+    if (!ch->used) {
+        rt_spin_unlock(&chan_slot_lock, d);
+        return -22;
+    }
     /* 队列余量直接撤:未收走的消息槽放还(发送者侧 take 会因
      * reply_sem 无 give 而 RT_TIMEOUT——服务器销毁后客户端收
      * 尸面=超时,v0 从简不递 ESRCH 唤醒,记档) */
@@ -102,6 +113,7 @@ int rt_msg_ch_destroy(int chid)
         m->used = 0;
     }
     ch->used = 0;
+    rt_spin_unlock(&chan_slot_lock, d);
     return 0;
 }
 
