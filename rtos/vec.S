@@ -68,13 +68,17 @@ guest_park:
     str     x0,  [sp, #-16]!
 .endm
 
-.macro RT_POP_GPRS
+.macro RT_POP_GPRS keep_x9_x10=0
     ldr     x0,  [sp], #16
     ldp     x1,  x2,  [sp], #16
     ldp     x3,  x4,  [sp], #16
     ldp     x5,  x6,  [sp], #16
     ldp     x7,  x8,  [sp], #16
+    .if \keep_x9_x10
+    add     sp, sp, #16
+    .else
     ldp     x9,  x10, [sp], #16
+    .endif
     ldp     x11, x12, [sp], #16
     ldp     x13, x14, [sp], #16
     ldp     x15, x16, [sp], #16
@@ -356,11 +360,6 @@ guest_irq:
     msr     spsr_el1, x6
     tst     x6, #0xc
     bne     .Lel1
-    /* EL0 目标:usp/蹦床顶先藏进已消费的 elr/psr 槽([sp-16/-8]),
-     * 弹完 31 寄存器后无 scratch,自藏点取回再整库——EL0 的 sp=
-     * SP_EL0 寄存器,必须弹栈之后置 usp(曾先置 usp 再借 sp 弹栈,
-     * SP_EL0 被帧顶覆写,壳以内核栈入场,首压栈即越权→诚实终态,
-     * 冒烟定谳);SP_EL1 同刻复位蹦床(eret→EL0 不变量) */
     ldr     x5, [x0, #672]          /* task->usp(偏移断言在 rtos.h) */
     /* 站68C-6:EL0 复活的 usp 窗检——usp 须落用户窗 [0x40200000,
      * 0x80000000)。毒 usp(0/内核窗/蹦床)经下方 mov sp,x5 即以
@@ -397,18 +396,20 @@ guest_irq:
     adr     x4, 13f
     b       .Lbk_viol
 13:
-    str     x5, [sp, #-16]          /* usp → 旧 elr 槽 */
-    str     x7, [sp, #-8]           /* 蹦床顶 → 旧 psr 槽 */
-    RT_POP_GPRS                     /* +256:此后 sp=帧基+256 */
-    sub     sp, sp, #272            /* 移回帧基-16(藏点;弹后无人用 sp) */
-    ldr     x5, [sp]                /* 取回 usp */
-    ldr     x6, [sp, #8]            /* 取回蹦床顶 */
-    msr     spsel, #0               /* 归 SP_EL0 库:mov sp 即写用户栈
-                                     * (banked SP 直访 EL1 UNDEF,冒烟定谳) */
-    mov     sp, x5                  /* EL0 的 sp=usp */
+.Lrestore_el0:
+    /* x5 = user SP, x7 = this CPU's exception stack top. Keep the
+     * saved x9/x10 on that stack until both SP banks are installed.
+     * All entry paths reach this tail with exceptions masked. */
+    ldp     x9, x10, [sp, #80]      /* GPR block slots for x9 and x10 */
+    stp     x9, x10, [x7, #-16]
+    mov     x9, x5
+    mov     x10, x7
+    RT_POP_GPRS keep_x9_x10=1
+    msr     spsel, #0
+    mov     sp, x9                  /* SP_EL0 := user SP */
     msr     spsel, #1
-    mov     sp, x6                  /* SP_EL1 := 蹦床顶 */
-    msr     spsel, #0               /* sp 回 SP_EL0=usp(eret 面) */
+    mov     sp, x10                 /* SP_EL1 := per-CPU exception stack top */
+    ldp     x9, x10, [sp, #-16]
     eret
 .Lel1:
     mrs     x5, spsel
@@ -647,17 +648,10 @@ rt_copy_to_user:
 68:
     msr     elr_el1, x0
     msr     spsr_el1, x1
-    /* 先抓 GPR 块地址(bank 无关):阻塞唤醒路径以 SPSel=1 抵此
-     * (coop 帧 eret EL1h),SP_EL0 库驻陈旧 coop 顶——裸舞后弹栈
-     * 曾弹出 C 语境寄存器(x20=0,strb 直落 far=0 定谳),故舞后
-     * 须显式归还帧址;同任务路(SPSel=0)此归还为幂等 no-op */
-    mov     x2, sp                  /* GPR 块 = 帧基+16 */
     mrs     x0, tpidr_el1
     ldr     x1, =rt_el0_tramp
     add     x1, x1, x0, lsl #5
     add     x1, x1, #32
-    msr     spsel, #1
-    mov     sp, x1                  /* SP_EL1 := 蹦床顶(不变量) */
     /* 站68C-11:RET 蹦床臂复核(68C-10/.Lpop 同律,x9/x10 pops 前
      * 恒死)——syscall 返回路径的错核臂在此现形。 */
     mrs     x9, tpidr_el1
@@ -673,16 +667,11 @@ rt_copy_to_user:
     adr     x4, 14f
     b       .Lbk_viol
 14:
-    msr     spsel, #0
-    mov     sp, x2                  /* 弹栈归 GPR 块(两库同址) */
-    RT_POP_GPRS
-    mrs     x9, tpidr_el1
     ldr     x10, =rt_cur_arr
     ldr     x10, [x10, x9, lsl #3]
-    ldr     x11, [x10, #RT_USTK_OFF]
-    mov     sp, x11                /* user SP 归位:SPSel=0 下 mov 即写
-                                     * SP_EL0(banked 直访 EL1 UNDEF) */
-    eret
+    ldr     x5, [x10, #RT_USTK_OFF]
+    mov     x7, x1
+    b       .Lrestore_el0
 .endm
 
 guest_el0_sync:
