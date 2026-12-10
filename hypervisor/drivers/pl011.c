@@ -2,8 +2,9 @@
 /* Copyright (c) 2026 Julian Chu */
 /* QEMU virt UART0, 轮询模型(PL011 公开规范) */
 #include "drivers/include/pl011.h"
+#include "platform/platform.h"
 
-#define UART0_BASE      0x09000000UL
+#define UART0_BASE      PLAT_UART_BASE
 #define UART_DR         0x00
 #define UART_FR         0x18
 #define UART_IBRD       0x24
@@ -37,8 +38,8 @@ void pl011_init(void)
 {
     wr(UART_CR, 0);                        /* 先关再配 */
     wr(UART_ICR, 0x7ff);                   /* 清全部中断 */
-    wr(UART_IBRD, 13);                     /* 24 MHz / 16 / 115200 ≈ 13.02 */
-    wr(UART_FBRD, 1);
+    wr(UART_IBRD, PLAT_UART_IBRD);         /* 24 MHz / 16 / 115200 ≈ 13.02 */
+    wr(UART_FBRD, PLAT_UART_FBRD);
     wr(UART_LCRH, LCRH_FEN | LCRH_WLEN_8N1);
     wr(UART_IMSC, 0);                      /* 轮询,不使能中断 */
     wr(UART_CR, CR_UARTEN | CR_TXE | CR_RXE);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/console.h"
-#include "drivers/include/pl011.h"
+#include "drivers/include/uart.h"
 #include "kernel/include/vcpu.h"
 
 /* 站十八D:console 自旋锁(双 CPU 并发打印,判据行不许串字)。
@@ -69,7 +69,7 @@ void console_unlock(void)
 
 void console_init(void)
 {
-    pl011_init();
+    uart_init();
 }
 
 void console_putc(char c)
@@ -82,8 +82,8 @@ void console_putc(char c)
      * 单字符自身原子,行级原子仍由各调用方的锁窗负责。 */
     console_lock();
     if (c == '\n')
-        pl011_putc('\r');              /* 终端换行惯例 */
-    pl011_putc(c);
+        uart_putc('\r');              /* 终端换行惯例 */
+    uart_putc(c);
     console_unlock();
 }
 

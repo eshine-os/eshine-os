@@ -5,11 +5,18 @@ CC      := $(CROSS)gcc
 
 # VERSION 文件 = 唯一事实源(docs/VERSIONING.md),注入到 version.h
 VERSION := $(shell cat VERSION 2>/dev/null || echo unknown)
+BOARD   ?= qemu_virt
+
+ifeq ($(BOARD),qemu_virt)
+BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_QEMU_VIRT=1
+else
+$(error unsupported BOARD=$(BOARD); supported: qemu_virt)
+endif
 
 CFLAGS  := -ffreestanding -fno-builtin -fno-pie -fno-pic \
            -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -mgeneral-regs-only -march=armv8-a -std=gnu11 -O2 -g \
-           -DESHINE_VERSION_STR=\"$(VERSION)\" \
+           -DESHINE_VERSION_STR=\"$(VERSION)\" $(BOARD_CFLAGS) \
            -MMD -MP \
            -Wall -Wextra -Ihypervisor -Icommon
 ASFLAGS := -mgeneral-regs-only -march=armv8-a

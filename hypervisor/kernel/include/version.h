@@ -8,10 +8,12 @@
  * VERSION file (single source of truth, see docs/VERSIONING.md).
  * This fallback only builds when the macro is missing.
  */
+#include "platform/platform.h"
+
 #ifndef ESHINE_VERSION_STR
 #define ESHINE_VERSION_STR "unknown"
 #endif
 
-#define ESHINE_BANNER "eshine-os " ESHINE_VERSION_STR " (EL2) @ QEMU virt"
+#define ESHINE_BANNER "eshine-os " ESHINE_VERSION_STR " (EL2) @ " PLAT_NAME
 
 #endif /* ESHINE_VERSION_H */

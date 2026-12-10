@@ -11,6 +11,7 @@
 #include "drivers/include/timer.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/vm.h"
+#include "platform/platform.h"
 
 static struct eshine_vm vm_table[ESHINE_MAX_VMS];
 
@@ -53,7 +54,6 @@ void vm_preempt_tick(u32 id)
  * (物理事实,非约定)。入口与 x0(DTB 指针,Linux 入口协议)随槽几何化。 */
 #define VM_RAM_IPA    0x40000000UL
 #define VM_UART_IPA   0x09000000UL
-#define VM_UART_PA    0x09000000UL
 #define VM_UART_SIZE  0x1000UL
 #define VM_DTB_BUDGET 0x10000UL        /* 64KB 预算 */
 
@@ -70,11 +70,11 @@ struct vm_geometry {
 };
 
 static const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
-    [0] = { 0x50000000UL, 0x1000000UL, 0x40000000UL, 2, 0xF00000UL,
+    [0] = { PLAT_VM0_RAM_PA, PLAT_VM0_RAM_SIZE, 0x40000000UL, 2, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [1] = { 0x51000000UL, 0x1000000UL, 0x40000000UL, 1, 0xF00000UL,
+    [1] = { PLAT_VM1_RAM_PA, PLAT_VM1_RAM_SIZE, 0x40000000UL, 1, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [2] = { 0x58000000UL, 0x8000000UL, 0x40080000UL, 2, 0x7F00000UL,
+    [2] = { PLAT_VM2_RAM_PA, PLAT_VM2_RAM_SIZE, 0x40080000UL, 2, 0x7F00000UL,
             eshine_linux_dtb, eshine_linux_dtb_end },
 };
 
@@ -1341,7 +1341,7 @@ void vm_rx_dump(void)
         /* 站20 [41] 收口取证:CPU0 重分发帧 PPI 物理面(挂起/活动/使能/
          * 优先级——ICC_* 系统寄存器在 EL2(non-VHE) 读到的是虚面,
          * 物理真相只有 MMIO)。26=bit26,27=bit27。 */
-        u64 sgi = 0x080A0000UL + 0x10000UL;
+        u64 sgi = PLAT_GICR_SGI_BASE;
 #define RD32(a) (*(volatile u32 *)(a))
 
         {

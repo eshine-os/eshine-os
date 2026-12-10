@@ -9,8 +9,9 @@
 #include "kernel/include/util.h"
 #include "kernel/include/version.h"
 #include "kernel/include/vm.h"
-#include "drivers/include/pl011.h"
+#include "drivers/include/uart.h"
 #include "drivers/include/timer.h"
+#include "platform/platform.h"
 
 #define SHELL_BUF_MAX 64
 #define SHELL_PROMPT "hypervisor> "
@@ -45,6 +46,7 @@ static const struct shell_command command_help[] = {
     { "vmdbg", 0, 0, "Usage: vmdbg\n  Show per-VM debug register state.\n" },
     { "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
     { "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
+    { "board", 0, 0, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
     { "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
         "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
@@ -76,7 +78,7 @@ static void cmd_help(const char *args)
         console_puts(
             "Hypervisor commands\n"
             "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet\n"
-            "  Inspect: vmrx  vmtrail  vmdbg  vms2  el2mmu  gdump\n"
+            "  Inspect: vmrx  vmtrail  vmdbg  vms2  el2mmu  board  gdump\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
             "\n"
@@ -101,6 +103,32 @@ static void cmd_version(void)
     console_puts("  smp:         4 pCPUs (CPU0: host+vm0.v0+vm1; CPU1/2: vm2 via PSCI;\n");
     console_puts("                CPU3: vm0.v1 dedicated pump via PSCI cpu_on)\n");
     console_puts("  guest-linux: Linux 6.6 LTS + busybox PID 1 userland (slot 2)\n");
+}
+
+static void cmd_board(void)
+{
+    console_puts("board: " PLAT_NAME " (" PLAT_BOARD_ID ")\n");
+    console_puts("  ram:    base=0x");
+    console_puthex(PLAT_RAM_BASE);
+    console_puts(" size=0x");
+    console_puthex(PLAT_RAM_SIZE);
+    console_puts("\n  gic:    gicd=0x");
+    console_puthex(PLAT_GICD_BASE);
+    console_puts(" gicr=0x");
+    console_puthex(PLAT_GICR_RD_BASE);
+    console_puts(" stride=0x");
+    console_puthex(PLAT_GICR_STRIDE);
+    console_puts("\n  uart:   base=0x");
+    console_puthex(PLAT_UART_BASE);
+    console_puts(" irq=");
+    util_putdec((u32)PLAT_IRQ_SPI_UART);
+    console_puts(" drv=");
+    console_puts(PLAT_UART_NAME);
+    console_puts("\n  guest virtio: blk=0x");
+    console_puthex(VIRTIO_BASE);
+    console_puts(" net=0x");
+    console_puthex(VIRTIO_NET_BASE);
+    console_puts("\n");
 }
 
 static void cmd_echo(const char *args)
@@ -392,6 +420,8 @@ static void dispatch(char *line)
         vm_dbg_dump();                /* 站53:per-VM mdscr 槽倾倒 */
     } else if (strncmp(line, "el2mmu", 64) == 0) {
         el2_mmu_dump();
+    } else if (strncmp(line, "board", 64) == 0) {
+        cmd_board();
     } else if (strncmp(line, "vms2", 64) == 0) {
         bool ok;
         u32 id = parse_id(args, &ok);
@@ -467,7 +497,7 @@ void shell_run(void)
     console_puts("Commands: help (list)  vmls (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
-        int ch = pl011_getc_poll();    /* 恒排空:按 owner 路由,不再门控 */
+        int ch = uart_getc_poll();     /* 恒排空:按 owner 路由,不再门控 */
 
         if (ch >= 0) {
             char c = (char)ch;

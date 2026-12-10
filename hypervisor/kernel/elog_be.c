@@ -11,7 +11,7 @@
  */
 #include "kernel/include/types.h"
 #include "kernel/include/console.h"
-#include "drivers/include/pl011.h"
+#include "drivers/include/uart.h"
 #include "eshine_log.h"
 
 unsigned long long log_clock_us(void)
@@ -37,8 +37,8 @@ void log_emit_str(const char *s, unsigned int len)
     console_lock();
     for (i = 0; s && i < len; i++) {
         if (s[i] == '\n')
-            pl011_putc('\r');        /* 终端换行惯例,console_putc 同律 */
-        pl011_putc(s[i]);
+            uart_putc('\r');         /* 终端换行惯例,console_putc 同律 */
+        uart_putc(s[i]);
     }
     console_unlock();
 }
@@ -46,8 +46,8 @@ void log_emit_str(const char *s, unsigned int len)
 void log_emit_panic_char(char c)
 {
     if (c == '\n')
-        pl011_putc('\r');
-    pl011_putc(c);
+        uart_putc('\r');
+    uart_putc(c);
 }
 
 void log_ring_store(const char *buf, unsigned int len, unsigned int level,

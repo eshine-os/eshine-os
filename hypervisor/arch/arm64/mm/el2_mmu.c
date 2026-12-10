@@ -4,6 +4,7 @@
 #include "kernel/include/console.h"
 #include "kernel/include/types.h"
 #include "kernel/include/vcpu.h"
+#include "platform/platform.h"
 
 extern char __text_start[];
 extern char __text_end[];
@@ -12,10 +13,10 @@ extern char __data_start[];
 extern char __image_end[];
 
 #define EL2_IMG_L3_BLOCKS 4U
-#define EL2_RAM_BASE      0x40000000UL
-#define EL2_RAM_BLOCKS    256U /* 512MB: 0x40000000..0x5FFFFFFF */
 #define EL2_BLOCK_SIZE    0x200000UL
 #define EL2_PAGE_SIZE     0x1000UL
+#define EL2_RAM_BASE      PLAT_RAM_BASE
+#define EL2_RAM_BLOCKS    ((u32)(PLAT_RAM_SIZE / EL2_BLOCK_SIZE))
 
 #define EL2_DESC_TABLE(pa)        (((pa) & 0x0000FFFFFFFFF000UL) | 0x3UL)
 #define EL2_DESC_BLOCK(pa, attrs) (((pa) & 0x0000FFFFFFE00000UL) | (attrs) | 0x1UL)
@@ -25,6 +26,24 @@ static u64 el2_l1[512] __attribute__((aligned(4096)));
 static u64 el2_l2_dev[512] __attribute__((aligned(4096)));
 static u64 el2_l2_ram[512] __attribute__((aligned(4096)));
 static u64 el2_l3_img[EL2_IMG_L3_BLOCKS][512] __attribute__((aligned(4096)));
+
+/* L1 slots 0 and 1 contain devices and RAM, respectively. */
+#define EL2_L1_SIZE (512UL * EL2_BLOCK_SIZE)
+#define EL2_DEVICE_BLOCK(addr) ((addr) < EL2_L1_SIZE && \
+                                ((addr) & (EL2_BLOCK_SIZE - 1UL)) == 0)
+
+_Static_assert(EL2_RAM_BASE == EL2_L1_SIZE && PLAT_RAM_SIZE &&
+               PLAT_RAM_SIZE <= EL2_L1_SIZE &&
+               (PLAT_RAM_SIZE & (EL2_BLOCK_SIZE - 1UL)) == 0,
+               "EL2 RAM must fit in L1 slot 1");
+_Static_assert(EL2_DEVICE_BLOCK(PLAT_GICD_BASE) &&
+               EL2_DEVICE_BLOCK(PLAT_UART_BASE) &&
+               EL2_DEVICE_BLOCK(PLAT_VIRTIO_MMIO_BASE),
+               "EL2 device blocks must fit in L1 slot 0");
+_Static_assert(PLAT_GICR_RD_BASE >= PLAT_GICD_BASE &&
+               PLAT_GICR_RD_BASE + 4UL * PLAT_GICR_STRIDE <=
+               PLAT_GICD_BASE + EL2_BLOCK_SIZE,
+               "EL2 GIC redistributors must fit in the GIC device block");
 
 static volatile u32 el2_mmu_built;
 static volatile u64 el2_mmu_cpu_on[4];
@@ -43,10 +62,14 @@ static void el2_mmu_build_tables(void)
                      EL2_S1_AF | EL2_S1_XN;
     u32 l3_used = 0;
 
-    /* Device windows in 0..1GB: GICv3 (0x08000000), PL011 (0x09000000), virtio (0x0A000000) */
-    el2_l2_dev[0x08000000UL >> 21] = EL2_DESC_BLOCK(0x08000000UL, dev_attrs);
-    el2_l2_dev[0x09000000UL >> 21] = EL2_DESC_BLOCK(0x09000000UL, dev_attrs);
-    el2_l2_dev[0x0A000000UL >> 21] = EL2_DESC_BLOCK(0x0A000000UL, dev_attrs);
+    /* Device windows in 0..1GB from board platform descriptor */
+    static const u64 dev_windows[] = {
+        PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE,
+    };
+    for (u32 i = 0; i < (u32)(sizeof(dev_windows) / sizeof(dev_windows[0])); i++) {
+        u64 base = dev_windows[i];
+        el2_l2_dev[base >> 21] = EL2_DESC_BLOCK(base, dev_attrs);
+    }
 
     for (u32 i = 0; i < EL2_RAM_BLOCKS; i++) {
         u64 blk = EL2_RAM_BASE + ((u64)i << 21);
@@ -156,7 +179,7 @@ void el2_mmu_dump(void)
     u64 text_va = (u64)__text_start;
     u64 rodata_va = (u64)__rodata_start;
     u64 data_va = (u64)__data_start;
-    u64 uart_va = 0x09000000UL;
+    u64 uart_va = PLAT_UART_BASE;
 
     __asm__ volatile("mrs %0, sctlr_el2" : "=r"(sctlr));
     __asm__ volatile("mrs %0, tcr_el2" : "=r"(tcr));

@@ -4,12 +4,15 @@
 #define ESHINE_GICV3_H
 
 #include "kernel/include/types.h"
+#include "platform/platform.h"
 #include <stdbool.h>
 
-/* QEMU virt GICv3 连线(按 QEMU virt 公开硬件规范) */
-#define GICD_BASE       0x08000000UL
-#define GICR_RD_BASE    0x080A0000UL     /* CPU0 redistributor RD 帧 */
-#define GICR_SGI_BASE   0x080B0000UL     /* CPU0 redistributor SGI/PPI 帧 */
+/* Host GICv3 MMIO bases. */
+#define GICD_BASE       PLAT_GICD_BASE
+#define GICR_RD_BASE    PLAT_GICR_RD_BASE
+#define GICR_SGI_OFFSET PLAT_GICR_SGI_OFFSET
+#define GICR_SGI_BASE   PLAT_GICR_SGI_BASE
+#define GICR_STRIDE     PLAT_GICR_STRIDE
 
 /* PPI 接线以活体探针为准(QEMU 8.2.2 -M virt,virtualization=on,gic-version=3,
  * cortex-a57): CNTHP→26(挂起位与到期相关),CNTV→27(认领值 0x1b 实测)。
