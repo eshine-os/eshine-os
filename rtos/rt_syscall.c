@@ -38,8 +38,6 @@
 #define ES_NR_MPROTECT 226u
 #define RT_U_SECPROBE 0x186u
 
-extern int rt_copy_from_user(void *dst, const void *src, u64 len);
-extern int rt_copy_to_user(void *dst, const void *src, u64 len);
 extern int rt_load_user_u32(u32 *dst, const void *src);
 extern int rt_store_user_u32(void *dst, u32 val);
 extern int rt_load_user_u64(u64 *dst, const void *src);
@@ -721,23 +719,22 @@ static long sys_fdunlink(u64 *frame)
 static long sys_fddir(u64 *frame)
 {
     char kpath[48];
+    char *ub = (char *)FR(2);
+    u32 ulen = (u32)FR(3);
+    u32 n, z;
     long r;
-    u32 z;
 
-    if (!rt_cur->proc)
+    if (!rt_cur->proc || !ulen)
         return -ES_EINVAL;
-    if (!access_ok((void *)FR(2), (u32)FR(3)))
+    n = ulen < sizeof(kpath) ? ulen : (u32)sizeof(kpath);
+    if (!access_ok(ub, n))
         return -ES_EFAULT;
     for (z = 0; z < sizeof(kpath); z++)
         kpath[z] = 0;
     r = rt_fd_dir(rt_cur->proc, (int)FR(0), kpath, sizeof(kpath));
-    {
-        u32 i;
-        char *ub = (char *)FR(2);       /* kpath 整窗出(调用者截串) */
-
-        for (i = 0; i < sizeof(kpath); i++)
-            ub[i] = kpath[i];
-    }
+    kpath[n - 1] = '\0';
+    if (rt_copy_to_user(ub, kpath, n))
+        return -ES_EFAULT;
     return r;
 }
 
@@ -762,15 +759,11 @@ static long sys_mq_send(u64 *frame)
 
 static long sys_mq_receive(u64 *frame)
 {
-    u64 v = 0;
-    long r;
+    void *uval = (void *)FR(0);
 
-    if (!access_ok((void *)FR(0), sizeof(v)))
+    if (!access_ok(uval, sizeof(u64)))
         return -ES_EFAULT;
-    r = rt_mq_receive((long)FR(1), &v, FR(2));
-    if (r == 0)
-        *(u64 *)FR(0) = v;           /* 值面直写用户字(已 access_ok) */
-    return r;
+    return rt_mq_receive_user((long)FR(1), uval, FR(2));
 }
 
 static long sys_mq_close(u64 *frame)
@@ -1263,7 +1256,7 @@ static long sys_newfstatat(u64 *frame)
 {
     char kpath[48];
     char st[144];
-    u64 *up = (u64 *)FR(2);
+    void *up = (void *)FR(2);
     u32 mode = 0, size = 0;
     long r;
     u32 i;
@@ -1286,9 +1279,7 @@ static long sys_newfstatat(u64 *frame)
     *(u64 *)(void *)(st + 48) = size;
     *(u64 *)(void *)(st + 56) = 4096;              /* st_blksize(long) */
     *(u64 *)(void *)(st + 72) = (size + 511) / 512; /* st_blocks */
-    for (i = 0; i < sizeof(st); i++)
-        ((char *)up)[i] = st[i];
-    return 0;
+    return rt_copy_to_user(up, st, sizeof(st));
 }
 
 static long sys_dup3(u64 *frame)
@@ -2250,52 +2241,69 @@ static long sys_getitimer(u64 *frame)
 static long sys_ppoll(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
+    struct pollfd {
+        int fd;
+        u16 events;
+        u16 revents;
+    } kfds[16];
     u64 ufds = FR(0), ts = FR(2);
     u32 n = (u32)FR(1), i;
-    u64 dl = 0;                       /* 0=无限 */
+    u64 start = 0, timeout = 0;
     long ready;
 
     if (!p || !n || n > 16u)
-        return -22;
-    if (!access_ok((void *)ufds, n * 8))
-        return -14;
-    if (ts && access_ok((void *)ts, 16)) {
-        u64 sec = *(u64 *)(void *)ts, nsec = *(u64 *)(void *)(ts + 8);
+        return -ES_EINVAL;
+    if (copy_from_user_checked(kfds, (const void *)ufds,
+                               (u64)n * sizeof(kfds[0])))
+        return -ES_EFAULT;
+    if (ts) {
+        const u64 tick_ns = 1000000000ULL / RT_HZ;
+        u64 kts[2], fractional_ticks;
 
-        dl = rt_ticks + sec * 100 + (nsec + 9999999ULL) / 10000000ULL;
-        if (!dl)
-            dl = 1;
+        if (copy_from_user_checked(kts, (const void *)ts, sizeof(kts)))
+            return -ES_EFAULT;
+        if (kts[1] >= 1000000000ULL)
+            return -ES_EINVAL;
+        fractional_ticks = (kts[1] + tick_ns - 1) / tick_ns;
+        if (kts[0] > (__INT64_MAX__ - fractional_ticks) / RT_HZ)
+            return -ES_EINVAL;
+        timeout = kts[0] * RT_HZ + fractional_ticks;
+        start = rt_ticks;
     }
     for (;;) {
         ready = 0;
         for (i = 0; i < n; i++) {
-            u32 ent = *(u32 *)(void *)(ufds + i * 8);
-            u16 ev = *(u16 *)(void *)(ufds + i * 8 + 4);  /* fd 是
-                                   * 4B int——events 在 +4 不在 fd 高半
-                                   * (两次冒烟定谳:count=9 服务端全程
-                                   * 在答 1,ev=0 才是过滤真身) */
+            int fd = kfds[i].fd;
+            u16 ev = kfds[i].events;
             u16 rev = 0;
             long r;
 
-            if ((int)ent < 0)
-                rev = 0x20;            /* POLLNVAL:负 fd 忽略态 */
+            if (fd < 0)
+                rev = 0x20;            /* POLLNVAL (v0) */
             else {
-                r = rt_fd_poll(p, (int)ent);
+                r = rt_fd_poll(p, fd);
                 if (r == 1 && (ev & 1u))
                     rev |= 1u;         /* POLLIN */
                 if (r >= 0 && (ev & 4u))
                     rev |= 4u;         /* POLLOUT v0 恒可写 */
-                if (r < 0 && r != -9)
-                    rev = 0x20;
-                else if (r < 0)
+                if (r < 0)
                     rev = 0x20;        /* 坏 fd 面=NVAL(POSIX 软面) */
             }
-            *(u16 *)(void *)(ufds + i * 8 + 6) = rev;
+            kfds[i].revents = rev;
             if (rev)
                 ready++;
         }
-        if (ready || (dl && (long long)(rt_ticks - dl) >= 0))
+        if (ready || (ts && rt_ticks - start >= timeout)) {
+            for (i = 0; i < n; i++) {
+                u64 offset = i * sizeof(kfds[0]) +
+                             __builtin_offsetof(struct pollfd, revents);
+
+                if (rt_copy_to_user((void *)(ufds + offset), &kfds[i].revents,
+                                    sizeof(kfds[i].revents)))
+                    return -ES_EFAULT;
+            }
             return ready;
+        }
         rt_sleep_ticks(1);             /* 让位一拍再查(v0 节律) */
     }
 }
@@ -2322,22 +2330,30 @@ static long sys_socket(u64 *frame)
 
 static long sys_sockpath(u64 *frame, struct rt_open_file *bind_file)
 {
-    /* sockaddr_un 布局:sun_family(2B)+sun_path(108B);路径偏移 2 */
     const char *uaddr = (const char *)FR(1);
-    char kpath[26];
+    u64 addrlen = FR(2), pathlen;
+    u16 family;
+    char kpath[RT_SOCK_PATH];
     u32 i;
 
-    if (!access_ok(uaddr, 2 + 1))
+    if (addrlen <= sizeof(family))
+        return -ES_EINVAL;
+    if (copy_from_user_checked(&family, uaddr, sizeof(family)))
         return -ES_EFAULT;
-    for (i = 0; i < sizeof(kpath) - 1; i++) {
-        if (!access_ok(uaddr + 2 + i, 1))
+    if (family != 1)                  /* AF_UNIX */
+        return -ES_EAFNOSUPPORT;
+    pathlen = addrlen - sizeof(family);
+    for (i = 0; i < sizeof(kpath) && i < pathlen; i++) {
+        if (copy_from_user_checked(&kpath[i], uaddr + sizeof(family) + i, 1))
             return -ES_EFAULT;
-        kpath[i] = uaddr[2 + i];
         if (!kpath[i])
-            return bind_file ? rt_fd_bind_file(bind_file, kpath)
-                             : rt_fd_connect(rt_cur->proc, (int)FR(0), kpath);
+            break;
     }
-    return -ES_ENAMETOOLONG;          /* v0:路径窗 25 截界 */
+    if (i == sizeof(kpath))
+        return -ES_ENAMETOOLONG;
+    kpath[i] = '\0';
+    return bind_file ? rt_fd_bind_file(bind_file, kpath)
+                     : rt_fd_connect(rt_cur->proc, (int)FR(0), kpath);
 }
 
 static int udp_address(struct rt_udp_addr *addr, const void *user, u64 len)
@@ -2490,10 +2506,8 @@ static long sys_sendto_file(u64 *frame, struct rt_open_file *file)
         return sys_udp_sendto(frame, file);
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
-    if (len && !access_ok(ub, (u32)len))
+    if (len && copy_from_user_checked(kbuf, ub, len))
         return -ES_EFAULT;
-    for (u64 i = 0; i < len; i++)
-        kbuf[i] = ub[i];
     return rt_fd_write_file(file, kbuf, (u32)len);
 }
 
@@ -2520,13 +2534,13 @@ static long sys_recvfrom_file(u64 *frame, struct rt_open_file *file)
         return sys_udp_recvfrom(frame, file);
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
-    if (!access_ok(ub, (u32)len))
+    if (!access_ok(ub, len))
         return -ES_EFAULT;
     r = rt_fd_read_file(file, kbuf, (u32)len);
     if (r <= 0)
         return r;
-    for (long i = 0; i < r; i++)
-        ub[i] = kbuf[i];
+    if (rt_copy_to_user(ub, kbuf, (u64)r))
+        return -ES_EFAULT;
     return r;
 }
 

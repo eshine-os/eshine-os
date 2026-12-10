@@ -701,7 +701,7 @@ long rt_msg_read(int chid, u64 rcvid, u64 off,
 /* 站37:mqueue(rt_mq.c)——命名优先级队列,阻塞=站 17 pend 机器 */
 long rt_mq_open(const char *path);       /* ->mqd 或负 errno */
 long rt_mq_send(long mqd, u64 val, u32 prio);
-long rt_mq_receive(long mqd, u64 *val, u64 ticks);
+long rt_mq_receive_user(long mqd, void *uval, u64 ticks);
 long rt_mq_close(long mqd);
 long rt_mq_unlink(const char *path);
 /* 站37:pipe(rt_pipe.c)——pipesrv(站 31 resmgr 形) */
@@ -788,6 +788,7 @@ struct rt_udp_packet {
     struct rt_udp_addr addr;
     char data[RT_FD_DATA];
 };
+#define RT_SOCK_PATH 24u             /* AF_UNIX path including NUL */
 int  rt_fd_socket(struct rt_proc *p, int udp);
 static inline bool rt_fd_is_udp(const struct rt_open_file *file)
 {
@@ -811,6 +812,8 @@ void rt_sock_boot(void);              /* socksrv(第九服务器,boot 链尾) */
  * 用户字,纯队列操作)。signal=位图 pending+syscall 出口投递
  * (帧手术:sig_saved 整帧存+elr=handler/x0=sig)+rt_sigreturn
  * 恢复。跨进程信号打断 futex 等待=两原语互为判据(spec §0)。 */
+int rt_copy_from_user(void *dst, const void *src, u64 len);
+int rt_copy_to_user(void *dst, const void *src, u64 len);
 int rt_get_user_u32(u32 *dst, const void *src);
 int rt_put_user_u32(void *dst, u32 val);
 long rt_futex(struct rt_proc *p, u64 uaddr, u32 op, u32 val, u64 ticks);

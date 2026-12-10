@@ -20,14 +20,13 @@
 
 #define SOCK_MAX 6u
 #define SOCK_RX 128u
-#define SOCK_PATH 24u
 
 struct rt_sock {
     u32 used;
     u32 refs;                      /* fd 引用计数(fork DUP 镜像,pipe 同款) */
     u32 state;                    /* 0=idle 1=listening 2=connected */
     u32 peer;                      /* 对端 sock_id+1(0=无) */
-    char path[SOCK_PATH];         /* bind 挂名(听者) */
+    char path[RT_SOCK_PATH];      /* bind 挂名(听者) */
     u32 r, w, count;               /* rx 环游标 */
     char rx[SOCK_RX];
     u32 pend_head, pend_tail;      /* accept 队(环 2 深) */
@@ -112,7 +111,7 @@ static void srv_sock(void *arg)
                 r = -9;
                 break;
             }
-            for (i = 0; i + 1 < SOCK_PATH && i + 1 < RT_FD_DATA &&
+            for (i = 0; i + 1 < RT_SOCK_PATH && i + 1 < RT_FD_DATA &&
                         req.data[i]; i++)
                 sk->path[i] = req.data[i];
             sk->path[i] = '\0';
@@ -143,8 +142,8 @@ static void srv_sock(void *arg)
                 if (socks[i].used && socks[i].state == 1) {
                     u32 j = 0;
 
-                    while (socks[i].path[j] && j < SOCK_PATH &&
-                           j + 1 < RT_FD_DATA && req.data[j] &&
+                    while (j + 1 < RT_SOCK_PATH && j + 1 < RT_FD_DATA &&
+                           socks[i].path[j] && req.data[j] &&
                            socks[i].path[j] == req.data[j])
                         j++;
                     if (req.data[j] == '\0' && socks[i].path[j] == '\0') {

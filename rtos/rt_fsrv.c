@@ -1300,6 +1300,7 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
     req.op = RT_FDOP_READDIR;
     req.ocb = file->ocb;
     req.a = snapshot.dircur;
+    fd_zero(kname, sizeof(kname));
     r = rt_msg_send_fd(file, NULL, &req, kname, sizeof(kname),
                     SRV_TICKS);
     if (r <= 0)
@@ -1319,8 +1320,11 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
     de.type = (u8)kname[0];
     for (i = 0; i < nl; i++)
         de.name[i] = kname[1 + i];
-    for (i = 0; i < reclen; i++)
-        ubuf[i] = ((const char *)&de)[i];   /* 存 UB:syscall 层已 access_ok */
+    /* sys_getdents64 bounds-checks ubuf. Keep the cursor on copy failure. */
+    if (rt_copy_to_user(ubuf, &de, reclen)) {
+        r = -ES_EFAULT;
+        goto out;
+    }
     d = rt_spin_lock(&p->fd_lock);
     if (p->fds[fd].generation == snapshot.generation &&
         p->fds[fd].file == file && !p->fds[fd].reserved)

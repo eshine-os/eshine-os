@@ -139,7 +139,8 @@ long rt_mq_send(long mqd, u64 val, u32 prio)
     }
 }
 
-long rt_mq_receive(long mqd, u64 *val, u64 ticks)
+/* sys_mq_receive bounds-checks uval before entering the queue. */
+long rt_mq_receive_user(long mqd, void *uval, u64 ticks)
 {
     struct rt_mq *q = mq_of(mqd);
     u64 deadline = (ticks == RT_WAIT_FOREVER) ? 0 : rt_ticks + ticks;
@@ -151,10 +152,16 @@ long rt_mq_receive(long mqd, u64 *val, u64 ticks)
         u64 d = rt_daif_save();
 
         if (q->count > 0) {
+            u64 val = q->msg[0];
             u32 i;
 
-            if (val)
-                *val = q->msg[0];
+            /* Commit the dequeue only after the user copy succeeds. */
+            if (rt_copy_to_user(uval, &val, sizeof(val))) {
+                rt_daif_load(d);
+                rt_pend_disarm(rt_cur);
+                rt_handoff(&q->rx_h, &q->rx_t);
+                return -ES_EFAULT;
+            }
             for (i = 1; i < q->count; i++) {
                 q->msg[i - 1] = q->msg[i];
                 q->prio[i - 1] = q->prio[i];
