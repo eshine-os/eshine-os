@@ -177,7 +177,7 @@ static void sig_wake_task_i(rt_task_t *t, int do_sched)
     if (!t || t->state != RT_BLOCK)
         return;
     d = rt_daif_save();
-    if (t->pend_qh) {               /* pend 型:摘链+置打断位 */
+    if (t->pend_qh && t->wait_src != RT_WSRC_MSG) {
         rt_timeout_unpend(t);
         t->pend_deadline = 0;
         t->sig_intr = 1;

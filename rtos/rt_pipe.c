@@ -29,6 +29,7 @@ struct rt_pipe {
 };
 
 static struct rt_pipe pipes[PIPE_MAX];
+static unsigned long pipe_lock;
 
 static struct rt_pipe *pipe_ocb(u32 ocb, u32 *end)
 {
@@ -61,10 +62,13 @@ static void srv_pipe(void *arg)
         return;
     }
     for (;;) {
+        u64 d;
+
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
             continue;
         if (ri.rcvid == 0)
             continue;               /* 脉冲面 v0 丢弃 */
+        d = rt_spin_lock(&pipe_lock);
         switch (req.op) {
         case RT_FDOP_POLL: {        /* 站43:读端可读=环内有字节;
                                      * 写端 v0 由 POLLOUT 恒真面答 */
@@ -171,6 +175,7 @@ static void srv_pipe(void *arg)
         default:
             r = -22;
         }
+        rt_spin_unlock(&pipe_lock, d);
         rt_msg_reply(chid, ri.rcvid,
                      (req.op == RT_FDOP_READ && r > 0) ? req.data : NULL,
                      (req.op == RT_FDOP_READ && r > 0) ? (u32)r : 0, r);
@@ -187,40 +192,49 @@ void rt_pipe_boot(void)
  * 连服务器+fd 表登记两端。返回读端 fd,写端走 FR 面。 */
 long rt_pipe_create(struct rt_proc *p)
 {
-    u32 i, coid;
-    int fd[2];
+    struct rt_open_file *files[2];
+    int fd[2], coid, status;
+    u64 d, daif;
+    u32 i;
 
-    if (!p)
-        return -22;
+    status = rt_fd_reserve_pair(p, fd, files);
+    if (status < 0)
+        return status;
+    daif = rt_daif_save();
+    coid = rt_msg_name_open("/dev/pipe");
+    status = coid;
+    if (coid <= 0)
+        goto out;
+    files[0]->coid = coid;
+    status = rt_msg_conn_ref(coid);
+    if (status < 0)
+        goto out;
+    files[1]->coid = coid;
+
+    d = rt_spin_lock(&pipe_lock);
     for (i = 0; i < PIPE_MAX; i++)
         if (!pipes[i].used)
             break;
-    if (i == PIPE_MAX)
-        return -12;
-    coid = rt_msg_name_open("/dev/pipe");
-    if (coid <= 0)
-        return -2;
-    for (fd[0] = 0; fd[0] < (int)RT_FD_MAX; fd[0]++)
-        if (!p->fds[fd[0]].used)
-            break;
-    for (fd[1] = fd[0] + 1; fd[1] < (int)RT_FD_MAX; fd[1]++)
-        if (!p->fds[fd[1]].used)
-            break;
-    if (fd[1] >= (int)RT_FD_MAX) {
-        rt_msg_conn_detach(coid);
-        return -12;
+    if (i == PIPE_MAX) {
+        rt_spin_unlock(&pipe_lock, d);
+        status = -12;
+        goto out;
     }
     pipes[i].used = 1;
     pipes[i].readers = 1;
     pipes[i].writers = 1;
     pipes[i].r = pipes[i].w = pipes[i].count = 0;
-    p->fds[fd[0]].used = 1;
-    p->fds[fd[0]].coid = coid;
-    p->fds[fd[0]].ocb = ((i + 1) << 1) | 0u;      /* 读端 */
-    p->fds[fd[1]].used = 1;
-    p->fds[fd[1]].coid = coid;
-    p->fds[fd[1]].ocb = ((i + 1) << 1) | 1u;      /* 写端 */
-    rt_msg_conn_ref(coid);                        /* 两 fd 各持一引 */
-    rt_msg_conn_ref(coid);
-    return (long)fd[0] | ((long)fd[1] << 16);     /* 两端打包返 */
+    files[0]->ocb = (i + 1) << 1;
+    files[1]->ocb = files[0]->ocb | 1u;
+    files[0]->opened = files[1]->opened = true;
+    rt_spin_unlock(&pipe_lock, d);
+out:
+    rt_daif_load(daif);
+    if (status < 0) {
+        rt_fd_cancel(p, fd[0], files[0]);
+        rt_fd_cancel(p, fd[1], files[1]);
+        return status;
+    }
+    rt_fd_publish_pair(p, fd, files);
+    return (long)fd[0] | ((long)fd[1] << 16);
 }

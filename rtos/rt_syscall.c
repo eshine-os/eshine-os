@@ -64,32 +64,41 @@ static long sys_read(u64 *frame)
 {
     char *ub = (char *)FR(1);
     u64 len = FR(2);
+    struct rt_open_file *file;
+    bool console;
     long c;
 
     if (!len)
         return 0;
-    if ((long)FR(0) >= 3) {          /* 站40:真 fd 读(busybox 面专用
-                                      * fd>=3;EOF=0 让 cat/md5 收口) */
+    file = rt_fd_get_stdio(rt_cur->proc, (int)FR(0), &console);
+    if (!file && !console)
+        return -ES_EBADF;
+    if (!console) {
         char kbuf[64];
         long r;
 
         if (len > sizeof(kbuf))
             len = sizeof(kbuf);
-        if (!access_ok(ub, len))
-            return -ES_EFAULT;
-        r = rt_fd_read(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
+        r = access_ok(ub, len) ? rt_fd_read_file(file, kbuf, (u32)len)
+                               : -ES_EFAULT;
+        rt_fd_put(file);
         if (r > 0 && rt_copy_to_user(ub, kbuf, (u64)r))
             return -ES_EFAULT;
         return r;
     }
-    if (!access_ok(ub, 1))
+    if (!access_ok(ub, 1)) {
+        if (file)
+            rt_fd_put(file);
         return -ES_EFAULT;
+    }
     for (;;) {
         c = rt_getc_nb();
         if (c >= 0)
             break;
         rt_block_rx();               /* 站17 机器原样:DAIF 窗+RT_RX_BIT */
     }
+    if (file)
+        rt_fd_put(file);
     /* 站68G:^D(0x04)→read()=0 行规程最小面——裸 tty 无流终语义,
      * 无参 stdin 消费型 applet(busybox cat/wc/head/tail,站68F 翻
      * NOEXEC 后内建分发直读 fd0)永等 EOF=bsh 父壳永挂 wait4
@@ -109,15 +118,26 @@ static long sys_write(u64 *frame)
     const char *ub = (const char *)FR(1);
     u64 len = FR(2);
     char kbuf[256];
+    struct rt_open_file *file;
+    bool console;
+    long status;
 
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
     if (len && (!access_ok(ub, len) || rt_copy_from_user(kbuf, ub, len)))
         return -ES_EFAULT;
-    if ((long)FR(0) >= 3)            /* 站40:真 fd 写(同 sys_read 路由律) */
-        return rt_fd_write(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
-    rt_puts_n(kbuf, (u32)len);
-    return (long)len;
+    file = rt_fd_get_stdio(rt_cur->proc, (int)FR(0), &console);
+    if (!file && !console)
+        return -ES_EBADF;
+    if (console) {
+        rt_puts_n(kbuf, (u32)len);
+        status = len;
+    } else {
+        status = rt_fd_write_file(file, kbuf, (u32)len);
+    }
+    if (file)
+        rt_fd_put(file);
+    return status;
 }
 
 static long sys_getpid(u64 *frame)
@@ -234,6 +254,8 @@ static long sys_exit(u64 *frame)
     long code = (long)FR(0);
     struct rt_proc *p = rt_cur->proc;
 
+    rt_msg_abandon_task(rt_cur);
+    rt_fd_abandon_task(rt_cur);
     if (p) {
         if (p->leader != rt_cur) {
             /* 站35:线程退场=纯任务死(proc/wait4 不动);CLEARTID
@@ -247,8 +269,8 @@ static long sys_exit(u64 *frame)
          * (tick 回调持 owner 指针)——都先于地址空间拆除。 */
         robust_exit_walk(p);
         ptimer_exit_all(p);
+        rt_thr_group_kill(p);             /* cancel task pins before dropping the table */
         rt_fd_close_all(p);
-        rt_thr_group_kill(p);             /* 站35:线程群清扫(孤儿不悬空) */
         rt_proc_exit(p, (int)code);       /* 页池回收+L2 清+TLB 冲 */
         rt_task_wake_all(RT_PROC_BIT);    /* 父 wait4 的收尸唤醒 */
     }
@@ -386,6 +408,7 @@ static long sys_fork(u64 *frame)
     ct = rt_task_create_el0("child", NULL, NULL, rt_cur->prio + 1,
                             (void *)rt_cur->usp);
     if (!ct) {
+        rt_fd_close_all(cp);
         rt_proc_reap(cp);
         return -ES_EAGAIN;
     }
@@ -419,13 +442,7 @@ static long sys_exec_setup(u64 *frame)
      * 3 参;impl 侧整帧卫生清零,残值不进新帧)。 */
     if (rt_cur->proc) {
         rt_proc_t *p = rt_cur->proc;
-        u32 i;
-
-        /* 站42:CLOEXEC 摘除(exec 语境逐 fd:位在者关流断连;
-         * 死者本人在跑,阻塞往返合法同 sys_exit 律)。 */
-        for (i = 0; i < RT_FD_MAX; i++)
-            if (p->fds[i].used && p->fds[i].cloexec)
-                rt_fd_close(p, (int)i);
+        rt_fd_close_exec(p);
         p->brk = p->mmap_next;
         /* 站40:堆种子=装像末(窗内游标;brk(0)=读,brk(a)=增量
          * hint-mmap——musl mallocng 探测面,qemu-user 实测定谳) */
@@ -538,47 +555,63 @@ static long sys_conn_detach(u64 *frame)
     return rt_msg_conn_detach((int)FR(0));
 }
 
+/* IPC holds its queue lock while moving kernel buffers. User copies
+ * occur outside the lock and can fail through the uaccess fixups. */
 static long sys_msg_send(u64 *frame)
 {
-    u64 sbuf = FR(1), rbuf = FR(3);
-    u32 slen = (u32)FR(2), rlen = (u32)FR(4);
+    const void *sbuf = (const void *)FR(1);
+    void *rbuf = (void *)FR(3);
+    u32 slen = (u32)FR(2), rlen = (u32)FR(4), copied = 0;
+    char request[RT_MSG_LONG], reply[RT_MSG_BYTES];
+    long r;
 
-    if (slen && !access_ok((const void *)sbuf, slen))
+    if (slen > sizeof(request) || rlen > sizeof(reply))
+        return -ES_EINVAL;
+    if ((slen && (!access_ok(sbuf, slen) || rt_copy_from_user(request, sbuf, slen))) ||
+        (rlen && !access_ok(rbuf, rlen)))
         return -ES_EFAULT;
-    if (rlen && !access_ok((void *)rbuf, rlen))
+    r = rt_msg_send_user((int)FR(0), request, slen, reply, rlen, FR(5), &copied);
+    if (copied && rt_copy_to_user(rbuf, reply, copied))
         return -ES_EFAULT;
-    return rt_msg_send_user((int)FR(0), (const void *)sbuf, slen,
-                            (void *)rbuf, rlen, FR(5));
+    return r;
 }
 
 static long sys_msg_recv(u64 *frame)
 {
-    u64 buf = FR(1);
-    u32 buflen = (u32)FR(2);
+    int chid = (int)FR(0);
+    void *buf = (void *)FR(1);
+    u32 buflen = (u32)FR(2), copied;
     struct rt_recvinfo ki, *uinfo = (struct rt_recvinfo *)FR(4);
+    char request[RT_MSG_LONG];
     long r;
 
-    if (buflen && !access_ok((void *)buf, buflen))
+    if ((buflen && !access_ok(buf, buflen)) || !access_ok(uinfo, sizeof(ki)))
         return -ES_EFAULT;
-    if (!access_ok(uinfo, sizeof(ki)))
+    r = rt_msg_recv(chid, request, buflen, FR(3), &ki);
+    if (r < 0)
+        return r;
+    ki.from_user = 0;
+    copied = ki.len < buflen ? ki.len : buflen;
+    if ((ki.rcvid && copied && rt_copy_to_user(buf, request, copied)) ||
+        rt_copy_to_user(uinfo, &ki, sizeof(ki))) {
+        if (ki.rcvid)
+            rt_msg_reply(chid, ki.rcvid, NULL, 0, -ES_EFAULT);
         return -ES_EFAULT;
-    r = rt_msg_recv((int)FR(0), (void *)buf, buflen, FR(3), &ki);
-    if (r == 0) {
-        ki.from_user = 0;
-        *uinfo = ki;
     }
-    return r;
+    return 0;
 }
 
 static long sys_msg_reply(u64 *frame)
 {
-    u64 rbuf = FR(2);
+    const void *rbuf = (const void *)FR(2);
     u32 rlen = (u32)FR(3);
+    char reply[RT_MSG_BYTES];
 
-    if (rlen && !access_ok((const void *)rbuf, rlen))
+    if (rlen > sizeof(reply))
+        return -ES_EINVAL;
+    if (rlen && (!access_ok(rbuf, rlen) || rt_copy_from_user(reply, rbuf, rlen)))
         return -ES_EFAULT;
-    return rt_msg_reply((int)FR(0), FR(1), (const void *)rbuf, rlen,
-                        (long)FR(4));
+    return rt_msg_reply((int)FR(0), FR(1), reply, rlen, (long)FR(4));
 }
 
 static long sys_msg_pulse(u64 *frame)
@@ -726,10 +759,17 @@ static long sys_mq_unlink(u64 *frame)
 
 static long sys_msg_read(u64 *frame)
 {
-    if (!access_ok((void *)FR(3), (u32)FR(4)))
+    void *dst = (void *)FR(3);
+    u32 len = (u32)FR(4);
+    char data[RT_MSG_LONG];
+    long r;
+
+    if (!access_ok(dst, len))
         return -ES_EFAULT;
-    return rt_msg_read((int)FR(0), FR(1), FR(2),
-                       (void *)FR(3), (u32)FR(4));
+    r = rt_msg_read((int)FR(0), FR(1), FR(2), data, len);
+    if (r > 0 && rt_copy_to_user(dst, data, (u64)r))
+        return -ES_EFAULT;
+    return r;
 }
 
 static long sys_pipe(u64 *frame)
@@ -1152,8 +1192,7 @@ static long sys_rlimit_self(u64 *frame)
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (fd && fd < rt_cur->proc->max_fd)
-        rt_cur->proc->max_fd = fd;    /* 只降不升(0=不动) */
+    rt_fd_lower_limit(rt_cur->proc, fd);
     if (ch && ch < rt_cur->proc->max_child)
         rt_cur->proc->max_child = ch;
     return 0;
@@ -1245,17 +1284,7 @@ static long sys_dup3(u64 *frame)
 
 static long sys_fcntl(u64 *frame)
 {
-    /* 站42:FD_CLOEXEC 真落位(F_SETFD=2 记/F_GETFD=1 读);其余
-     * 命令(dup 旗/status 旗等)v0 仍回 0——exec 摘除面见
-     * sys_exec_setup。 */
-    struct rt_proc *p = rt_cur->proc;
-    int fd = (int)FR(0);
-
-    if (!p || fd < 0 || (u32)fd >= RT_FD_MAX || !p->fds[fd].used)
-        return -9;
-    if ((long)FR(1) == 2)              /* F_SETFD */
-        p->fds[fd].cloexec = (FR(2) & FD_CLOEXEC) ? 1 : 0;
-    return (long)FR(1) == 1 ? (long)p->fds[fd].cloexec : 0;
+    return rt_fd_cloexec(rt_cur->proc, (int)FR(0), (long)FR(1), FR(2));
 }
 
 static long sys_clock_gettime(u64 *frame)
@@ -2254,7 +2283,7 @@ static long sys_socket(u64 *frame)
     return rt_fd_socket(rt_cur->proc, 0);
 }
 
-static long sys_sockpath(u64 *frame, int connect)   /* bind/connect 共面 */
+static long sys_sockpath(u64 *frame, struct rt_open_file *bind_file)
 {
     /* sockaddr_un 布局:sun_family(2B)+sun_path(108B);路径偏移 2 */
     const char *uaddr = (const char *)FR(1);
@@ -2268,8 +2297,8 @@ static long sys_sockpath(u64 *frame, int connect)   /* bind/connect 共面 */
             return -ES_EFAULT;
         kpath[i] = uaddr[2 + i];
         if (!kpath[i])
-            return connect ? rt_fd_connect(rt_cur->proc, (int)FR(0), kpath)
-                           : rt_fd_bind(rt_cur->proc, (int)FR(0), kpath);
+            return bind_file ? rt_fd_bind_file(bind_file, kpath)
+                             : rt_fd_connect(rt_cur->proc, (int)FR(0), kpath);
     }
     return -ES_ENAMETOOLONG;          /* v0:路径窗 25 截界 */
 }
@@ -2294,26 +2323,36 @@ static u16 udp_port(const struct rt_udp_addr *addr)
     return (u16)((u16)addr->port[0] << 8 | addr->port[1]);
 }
 
+static long sys_bind_file(u64 *frame, struct rt_open_file *file)
+{
+    struct rt_udp_addr addr;
+    struct rt_fdreq req;
+    int ret;
+
+    if (!rt_fd_is_udp(file))
+        return sys_sockpath(frame, file);
+    ret = udp_address(&addr, (const void *)FR(1), FR(2));
+    if (ret < 0)
+        return ret;
+    if ((addr.ip[0] | addr.ip[1] | addr.ip[2] | addr.ip[3]) &&
+        !udp_ip_matches(addr.ip, 1))
+        return -99; /* EADDRNOTAVAIL */
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_BIND;
+    req.a = udp_port(&addr);
+    return rt_fd_udp(file, &req, NULL);
+}
+
 static long sys_bind(u64 *frame)
 {
-    if (!rt_cur->proc)
-        return -ES_EINVAL;
-    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0))) {
-        struct rt_udp_addr addr;
-        struct rt_fdreq req;
-        int ret = udp_address(&addr, (const void *)FR(1), FR(2));
+    struct rt_open_file *file = rt_fd_get(rt_cur->proc, (int)FR(0), NULL);
+    long status;
 
-        if (ret < 0)
-            return ret;
-        if ((addr.ip[0] | addr.ip[1] | addr.ip[2] | addr.ip[3]) &&
-            !udp_ip_matches(addr.ip, 1))
-            return -99; /* EADDRNOTAVAIL */
-        fd_zero(&req, sizeof(req));
-        req.op = RT_FDOP_BIND;
-        req.a = udp_port(&addr);
-        return rt_fd_udp(rt_cur->proc, (int)FR(0), &req, NULL);
-    }
-    return sys_sockpath(frame, 0);
+    if (!file)
+        return rt_cur->proc ? -ES_EBADF : -ES_EINVAL;
+    status = sys_bind_file(frame, file);
+    rt_fd_put(file);
+    return status;
 }
 
 static long sys_listen(u64 *frame)
@@ -2335,10 +2374,10 @@ static long sys_connect(u64 *frame)
 {
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    return sys_sockpath(frame, 1);
+    return sys_sockpath(frame, NULL);
 }
 
-static long sys_udp_sendto(u64 *frame)
+static long sys_udp_sendto(u64 *frame, struct rt_open_file *file)
 {
     struct rt_fdreq req;
     struct rt_udp_addr addr;
@@ -2361,10 +2400,10 @@ static long sys_udp_sendto(u64 *frame)
     req.op = RT_FDOP_UDP_SEND;
     req.a = (u32)len;
     req.rsv = udp_port(&addr);
-    return rt_fd_udp(rt_cur->proc, (int)FR(0), &req, NULL);
+    return rt_fd_udp(file, &req, NULL);
 }
 
-static long sys_udp_recvfrom(u64 *frame)
+static long sys_udp_recvfrom(u64 *frame, struct rt_open_file *file)
 {
     struct rt_fdreq req;
     struct rt_udp_packet packet;
@@ -2394,7 +2433,7 @@ static long sys_udp_recvfrom(u64 *frame)
     } else {
         supplied = 0;
     }
-    ret = rt_fd_udp(rt_cur->proc, (int)FR(0), &req, &packet);
+    ret = rt_fd_udp(file, &req, &packet);
     if (ret < 0)
         return ret;
     if ((ret && rt_copy_to_user(buf, packet.data, (u64)ret)) ||
@@ -2404,42 +2443,66 @@ static long sys_udp_recvfrom(u64 *frame)
     return ret;
 }
 
-static long sys_sendto(u64 *frame)
+static long sys_sendto_file(u64 *frame, struct rt_open_file *file)
 {
-    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0)))
-        return sys_udp_sendto(frame);
     const char *ub = (const char *)FR(1);
     u64 len = FR(2);
     char kbuf[64];
 
+    if (rt_fd_is_udp(file))
+        return sys_udp_sendto(frame, file);
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
     if (len && !access_ok(ub, (u32)len))
         return -ES_EFAULT;
     for (u64 i = 0; i < len; i++)
         kbuf[i] = ub[i];
-    return rt_fd_write(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
+    return rt_fd_write_file(file, kbuf, (u32)len);
 }
 
-static long sys_recvfrom(u64 *frame)
+static long sys_sendto(u64 *frame)
 {
-    if (rt_fd_is_udp(rt_cur->proc, (int)FR(0)))
-        return sys_udp_recvfrom(frame);
+    struct rt_open_file *file = rt_fd_get(rt_cur->proc, (int)FR(0), NULL);
+    long status;
+
+    if (!file)
+        return -ES_EBADF;
+    status = sys_sendto_file(frame, file);
+    rt_fd_put(file);
+    return status;
+}
+
+static long sys_recvfrom_file(u64 *frame, struct rt_open_file *file)
+{
     char *ub = (char *)FR(1);
     u64 len = FR(2);
     char kbuf[64];
     long r;
 
+    if (rt_fd_is_udp(file))
+        return sys_udp_recvfrom(frame, file);
     if (len > sizeof(kbuf))
         len = sizeof(kbuf);
     if (!access_ok(ub, (u32)len))
         return -ES_EFAULT;
-    r = rt_fd_read(rt_cur->proc, (int)FR(0), kbuf, (u32)len);
+    r = rt_fd_read_file(file, kbuf, (u32)len);
     if (r <= 0)
         return r;
     for (long i = 0; i < r; i++)
         ub[i] = kbuf[i];
     return r;
+}
+
+static long sys_recvfrom(u64 *frame)
+{
+    struct rt_open_file *file = rt_fd_get(rt_cur->proc, (int)FR(0), NULL);
+    long status;
+
+    if (!file)
+        return -ES_EBADF;
+    status = sys_recvfrom_file(frame, file);
+    rt_fd_put(file);
+    return status;
 }
 
 static long sys_shutdown(u64 *frame)

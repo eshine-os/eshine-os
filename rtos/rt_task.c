@@ -123,6 +123,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
                                       * fork)另赋——复用槽必清,
                                       * 站16 帧复用教训同律 */
     t->proc = NULL;
+    t->fd_pins[0] = t->fd_pins[1] = NULL;
     t->entry = entry;
     t->arg = arg;
     t->prio = prio < RT_NPRIO ? prio : RT_NPRIO - 1;
@@ -367,10 +368,14 @@ void rt_task_wake_sleepers(void)
          * rt_timeout_unpend(ISR 语境自带互斥,demo 全核 0 亲和)。 */
         if (TASK_LIVE(t) && t->state == RT_BLOCK && t->pend_deadline &&
             (long long)rt_ticks - (long long)t->pend_deadline >= 0) {
-            rt_timeout_unpend(t);
-            t->pend_deadline = 0;
-            t->timed_out = 1;
-            rt_ready_push(t);
+            if (t->wait_src == RT_WSRC_MSG) {
+                rt_msg_timeout(t);
+            } else {
+                rt_timeout_unpend(t);
+                t->pend_deadline = 0;
+                t->timed_out = 1;
+                rt_ready_push(t);
+            }
         }
         /* 站21C:栈哨兵——只查已创建槽(评审核 blocker:未创建槽
          * magic 是 bss 垃圾,首 tick 必假 panic)。坏即 panic 指名

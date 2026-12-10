@@ -543,7 +543,6 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     /* 站41:能力/上限承继(fail-closed 世系:无能力子不因
      * fork 得能力);uuid=新身份(资源承继,身份不承)。 */
     child->caps = parent->caps;
-    child->max_fd = parent->max_fd;
     child->max_child = parent->max_child;
     child->pgid = parent->pgid;      /* 站42:进程组承继(POSIX 语义:
                                       * fork 入组;setsid 面另立) */

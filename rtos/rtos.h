@@ -3,6 +3,8 @@
 #ifndef RTOS_H
 #define RTOS_H
 
+#include <stdbool.h>
+
 typedef unsigned long long u64;
 typedef long long s64;
 typedef unsigned int u32;
@@ -121,6 +123,7 @@ struct rt_task {
     u64 sig_val;                  /* 站38:定向信号载荷值@768 */
     u32 cpart;                    /* 站45:CPU 分区(0=system)@776
                                     * ——结构尾追加纪律,前部 asm 钉死 */
+    struct rt_open_file *fd_pins[2]; /* lookup and optional open/accept result */
 };
 typedef struct rt_task rt_task_t;
 _Static_assert(__builtin_offsetof(rt_task_t, usp) == 672, "RT_TASK_USP=672");
@@ -515,14 +518,24 @@ rt_task_t *rt_pool_base(void);            /* 站28:tp 守卫用池域判据 */
 #define RT_PROC_MAX 4u
 #define RT_AS_VMA_MAX 32u  /* 站35:musl pthread 每线程栈 mmap+TLS 地图(旧 6 被 fork 继承 2+loader 段 2+stdio 恰满) */
 
-/* 站三十一:fd 表(=通道三元组,进程级句柄表)——
- * 路由面=连接实体(->服务器通道),状态面=ocb(服务器侧每打开
- * 一份;fd 只是这两字的本地名)。stdio 0/1/2=PM 开机绑 /dev/tty。 */
+/* FD slots name a reference-counted open description. Closing a slot
+ * does not release the connection or OCB pinned by another caller. */
 #define RT_FD_MAX 8u
-struct rt_fd {
-    u32 used;
+#define RT_OPEN_FILE_MAX (RT_PROC_MAX * RT_FD_MAX + RT_POOL_MAX * 2u)
+
+struct rt_open_file {
+    u32 refs;
     int coid;
     u32 ocb;
+    bool allocated;
+    bool opened;
+    bool console;              /* bootstrap stdio uses the direct UART path */
+};
+
+struct rt_fd {
+    struct rt_open_file *file;
+    u64 generation;
+    bool reserved;
     u32 dircur;                    /* 站40:getdents64 每游标(READDIR 回执兑付) */
     u32 cloexec;                   /* 站42:FD_CLOEXEC 位(fcntl F_SETFD) */
 };
@@ -547,7 +560,8 @@ struct rt_proc {
     struct rt_vma vma[RT_AS_VMA_MAX];
     u32 nvma;
     u64 mmap_next;                /* ANON VA 游标(mmap 窗) */
-    struct rt_fd fds[RT_FD_MAX];  /* 站31:fdtable(=通道三元组) */
+    unsigned long fd_lock;
+    struct rt_fd fds[RT_FD_MAX];
     /* 站三十二:signal 面(v0 位图态,每进程单任务;每任务
      * pending 的站内尺度)。sig_hand[0] 不用(号 0 非法)。 */
     u64 sig_hand[RT_SIG_MAX];   /* handler 用户地址(0=默认=终止,站38) */
@@ -618,12 +632,16 @@ struct rt_recvinfo {
 
 struct rt_msg {
     u32 used;
-    u32 state;                  /* 0=QUEUED 1=RECEIVED(服务器持有) */
+    u32 state;                  /* queued, received, or replied */
     u32 is_pulse;               /* 单向 8B,无回执 */
     u32 aborted;                /* 发送者超时先走:REPLY 静默收尾 */
     int sender_pid;
     u32 from_user;
-    rt_task_t *sender;          /* NULL=脉冲 */
+    int chid;
+    struct rt_msg *next;
+    struct rt_open_file *fd_io, *fd_result, *fd_close;
+    rt_task_t *sender;          /* NULL for a pulse or abandoned sender */
+    rt_task_t *receiver;
     u32 sprio;                  /* 到达优先级序+提权依据 */
     s64 code;                   /* 脉冲码(系统负/用户>=0) */
     u64 value;                  /* 脉冲值 */
@@ -641,8 +659,8 @@ struct rt_chan {
     u32 flags;
     int owner_pid;
     rt_sem_t msgs;              /* 到达面:RECV 阻塞/计数(站 17 机器) */
-    struct rt_msg *q[RT_MSGSLOT_MAX];  /* 到达队列(优先级序) */
-    u32 nq;
+    struct rt_msg *queue;
+    u64 generation;
 };
 
 struct rt_conn {                /* 六差距①:coid 实体+引用计数 */
@@ -650,6 +668,7 @@ struct rt_conn {                /* 六差距①:coid 实体+引用计数 */
     u32 refcnt;
     int chid;
     int owner_pid;
+    u64 generation;
 };
 
 struct rt_name {                /* 命名登记(层级路径;平表+分段比较,
@@ -657,6 +676,7 @@ struct rt_name {                /* 命名登记(层级路径;平表+分段比较
     u32 used;
     char path[RT_NAME_PATH];
     int chid;
+    u64 generation;
 };
 
 int  rt_msg_ch_create(u32 flags);
@@ -670,7 +690,7 @@ int  rt_msg_name_prefix_open(const char *path);  /* 站50:最长前缀寻径 */
 long rt_msg_send(int coid, const void *sbuf, u32 slen,
                  void *rbuf, u32 rlen, u64 ticks);
 long rt_msg_send_user(int coid, const void *sbuf, u32 slen,
-                      void *rbuf, u32 rlen, u64 ticks);
+                      void *rbuf, u32 rlen, u64 ticks, u32 *copied);
 long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
                 struct rt_recvinfo *info);
 long rt_msg_read(int chid, u64 rcvid, u64 off,
@@ -709,16 +729,14 @@ void rt_msg_demo_spinner(void *arg);
 void rt_msg_pulse_server(void *arg);
 void rt_msg_long_server(void *arg);   /* 站37:长消息+MsgRead 镜像 */
 void rt_msg_abort_server(void *arg);
-int  rt_msg_conn_ref(int coid);   /* 站31:coid 引用+1(fork 继承面) */
+int  rt_msg_conn_ref(int coid);
+long rt_msg_send_fd(struct rt_open_file *file, struct rt_open_file *result,
+                    const struct rt_fdreq *req, void *reply, u32 len, u64 ticks);
+long rt_msg_close_fd(struct rt_open_file *file, u32 slot, bool wait, u64 daif);
+void rt_msg_abandon_task(rt_task_t *task);
+void rt_msg_timeout(rt_task_t *task);
 
-/* ---- 站三十一:fd 层+resmgr 服务器(rt_fsrv.c) ----
- * fd=通道三元组:open=查名->连接+服务器立 ocb;读写经三段消息
- * 往返到 resmgr 服务面(tty 服务器/ramfs 服务器);fork=fdtable
- * 组拷+每继承 coid 引用+1(fork fd 继承);exit=逐 fd
- * CLOSE(服务器 ocb 引用减)+断连——POCB 引用计数的客户端镜像。
- * v0 服务器=内核任务直调 IPC 层("用户态 server"二进制=站 33
- * musl 弧;开机链=固定序列 tty->ramfs->pm,动态协商留后
- * 记档+协商位留后)。 */
+/* ---- FD table and resource-manager clients (rt_fsrv.c) ---- */
 int  rt_fd_open(struct rt_proc *p, const char *kpath);
 int  rt_fd_close(struct rt_proc *p, int fd);
 long rt_fd_seek(struct rt_proc *p, int fd, u32 off);  /* 站33:SEEK_SET 面 */
@@ -735,10 +753,25 @@ long rt_proc_child_alive(struct rt_proc *p, int pid);   /* WNOHANG 判活 */
 u32  rt_proc_child_count(struct rt_proc *p);  /* 站41:rlimit fork 面 */
 int  rt_ptimer_in_pool(void *tm);     /* 站42:tp 守卫第二驻地谓词 */
 void rt_srv_boot(rt_task_t *shell);   /* 固定序列 spawn(boot 链面) */
-/* fd 辅助三件(站57 起跨文件共享:rt_fsrv.c 出,rt_sock.c 吃) */
+/* FD table operations shared by the file, socket, and pipe clients. */
 void fd_zero(void *dst, u32 n);
-int  fd_slot_ok(struct rt_proc *p, int fd);
-u32  fd_used_count(struct rt_proc *p);
+int rt_fd_reserve(struct rt_proc *p, struct rt_open_file **file);
+void rt_fd_publish(struct rt_proc *p, int fd, struct rt_open_file *file);
+void rt_fd_cancel(struct rt_proc *p, int fd, struct rt_open_file *file);
+struct rt_open_file *rt_fd_get(struct rt_proc *p, int fd, struct rt_fd *snapshot);
+struct rt_open_file *rt_fd_get_stdio(struct rt_proc *p, int fd, bool *console);
+void rt_fd_put(struct rt_open_file *file);
+void rt_open_file_get(struct rt_open_file *file);
+void rt_open_file_put(struct rt_open_file *file);
+void rt_open_file_closed(struct rt_open_file *file, long status);
+void rt_fd_abandon_task(rt_task_t *task);
+void rt_fd_close_exec(struct rt_proc *p);
+long rt_fd_cloexec(struct rt_proc *p, int fd, long op, u64 flags);
+void rt_fd_lower_limit(struct rt_proc *p, u32 limit);
+int rt_fd_reserve_pair(struct rt_proc *p, int fd[2],
+                       struct rt_open_file *files[2]);
+void rt_fd_publish_pair(struct rt_proc *p, const int fd[2],
+                        struct rt_open_file *const files[2]);
 /* 站五十七:AF_UNIX sock 层(rt_sock.c;真号 198/200-203/206/207/210
  * 的内核客户端面)。socket=建对象换 ocb;bind/connect=路径挂;accept=
  * 出队换新 fd;sendto/recvfrom 骑既有 fd WRITE/READ 数据面。 */
@@ -753,11 +786,16 @@ struct rt_udp_packet {
     char data[RT_FD_DATA];
 };
 int  rt_fd_socket(struct rt_proc *p, int udp);
-int  rt_fd_is_udp(struct rt_proc *p, int fd);
-long rt_fd_udp(struct rt_proc *p, int fd, struct rt_fdreq *req,
+static inline bool rt_fd_is_udp(const struct rt_open_file *file)
+{
+    return file->ocb >= RT_UDP_OCB;
+}
+long rt_fd_udp(struct rt_open_file *file, struct rt_fdreq *req,
                struct rt_udp_packet *reply);
+long rt_fd_read_file(struct rt_open_file *file, char *kbuf, u32 len);
+long rt_fd_write_file(struct rt_open_file *file, const char *kbuf, u32 len);
+long rt_fd_bind_file(struct rt_open_file *file, const char *path);
 long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply);
-long rt_fd_bind(struct rt_proc *p, int fd, const char *upath);
 long rt_fd_listen(struct rt_proc *p, int fd, long backlog);
 int  rt_fd_accept(struct rt_proc *p, int fd);
 long rt_fd_connect(struct rt_proc *p, int fd, const char *upath);

@@ -324,129 +324,127 @@ static int sock_coid(void)
 
 int rt_fd_socket(struct rt_proc *p, int udp)
 {
+    struct rt_open_file *file;
     struct rt_fdreq req;
-    int coid, fd, r;
+    int fd = rt_fd_reserve(p, &file), status;
+    u64 d;
 
-    if (!p)
-        return -22;
-    if (fd_used_count(p) >= p->max_fd)
-        return -24;
-    coid = sock_coid();
-    if (coid < 0)
-        return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = udp ? RT_FDOP_UDP_OPEN : RT_FDOP_SOCKET;
-    r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, 100u);
-    if (r < 0) {
-        rt_msg_conn_detach(coid);
-        return r;
+    if (fd < 0)
+        return fd;
+    d = rt_daif_save();
+    status = sock_coid();
+    if (status > 0)
+        file->coid = status;
+    rt_daif_load(d);
+    if (status > 0) {
+        fd_zero(&req, sizeof(req));
+        req.op = udp ? RT_FDOP_UDP_OPEN : RT_FDOP_SOCKET;
+        status = (int)rt_msg_send_fd(NULL, file, &req, NULL, 0, 100u);
     }
-    for (fd = 0; fd < (int)RT_FD_MAX; fd++)
-        if (!p->fds[fd].used)
-            break;
-    if (fd == (int)RT_FD_MAX) {
-        req.op = RT_FDOP_CLOSE;
-        req.ocb = (u32)r;
-        rt_msg_send(coid, &req, sizeof(req), NULL, 0, 100u);
-        rt_msg_conn_detach(coid);
-        return -12;
+    if (status < 0) {
+        rt_fd_cancel(p, fd, file);
+        return status;
     }
-    p->fds[fd].used = 1;
-    p->fds[fd].coid = coid;
-    p->fds[fd].ocb = (u32)r;
+    rt_fd_publish(p, fd, file);
     return fd;
 }
 
-int rt_fd_is_udp(struct rt_proc *p, int fd)
-{
-    return p && fd_slot_ok(p, fd) && p->fds[fd].ocb >= RT_UDP_OCB;
-}
-
-long rt_fd_udp(struct rt_proc *p, int fd, struct rt_fdreq *req,
+long rt_fd_udp(struct rt_open_file *file, struct rt_fdreq *req,
                struct rt_udp_packet *reply)
 {
-    if (!rt_fd_is_udp(p, fd))
+    if (!rt_fd_is_udp(file))
         return -ES_EBADF;
-    req->ocb = p->fds[fd].ocb;
-    return rt_msg_send(p->fds[fd].coid, req, sizeof(*req), reply,
-                       reply ? sizeof(*reply) : 0, 100u);
+    req->ocb = file->ocb;
+    return rt_msg_send_fd(file, NULL, req, reply,
+                          reply ? sizeof(*reply) : 0, 100u);
 }
 
-static long sock_op(struct rt_proc *p, int fd, u32 op, u32 a, u32 b,
-                    const char *path)
+static long sock_request(struct rt_open_file *file, u32 op, u32 rsv,
+                         const char *path)
 {
     struct rt_fdreq req;
     u32 i;
 
-    if (!p || !fd_slot_ok(p, fd))
-        return -9;
     fd_zero(&req, sizeof(req));
     req.op = op;
-    req.ocb = p->fds[fd].ocb;
-    req.a = a;
-    req.rsv = b;
+    req.ocb = file->ocb;
+    if (op == RT_FDOP_LISTEN)
+        req.a = rsv;
+    else
+        req.rsv = rsv;
     if (path) {
         for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
             req.data[i] = path[i];
-        req.data[i] = '\0';
     }
-    return rt_msg_send(p->fds[fd].coid, &req, sizeof(req), NULL, 0, 100u);
+    return rt_msg_send_fd(file, NULL, &req, NULL, 0, 100u);
 }
 
-long rt_fd_bind(struct rt_proc *p, int fd, const char *upath)
+static long sock_op(struct rt_proc *p, int fd, u32 op, u32 rsv,
+                    const char *path)
 {
-    char kpath[SOCK_PATH];
-    u32 i = 0;
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
+    long status;
 
-    while (upath && upath[i] && i < sizeof(kpath) - 1) {
-        kpath[i] = upath[i];
-        i++;
-    }
-    kpath[i] = '\0';
-    return sock_op(p, fd, RT_FDOP_BIND, 0, 0, kpath);
+    if (!file)
+        return -9;
+    status = sock_request(file, op, rsv, path);
+    rt_fd_put(file);
+    return status;
+}
+
+long rt_fd_bind_file(struct rt_open_file *file, const char *path)
+{
+    return sock_request(file, RT_FDOP_BIND, 0, path);
 }
 
 long rt_fd_listen(struct rt_proc *p, int fd, long backlog)
 {
-    return sock_op(p, fd, RT_FDOP_LISTEN, (u32)backlog, 0, NULL);
+    return sock_op(p, fd, RT_FDOP_LISTEN, (u32)backlog, NULL);
 }
 
-long rt_fd_connect(struct rt_proc *p, int fd, const char *upath)
+long rt_fd_connect(struct rt_proc *p, int fd, const char *path)
 {
-    char kpath[SOCK_PATH];
-    u32 i = 0;
-
-    while (upath && upath[i] && i < sizeof(kpath) - 1) {
-        kpath[i] = upath[i];
-        i++;
-    }
-    kpath[i] = '\0';
-    return sock_op(p, fd, RT_FDOP_CONNECT, 0, 0, kpath);
+    return sock_op(p, fd, RT_FDOP_CONNECT, 0, path);
 }
 
 int rt_fd_accept(struct rt_proc *p, int fd)
 {
-    long r = sock_op(p, fd, RT_FDOP_ACCEPT, 0, 0, NULL);
-    int nfd;
+    struct rt_open_file *listener = rt_fd_get(p, fd, NULL);
+    struct rt_open_file *accepted;
+    struct rt_fdreq req;
+    int newfd, status;
+    u64 d;
 
-    if (r < 0)
-        return (int)r;
-    if (fd_used_count(p) >= p->max_fd)
-        return -24;
-    for (nfd = 0; nfd < (int)RT_FD_MAX; nfd++)
-        if (!p->fds[nfd].used)
-            break;
-    if (nfd == (int)RT_FD_MAX)
-        return -12;
-    p->fds[nfd].used = 1;
-    p->fds[nfd].coid = p->fds[fd].coid;
-    p->fds[nfd].ocb = (u32)r;
-    return nfd;
+    if (!listener)
+        return -9;
+    newfd = rt_fd_reserve(p, &accepted);
+    if (newfd < 0) {
+        rt_fd_put(listener);
+        return newfd;
+    }
+    d = rt_daif_save();
+    status = rt_msg_conn_ref(listener->coid);
+    if (status == 0)
+        accepted->coid = listener->coid;
+    rt_daif_load(d);
+    if (status == 0) {
+        fd_zero(&req, sizeof(req));
+        req.op = RT_FDOP_ACCEPT;
+        req.ocb = listener->ocb;
+        status = (int)rt_msg_send_fd(listener, accepted, &req, NULL, 0, 100u);
+    }
+    rt_fd_put(listener);
+    if (status < 0) {
+        rt_fd_cancel(p, newfd, accepted);
+        return status;
+    }
+    rt_fd_publish(p, newfd, accepted);
+    return newfd;
 }
 
 long rt_fd_shutdown(struct rt_proc *p, int fd, long how)
 {
-    return sock_op(p, fd, RT_FDOP_SHUTDOWN, (u32)how, 0, NULL);
+    return sock_op(p, fd, RT_FDOP_SHUTDOWN, (u32)how, NULL);
 }
 
 void rt_sock_boot(void)

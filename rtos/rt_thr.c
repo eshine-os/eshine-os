@@ -92,19 +92,24 @@ void rt_thr_exit(void)
 void rt_thr_group_kill(struct rt_proc *p)
 {
     unsigned int idx;
+    u64 d;
     rt_task_t *t;
 
     if (!p)
         return;
+    d = rt_daif_save();
     for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx)) {
         if (t == p->leader || t->proc != p || t->state == RT_DEAD)
             continue;
         if (t->state == RT_READY)
             rdy_remove(t);
+        rt_msg_abandon_task(t);
+        rt_fd_abandon_task(t);
         if (t->pend_qh)
             rt_timeout_unpend(t);  /* futex/sem 等待队自摘 */
         t->pend_deadline = 0;
         t->wait_mask = 0;
         t->state = RT_DEAD;
     }
+    rt_daif_load(d);
 }

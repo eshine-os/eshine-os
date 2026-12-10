@@ -6,16 +6,12 @@
  * 微内核资源服务基线(fdtable 与消息通道的会合点/用户态 resmgr
  * 模型/开机链)的自实现:
  *
- *   fd 表(rt_proc.fds):本地名只是 {coid, ocb} 两字——路由面=
- *   连接实体(->服务器通道,站 30 六差距①),状态面=ocb(服务
- *   器侧每打开一份,引用计数=fork 继承的镜像)。
+ *   FD slots and in-flight IPC share a kernel open description.
+ *   Each description owns a connection reference and the server's OCB.
+ *   The final reference queues one CLOSE, which retires both resources.
  *
- *   wire 契约(载荷 64B 内):请求 {op,a,ocb,rsv,data[44]}
- *   (OPEN=data 路径;WRITE=data 数据;READ=a 窗长);回复走站 30
- *   status 面(status 即 send 返回值),READ 的数据走 rbuf 面。
- *   DUP=fork 继承的服务器侧 ocb 引用+1(与客户端 coid 引用
- *   互为镜像——单方向只减一半会悬空:父先 CLOSE 释放 ocb,
- *   子的 fd 即指向已回收号,再开同号即位置串写)。
+ *   The wire request remains {op,a,ocb,rsv,data[44]}. The status and
+ *   optional reply data carry the result.
  *
  *   服务器 v0=内核任务直调 IPC 层(壳=EL0 用户客户端;"用户态
  *   server"二进制=站 33 musl 弧)。开机链=固定序列 tty->ramfs->pm
@@ -33,7 +29,7 @@
  * SRV_TICKS 与 CLOSE_TICKS 及 ocb 池仍驻此。 */
 
 #define SRV_TICKS       100u   /* fd 层趟输窗(拍) */
-#define CLOSE_TICKS     50u    /* 关闭/继承面窗(收窄:死服不拖尸) */
+#define CLOSE_TICKS     50u    /* narrower timeout for metadata requests */
 #define SRV_OCB_MAX     8u     /* POCB 池(tty+ramfs 共表;stdio 独占 3,
                                 * motd/version 并开即贴 4 上限,放宽余量) */
 
@@ -682,6 +678,9 @@ static void srv_ramfs(void *arg)
  * PM 启动固定序列的当前约束:动态服务协商位留待后续扩展,
  * 本站先落定 stdio 契约面。 */
 
+static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
+                           bool console);
+
 static void srv_pm(void *arg)
 {
     rt_task_t *shell = arg;
@@ -695,7 +694,7 @@ static void srv_pm(void *arg)
         int fd = -2;
 
         while (tries++ < 20) {
-            fd = rt_fd_open(p, "/dev/tty");
+            fd = fd_open_request(p, "/dev/tty", RT_FDOP_OPEN, true);
             if (fd >= 0)
                 break;
             rt_sleep_ticks(1);         /* 挂名未就:下一拍再试 */
@@ -710,9 +709,305 @@ static void srv_pm(void *arg)
 
 /* ---- fd 层(内核语境客户端;调用者=EL0 syscall 包装或 PM) ---- */
 
-int fd_slot_ok(struct rt_proc *p, int fd)   /* 站57 起跨文件共享 */
+/* The FD table owns one reference for each occupied slot. A task pin
+ * protects its snapshot before and after IPC. An admitted IPC request
+ * owns an additional reference until reply or confirmed queue removal. */
+static unsigned long open_files_lock;
+static struct rt_open_file open_files[RT_OPEN_FILE_MAX];
+
+static bool fd_valid(int fd)
 {
-    return p && fd >= 0 && (u32)fd < RT_FD_MAX && p->fds[fd].used;
+    return fd >= 0 && (u32)fd < RT_FD_MAX;
+}
+
+static struct rt_fd *fd_lookup(struct rt_proc *p, int fd)
+{
+    if (!fd_valid(fd) || !p->fds[fd].file || p->fds[fd].reserved)
+        return NULL;
+    return &p->fds[fd];
+}
+
+static void fd_pin(struct rt_open_file *file)
+{
+    u32 i;
+
+    for (i = 0; i < 2; i++) {
+        if (!rt_cur->fd_pins[i]) {
+            rt_cur->fd_pins[i] = file;
+            return;
+        }
+    }
+    rt_panic("FD pin overflow", i);
+}
+
+void rt_open_file_get(struct rt_open_file *file)
+{
+    u64 d;
+
+    if (!file)
+        return;
+    d = rt_spin_lock(&open_files_lock);
+    file->refs++;
+    rt_spin_unlock(&open_files_lock, d);
+}
+
+void rt_open_file_closed(struct rt_open_file *file, long status)
+{
+    u64 d;
+
+    if (status < 0) {
+        /* The server may still own this OCB. Keep its connection and
+         * report the failure once; a second CLOSE could hit a new OCB. */
+        rt_puts_u64("fd: final close failed, coid=", (u64)file->coid, "");
+        rt_puts_u64(" ocb=", file->ocb, "");
+        rt_puts_u64(" status=", (u64)status, "\n");
+        return;
+    }
+    if (file->coid > 0)
+        rt_msg_conn_detach(file->coid);
+    d = rt_spin_lock(&open_files_lock);
+    file->allocated = false;
+    rt_spin_unlock(&open_files_lock, d);
+}
+
+/* IRQs stay masked until the final reference is freed or transferred
+ * to its reserved CLOSE message, including when the caller will wait. */
+static long open_file_put(struct rt_open_file *file, bool wait, u64 daif)
+{
+    if (file) {
+        u64 d = rt_spin_lock(&open_files_lock);
+        bool last = --file->refs == 0;
+
+        rt_spin_unlock(&open_files_lock, d);
+        if (last) {
+            if (file->opened)
+                return rt_msg_close_fd(file, (u32)(file - open_files), wait, daif);
+            rt_open_file_closed(file, 0);
+        }
+    }
+    rt_daif_load(daif);
+    return 0;
+}
+
+void rt_open_file_put(struct rt_open_file *file)
+{
+    if (file)
+        open_file_put(file, false, rt_daif_save());
+}
+
+void rt_fd_put(struct rt_open_file *file)
+{
+    u64 d = rt_daif_save();
+    u32 i;
+
+    for (i = 0; i < 2; i++) {
+        if (rt_cur->fd_pins[i] == file) {
+            rt_cur->fd_pins[i] = NULL;
+            open_file_put(file, false, d);
+            return;
+        }
+    }
+    rt_panic("missing FD pin", i);
+}
+
+void rt_fd_abandon_task(rt_task_t *task)
+{
+    u32 i;
+
+    for (i = 0; i < 2; i++) {
+        struct rt_open_file *file = task->fd_pins[i];
+
+        task->fd_pins[i] = NULL;
+        rt_open_file_put(file);
+    }
+}
+
+static struct rt_open_file *fd_get(struct rt_proc *p, int fd,
+                                   struct rt_fd *snapshot, bool *console)
+{
+    struct rt_open_file *file = NULL;
+    struct rt_fd *slot;
+    u64 d;
+
+    if (console)
+        *console = false;
+    if (!p || !fd_valid(fd))
+        return NULL;
+    d = rt_spin_lock(&p->fd_lock);
+    slot = fd_lookup(p, fd);
+    if (slot) {
+        if (snapshot)
+            *snapshot = *slot;
+        file = slot->file;
+        rt_open_file_get(file);
+        fd_pin(file);
+    }
+    if (console && fd < 3)
+        *console = file ? file->console : p->fds[fd].generation == 0;
+    rt_spin_unlock(&p->fd_lock, d);
+    return file;
+}
+
+struct rt_open_file *rt_fd_get(struct rt_proc *p, int fd, struct rt_fd *snapshot)
+{
+    return fd_get(p, fd, snapshot, NULL);
+}
+
+struct rt_open_file *rt_fd_get_stdio(struct rt_proc *p, int fd, bool *console)
+{
+    return fd_get(p, fd, NULL, console);
+}
+
+static int fd_reserve(struct rt_proc *p, u32 count, int fd[],
+                      struct rt_open_file *files[])
+{
+    u64 d, pool_daif;
+    u32 i, free = 0;
+    int status = -24;             /* EMFILE */
+
+    if (!p)
+        return -22;
+    d = rt_spin_lock(&p->fd_lock);
+    for (i = 0; i < RT_FD_MAX; i++) {
+        if (!p->fds[i].file) {
+            if (free < count)
+                fd[free] = (int)i;
+            free++;
+        }
+    }
+    if (free < count || RT_FD_MAX - free + count > p->max_fd)
+        goto out;
+
+    status = -12;                 /* ENOMEM */
+    free = 0;
+    pool_daif = rt_spin_lock(&open_files_lock);
+    for (i = 0; i < RT_OPEN_FILE_MAX && free < count; i++)
+        if (!open_files[i].allocated)
+            files[free++] = &open_files[i];
+    if (free == count) {
+        for (i = 0; i < count; i++) {
+            struct rt_fd *slot = &p->fds[fd[i]];
+
+            *files[i] = (struct rt_open_file){ .refs = 2, .allocated = true };
+            slot->file = files[i];
+            slot->reserved = true;
+            slot->dircur = 0;
+            slot->cloexec = 0;
+            fd_pin(files[i]);
+        }
+        status = 0;
+    }
+    rt_spin_unlock(&open_files_lock, pool_daif);
+out:
+    rt_spin_unlock(&p->fd_lock, d);
+    return status;
+}
+
+int rt_fd_reserve(struct rt_proc *p, struct rt_open_file **file)
+{
+    int fd, status = fd_reserve(p, 1, &fd, file);
+
+    return status < 0 ? status : fd;
+}
+
+int rt_fd_reserve_pair(struct rt_proc *p, int fd[2], struct rt_open_file *files[2])
+{
+    return fd_reserve(p, 2, fd, files);
+}
+
+static void fd_publish(struct rt_proc *p, u32 count, const int fd[],
+                       struct rt_open_file *const files[])
+{
+    u64 d = rt_spin_lock(&p->fd_lock);
+    u32 i;
+
+    for (i = 0; i < count; i++) {
+        p->fds[fd[i]].generation++;
+        p->fds[fd[i]].reserved = false;
+    }
+    rt_spin_unlock(&p->fd_lock, d);
+    for (i = 0; i < count; i++)
+        rt_fd_put(files[i]);
+}
+
+void rt_fd_publish(struct rt_proc *p, int fd, struct rt_open_file *file)
+{
+    fd_publish(p, 1, &fd, &file);
+}
+
+void rt_fd_publish_pair(struct rt_proc *p, const int fd[2],
+                        struct rt_open_file *const files[2])
+{
+    fd_publish(p, 2, fd, files);
+}
+
+void rt_fd_cancel(struct rt_proc *p, int fd, struct rt_open_file *file)
+{
+    u64 d = rt_spin_lock(&p->fd_lock);
+
+    p->fds[fd].file = NULL;
+    rt_spin_unlock(&p->fd_lock, rt_daif_save());
+    rt_open_file_put(file);       /* slot reference */
+    rt_fd_put(file);              /* task reference */
+    rt_daif_load(d);
+}
+
+static void fd_drop_selected(struct rt_proc *p, bool cloexec)
+{
+    struct rt_open_file *files[RT_FD_MAX];
+    u64 d = rt_spin_lock(&p->fd_lock);
+    u32 i, count = 0;
+
+    for (i = 0; i < RT_FD_MAX; i++) {
+        struct rt_fd *slot = &p->fds[i];
+
+        if (slot->file && (!cloexec || (!slot->reserved && slot->cloexec))) {
+            files[count++] = slot->file;
+            slot->file = NULL;
+        }
+    }
+    rt_spin_unlock(&p->fd_lock, rt_daif_save());
+    for (i = 0; i < count; i++)
+        rt_open_file_put(files[i]);
+    rt_daif_load(d);
+}
+
+void rt_fd_close_all(struct rt_proc *p)
+{
+    fd_drop_selected(p, false);
+}
+
+void rt_fd_close_exec(struct rt_proc *p)
+{
+    fd_drop_selected(p, true);
+}
+
+long rt_fd_cloexec(struct rt_proc *p, int fd, long op, u64 flags)
+{
+    struct rt_fd *slot;
+    long ret = -9;
+    u64 d;
+
+    if (!p)
+        return ret;
+    d = rt_spin_lock(&p->fd_lock);
+    slot = fd_lookup(p, fd);
+    if (slot) {
+        if (op == 2)
+            slot->cloexec = flags & FD_CLOEXEC;
+        ret = op == 1 ? (long)slot->cloexec : 0;
+    }
+    rt_spin_unlock(&p->fd_lock, d);
+    return ret;
+}
+
+void rt_fd_lower_limit(struct rt_proc *p, u32 limit)
+{
+    u64 d = rt_spin_lock(&p->fd_lock);
+
+    if (limit && limit < p->max_fd)
+        p->max_fd = limit;
+    rt_spin_unlock(&p->fd_lock, d);
 }
 
 /* ---- 站41:CAPR fail-closed 执法点(fd 六门) ----
@@ -723,126 +1018,125 @@ static int vfs_check(struct rt_proc *p)
     return p && (p->caps & CAP_VFS);
 }
 
-/* rlimit:fd 槽满额判定(自降单向,默认 RT_FD_MAX) */
-u32 fd_used_count(struct rt_proc *p)   /* 站57 起跨文件共享 */
+static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
+                           bool console)
 {
-    u32 i, n = 0;
-
-    for (i = 0; i < RT_FD_MAX; i++)
-        if (p->fds[i].used)
-            n++;
-    return n;
-}
-
-int rt_fd_open(struct rt_proc *p, const char *kpath)
-{
+    struct rt_open_file *file;
     struct rt_fdreq req;
-    int coid, fd, r;
+    int fd, status;
     u32 i;
+    u64 d;
 
     if (!p)
         return -22;
     if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
-    if (fd_used_count(p) >= p->max_fd)
-        return -24;                    /* 站41:rlimit EMFILE */
-    coid = rt_msg_name_prefix_open(kpath);
-    if (coid < 0) {
-        /* 站40:目录回退——直名未挂者路由 ramfs 元名,由服务器解析
-         * (文件/目录前缀/-ENOENT;openat("/etc") 即走此路)。
-         * 站50:前缀路由先行——深径("/proc/meminfo")按最长前缀
-         * 寻径挂名服务器,不再一律落 ramfs。 */
-        coid = rt_msg_name_open("/dev/ramfs");
-        if (coid < 0)
-            return coid;
+        return -1;
+    fd = rt_fd_reserve(p, &file);
+    if (fd < 0)
+        return fd;
+    file->console = console;
+
+    d = rt_daif_save();
+    status = op == RT_FDOP_OPEN ? rt_msg_name_prefix_open(path) : -2;
+    if (status < 0)
+        status = rt_msg_name_open("/dev/ramfs");
+    if (status > 0)
+        file->coid = status;
+    rt_daif_load(d);
+
+    if (status > 0) {
+        fd_zero(&req, sizeof(req));
+        req.op = op;
+        for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
+            req.data[i] = path[i];
+        status = (int)rt_msg_send_fd(NULL, file, &req, NULL, 0, SRV_TICKS);
     }
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_OPEN;
-    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
-        req.data[i] = kpath[i];
-    req.data[i] = '\0';
-    r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, SRV_TICKS);
-    if (r < 0) {
-        rt_msg_conn_detach(coid);
-        return r;
+    if (status < 0) {
+        rt_fd_cancel(p, fd, file);
+        return status;
     }
-    for (fd = 0; fd < (int)RT_FD_MAX; fd++)
-        if (!p->fds[fd].used)
-            break;
-    if (fd == (int)RT_FD_MAX) {        /* 槽满:礼貌回滚 ocb 再报 */
-        req.op = RT_FDOP_CLOSE;
-        req.ocb = (u32)r;
-        rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
-        rt_msg_conn_detach(coid);
-        return -12;
-    }
-    p->fds[fd].used = 1;
-    p->fds[fd].coid = coid;
-    p->fds[fd].ocb = (u32)r;           /* status=ocb 号(服务器立) */
+    rt_fd_publish(p, fd, file);
     return fd;
+}
+
+int rt_fd_open(struct rt_proc *p, const char *kpath)
+{
+    return fd_open_request(p, kpath, RT_FDOP_OPEN, false);
+}
+
+long rt_fd_read_file(struct rt_open_file *file, char *kbuf, u32 len)
+{
+    struct rt_fdreq req;
+    long status;
+
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_READ;
+    req.ocb = file->ocb;
+    if (len > RT_FD_RDATA)
+        len = RT_FD_RDATA;
+    req.a = len;
+    status = rt_msg_send_fd(file, NULL, &req, kbuf, len, SRV_TICKS);
+    return status > (long)len ? (long)len : status;
 }
 
 long rt_fd_read(struct rt_proc *p, int fd, char *kbuf, u32 len)
 {
-    struct rt_fdreq req;
-    long r;
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
+    long status;
 
-    if (!fd_slot_ok(p, fd))
+    if (!file)
         return -9;
-    if (len > RT_FD_RDATA)
-        len = RT_FD_RDATA;
+    status = rt_fd_read_file(file, kbuf, len);
+    rt_fd_put(file);
+    return status;
+}
+
+long rt_fd_write_file(struct rt_open_file *file, const char *kbuf, u32 len)
+{
+    struct rt_fdreq req;
+    long status;
+    u32 i;
+
     fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_READ;
+    req.op = RT_FDOP_WRITE;
+    req.ocb = file->ocb;
+    if (len > RT_FD_DATA)
+        len = RT_FD_DATA;
     req.a = len;
-    req.ocb = p->fds[fd].ocb;
-    /* 回复数据直落 kbuf(rbuf 面);status 即返回值:0=EOF,>0=n */
-    r = rt_msg_send(p->fds[fd].coid, &req, sizeof(req), kbuf, len,
-                    SRV_TICKS);
-    if (r < 0)
-        return r;
-    return r > (long)len ? (long)len : r;
+    for (i = 0; i < len; i++)
+        req.data[i] = kbuf[i];
+    status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
+    return status > (long)len ? (long)len : status;
 }
 
 long rt_fd_write(struct rt_proc *p, int fd, const char *kbuf, u32 len)
 {
-    struct rt_fdreq req;
-    long r;
-    u32 i;
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
+    long status;
 
-    if (!fd_slot_ok(p, fd))
+    if (!file)
         return -9;
-    if (len > RT_FD_DATA)
-        len = RT_FD_DATA;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_WRITE;
-    req.a = len;
-    req.ocb = p->fds[fd].ocb;     /* 站37 定谳:站31 起此处漏填
-                                   * ——tty/ramfs 的 WRITE 不读 ocb
-                                   * 故无感;pipesrv 按端分发即爆
-                                   * (PIPEDBG: write ocb=0 实抓) */
-    for (i = 0; i < len; i++)
-        req.data[i] = kbuf[i];
-    r = rt_msg_send(p->fds[fd].coid, &req, sizeof(req), NULL, 0,
-                    SRV_TICKS);
-    return r < 0 ? r : (r > (long)len ? (long)len : r);
+    status = rt_fd_write_file(file, kbuf, len);
+    rt_fd_put(file);
+    return status;
 }
 
-/* 站33:SEEK_SET 绝对位(loader 段定位;whence 其余面=调用侧拒) */
 static long fd_seek_impl(struct rt_proc *p, int fd, u64 off, u32 whence)
 {
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
     struct rt_fdreq req;
-    long r;
+    long status;
 
-    if (!fd_slot_ok(p, fd))
+    if (!file)
         return -9;
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_SEEK;
     req.a = (u32)off;
-    req.rsv = whence;                   /* 站39:whence 走 rsv 槽 */
-    req.ocb = p->fds[fd].ocb;
-    r = rt_msg_send(p->fds[fd].coid, &req, sizeof(req), NULL, 0,
-                    SRV_TICKS);
-    return r < 0 ? r : r;
+    req.rsv = whence;
+    req.ocb = file->ocb;
+    status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
+    rt_fd_put(file);
+    return status;
 }
 
 long rt_fd_seek(struct rt_proc *p, int fd, u32 off)
@@ -858,46 +1152,7 @@ int rt_fd_seek_whence(struct rt_proc *p, int fd, u64 off, u32 whence)
 /* 站39:建即开(create 与 open 同径:回执即 ocb,fd 登记同式) */
 long rt_fd_create(struct rt_proc *p, const char *kpath)
 {
-    struct rt_fdreq req;
-    int coid, fd, r;
-    u32 i;
-
-    if (!p)
-        return -22;
-    if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
-    if (fd_used_count(p) >= p->max_fd)
-        return -24;                    /* 站41:rlimit EMFILE */
-    /* 新文件尚无挂名:CREATE 走 ramfs 元名路由(服务器建名即挂名,
-     * 后续 open 按名寻径);fd 三元组的 coid 亦驻此连接(生命周期
-     * 同 open 面:close 时 CLOSE 消息+conn_detach)。 */
-    coid = rt_msg_name_open("/dev/ramfs");
-    if (coid < 0)
-        return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_CREATE;
-    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
-        req.data[i] = kpath[i];
-    req.data[i] = '\0';
-    r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, SRV_TICKS);
-    if (r < 0) {
-        rt_msg_conn_detach(coid);
-        return r;
-    }
-    for (fd = 0; fd < (int)RT_FD_MAX; fd++)
-        if (!p->fds[fd].used)
-            break;
-    if (fd == (int)RT_FD_MAX) {
-        req.op = RT_FDOP_CLOSE;
-        req.ocb = (u32)r;
-        rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
-        rt_msg_conn_detach(coid);
-        return -12;
-    }
-    p->fds[fd].used = 1;
-    p->fds[fd].coid = coid;
-    p->fds[fd].ocb = (u32)r;
-    return fd;
+    return fd_open_request(p, kpath, RT_FDOP_CREATE, false);
 }
 
 long rt_fd_unlink(struct rt_proc *p, const char *kpath)
@@ -962,74 +1217,54 @@ long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
  * 一次串行往返——轮询面 v0,事件回调=后弧)。返 1 可读/0 无/负错。 */
 long rt_fd_poll(struct rt_proc *p, int fd)
 {
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
     struct rt_fdreq req;
-    struct rt_fd *f;
+    long status;
 
-    if (!fd_slot_ok(p, fd))
+    if (!file)
         return -9;
-    f = &p->fds[fd];
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_POLL;
-    req.ocb = f->ocb;
-    return rt_msg_send(f->coid, &req, sizeof(req), NULL, 0, SRV_TICKS);
+    req.ocb = file->ocb;
+    status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
+    rt_fd_put(file);
+    return status;
 }
 
 int rt_fd_close(struct rt_proc *p, int fd)
 {
-    struct rt_fdreq req;
-    struct rt_fd *f;
-    int r;
+    struct rt_open_file *file;
+    struct rt_fd *slot;
+    u64 d;
 
-    if (!fd_slot_ok(p, fd))
+    if (!p)
         return -9;
-    f = &p->fds[fd];
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_CLOSE;
-    req.ocb = f->ocb;
-    r = (int)rt_msg_send(f->coid, &req, sizeof(req), NULL, 0,
-                         CLOSE_TICKS);
-    rt_msg_conn_detach(f->coid);       /* 引用减一(0 即自由) */
-    f->used = 0;
-    return r < 0 ? r : 0;
-}
-
-/* fork 组拷(子进程 fd 继承):fdtable 逐槽复制+两侧
- * 引用各+1——客户端 coid(rt_msg_conn_ref)与服务器 ocb(DUP 消息)
- * 互为镜像;任一失败即不继承该槽(不悬空)。 */
-static int fd_dup_server(const struct rt_fd *f)
-{
-    struct rt_fdreq req;
-
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_DUP;
-    req.ocb = f->ocb;
-    return (int)rt_msg_send(f->coid, &req, sizeof(req), NULL, 0,
-                            CLOSE_TICKS);
+    d = rt_spin_lock(&p->fd_lock);
+    slot = fd_lookup(p, fd);
+    if (!slot) {
+        rt_spin_unlock(&p->fd_lock, d);
+        return -9;
+    }
+    file = slot->file;
+    slot->file = NULL;
+    rt_spin_unlock(&p->fd_lock, rt_daif_save());
+    return (int)open_file_put(file, true, d);
 }
 
 void rt_fd_fork(struct rt_proc *pp, struct rt_proc *cp)
 {
+    u64 d = rt_spin_lock(&pp->fd_lock);
     u32 i;
 
+    /* The child is still private. Share the open descriptions locally. */
+    cp->max_fd = pp->max_fd;
     for (i = 0; i < RT_FD_MAX; i++) {
-        if (!pp->fds[i].used)
+        if (pp->fds[i].reserved)
             continue;
-        if (rt_msg_conn_ref(pp->fds[i].coid) == 0 &&
-            fd_dup_server(&pp->fds[i]) == 0)
-            cp->fds[i] = pp->fds[i];
+        cp->fds[i] = pp->fds[i];
+        rt_open_file_get(cp->fds[i].file);
     }
-}
-
-void rt_fd_close_all(struct rt_proc *p)
-{
-    u32 i;
-
-    if (!p)
-        return;
-    for (i = 0; i < RT_FD_MAX; i++) {
-        if (p->fds[i].used)
-            rt_fd_close(p, (int)i);    /* CLOSE->ocb 引用减+断连 */
-    }
+    rt_spin_unlock(&pp->fd_lock, d);
 }
 
 /* ---- 站40:busybox POSIX 薄面(fd 层三门) ---- */
@@ -1041,7 +1276,9 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
 {
     struct rt_fdreq req;
     char kname[RT_FD_RDATA];
-    struct rt_fd *f;
+    struct rt_fd snapshot;
+    struct rt_open_file *file;
+    u64 d;
     long r;
     u32 nl = 0, reclen, i;
     struct {
@@ -1052,29 +1289,31 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
         char name[RT_FD_RDATA];
     } de;
 
-    if (!fd_slot_ok(p, fd))
+    file = rt_fd_get(p, fd, &snapshot);
+    if (!file)
         return -9;
-    if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
-    f = &p->fds[fd];
+    if (!vfs_check(p)) {
+        r = -1;
+        goto out;
+    }
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_READDIR;
-    req.ocb = f->ocb;
-    req.a = f->dircur;
-    r = rt_msg_send(f->coid, &req, sizeof(req), kname, sizeof(kname),
+    req.ocb = file->ocb;
+    req.a = snapshot.dircur;
+    r = rt_msg_send_fd(file, NULL, &req, kname, sizeof(kname),
                     SRV_TICKS);
-    if (r < 0)
-        return r;
-    if (r == 0)
-        return 0;                      /* EOF:游标不动(幂等重读) */
+    if (r <= 0)
+        goto out;
     for (i = 1; i < sizeof(kname) && kname[i]; i++)
         nl++;                          /* 名长(NUL 不计) */
     reclen = (19u + nl + 1u + 7u) & ~7u;
-    if (reclen > len)
-        return -22;                    /* 单项都容不下(POSIX:EINVAL) */
+    if (reclen > len) {
+        r = -22;
+        goto out;
+    }
     for (i = 0; i < sizeof(de); i++)
         ((char *)&de)[i] = 0;      /* 零填:name 收 NUL、尾垫干净(busybox 消费面) */
-    de.ino = f->dircur + 1;
+    de.ino = snapshot.dircur + 1;
     de.off = r;
     de.reclen = (u16)reclen;
     de.type = (u8)kname[0];
@@ -1082,8 +1321,15 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
         de.name[i] = kname[1 + i];
     for (i = 0; i < reclen; i++)
         ubuf[i] = ((const char *)&de)[i];   /* 存 UB:syscall 层已 access_ok */
-    f->dircur = (u32)r;                /* 兑付下一游标 */
-    return (long)reclen;
+    d = rt_spin_lock(&p->fd_lock);
+    if (p->fds[fd].generation == snapshot.generation &&
+        p->fds[fd].file == file && !p->fds[fd].reserved)
+        p->fds[fd].dircur = (u32)r;
+    rt_spin_unlock(&p->fd_lock, d);
+    r = reclen;
+out:
+    rt_fd_put(file);
+    return r;
 }
 
 /* newfstatat:mode<<32|size(status 面;busybox ls 分类面) */
@@ -1121,32 +1367,39 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
     return 0;
 }
 
-/* dup3:DUP 消息+conn 引用(=fork 单槽同款双侧镜像) */
 long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd)
 {
-    struct rt_fdreq req;
-    struct rt_fd *f;
+    struct rt_open_file *replaced = NULL;
+    struct rt_fd *old, *target;
+    long status = -9;
+    u64 d, generation;
 
-    if (!fd_slot_ok(p, oldfd))
-        return -9;
-    if (newfd < 0 || (u32)newfd >= RT_FD_MAX)
-        return -9;
-    if (newfd == oldfd)
-        return newfd;
-    if (p->fds[newfd].used)
-        rt_fd_close(p, newfd);         /* POSIX:隐式关闭先 */
-    f = &p->fds[oldfd];
-    if (rt_msg_conn_ref(f->coid) != 0)
-        return -12;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_DUP;
-    req.ocb = f->ocb;
-    if (rt_msg_send(f->coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS) < 0) {
-        rt_msg_conn_detach(f->coid);
-        return -12;
+    if (!p || !fd_valid(newfd))
+        return status;
+    d = rt_spin_lock(&p->fd_lock);
+    old = fd_lookup(p, oldfd);
+    target = &p->fds[newfd];
+    if (!old)
+        goto out;
+    if (newfd == oldfd) {
+        status = newfd;
+        goto out;
     }
-    p->fds[newfd] = *f;
-    return newfd;
+    if (target->file && target->reserved) {
+        status = -16;             /* a concurrent open owns this number */
+        goto out;
+    }
+    generation = target->generation + 1;
+    replaced = target->file;
+    rt_open_file_get(old->file);
+    *target = *old;
+    target->generation = generation;
+    status = newfd;
+out:
+    rt_spin_unlock(&p->fd_lock, rt_daif_save());
+    rt_open_file_put(replaced);
+    rt_daif_load(d);
+    return status;
 }
 
 /* ---- 站64:内核侧直写(崩溃取证面) ----
