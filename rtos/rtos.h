@@ -289,6 +289,7 @@ extern char rt_shell_ustack[16384];    /* 站28:壳用户栈(.user 段) */
 #define RT_FDOP_UDP_SEND 19u
 #define RT_FDOP_UDP_RECV 20u
 #define RT_UDP_OCB      0x10000u
+#define RT_UDP_SEND_LOCAL (1u << 16)
 
 /* 站43:阻塞对象归属(查询任务阻塞原语信息)。
  * 语义=最近一次阻塞原语(醒后不清=ps 排障语义:"卡在哪")。 */

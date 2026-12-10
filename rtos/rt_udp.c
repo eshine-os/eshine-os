@@ -15,6 +15,7 @@
 #define IPV4_HEADER 20u
 #define UDP_HEADER 8u
 #define UDP_SOCKETS 4u
+#define UDP_RX_RING 8u
 #define UDP_WIRE_SIZE (IPV4_HEADER + UDP_HEADER)
 #define UDP_NO_RX (-ES_EAGAIN)
 
@@ -28,17 +29,24 @@ static struct net_ring tx, rx;
 static u8 tx_buffer[NET_HEADER + NET_FRAME];
 static u8 rx_buffer[VRING_NUM][NET_HEADER + NET_FRAME];
 static u16 rx_used;
+static bool net_up;
 static const u8 self_mac[6] = {0x52, 0x55, 0x0a, 0, 1, 0x58};
 static const u8 peer_mac[6] = {0x52, 0x55, 0x0a, 0, 2, 0x58};
 static const u8 self_ip[4] = {10, 0, 0, 1};
 static const u8 peer_ip[4] = {10, 0, 0, 2};
 
+struct udp_rx_slot {
+    u16 bytes;
+    struct rt_udp_packet packet;
+};
+
 struct udp_socket {
     u32 refs;
     u16 port;
-    u16 bytes;
-    bool pending;
-    struct rt_udp_packet packet;
+    u16 rx_head;
+    u16 rx_tail;
+    u16 rx_count;
+    struct udp_rx_slot rx_ring[UDP_RX_RING];
 };
 
 static struct udp_socket sockets[UDP_SOCKETS];
@@ -194,10 +202,28 @@ static struct udp_socket *socket_at_port(u16 port)
     return NULL;
 }
 
+static void enqueue_rx(struct udp_socket *socket, const u8 src_ip[4],
+                       u16 src_port, const u8 *data, u16 len)
+{
+    struct udp_rx_slot *slot;
+
+    /* A full ring retains its queued datagrams. */
+    if (!socket || socket->rx_count == UDP_RX_RING)
+        return;
+    slot = &socket->rx_ring[socket->rx_tail];
+    fd_zero(slot, sizeof(*slot));
+    slot->packet.addr.family = 2;
+    put16(slot->packet.addr.port, src_port);
+    copy_bytes(slot->packet.addr.ip, src_ip, 4);
+    slot->bytes = len;
+    copy_bytes(slot->packet.data, data, len);
+    socket->rx_tail = (u16)((socket->rx_tail + 1u) % UDP_RX_RING);
+    socket->rx_count++;
+}
+
 static void receive_udp(const u8 *ip, u32 len)
 {
     const u8 *udp = ip + IPV4_HEADER;
-    struct udp_socket *socket;
     u16 ip_len, udp_len;
 
     if (len < UDP_WIRE_SIZE || ip[0] != 0x45 || ip[9] != 17 ||
@@ -214,21 +240,17 @@ static void receive_udp(const u8 *ip, u32 len)
         return;
     if (!get16(udp + 2))
         return;
-    socket = socket_at_port(get16(udp + 2));
-    if (!socket || socket->pending)
-        return;
-    fd_zero(&socket->packet, sizeof(socket->packet));
-    socket->packet.addr.family = 2;
-    copy_bytes(socket->packet.addr.port, udp, 2);
-    copy_bytes(socket->packet.addr.ip, peer_ip, 4);
-    socket->bytes = udp_len - UDP_HEADER;
-    copy_bytes(socket->packet.data, udp + UDP_HEADER, socket->bytes);
-    socket->pending = true;
+    enqueue_rx(socket_at_port(get16(udp + 2)), peer_ip, get16(udp),
+               udp + UDP_HEADER, (u16)(udp_len - UDP_HEADER));
 }
 
 static void net_poll(void)
 {
-    u16 pending = (u16)(rx.used.idx - rx_used);
+    u16 pending;
+
+    if (!net_up)
+        return;
+    pending = (u16)(rx.used.idx - rx_used);
 
     if (pending > VRING_NUM)
         return;
@@ -298,10 +320,8 @@ static int socket_open(void)
 {
     for (u32 i = 0; i < UDP_SOCKETS; ++i) {
         if (!sockets[i].refs) {
-            int ret = socket_count() ? 0 : net_open();
-
-            if (ret < 0)
-                return ret;
+            if (!socket_count())
+                net_up = (net_open() == 0);
             fd_zero(&sockets[i], sizeof(sockets[i]));
             sockets[i].refs = 1;
             return RT_UDP_OCB + (int)i;
@@ -339,29 +359,53 @@ long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply)
         if (socket->port)
             return -ES_EINVAL;
         return bind_port(socket, (u16)req->a) ? 0 : -98; /* EADDRINUSE */
-    case RT_FDOP_UDP_SEND:
-        if (!req->rsv || req->a > RT_FD_DATA)
+    case RT_FDOP_UDP_SEND: {
+        u16 dst_port = (u16)(req->rsv & 0xffffu);
+        bool local = (req->rsv & RT_UDP_SEND_LOCAL) != 0u;
+
+        if (!dst_port || req->a > RT_FD_DATA)
             return -ES_EINVAL;
         if (!socket->port)
             bind_port(socket, 0);
-        return send_udp(socket->port, (u16)req->rsv, req->data, req->a);
-    case RT_FDOP_UDP_RECV:
+        if (local) {
+            net_poll();
+            enqueue_rx(socket_at_port(dst_port), self_ip, socket->port,
+                       (const u8 *)req->data, (u16)req->a);
+            return (long)req->a;
+        }
+        if (!net_up) {
+            int ret = net_open();
+
+            if (ret < 0)
+                return ret;
+            net_up = true;
+        }
+        return send_udp(socket->port, dst_port, req->data, req->a);
+    }
+    case RT_FDOP_UDP_RECV: {
+        struct udp_rx_slot *slot;
+
         net_poll();
-        if (!socket->pending)
+        if (!socket->rx_count)
             return UDP_NO_RX;
-        bytes = req->a < socket->bytes ? req->a : socket->bytes;
-        *reply = socket->packet;
-        socket->pending = false;
+        slot = &socket->rx_ring[socket->rx_head];
+        bytes = req->a < slot->bytes ? req->a : slot->bytes;
+        *reply = slot->packet;
+        socket->rx_head = (u16)((socket->rx_head + 1u) % UDP_RX_RING);
+        socket->rx_count--;
         return bytes;
+    }
     case RT_FDOP_POLL:
         net_poll();
-        return socket->pending;
+        return socket->rx_count ? 1 : 0;
     case RT_FDOP_DUP:
         socket->refs++;
         return 0;
     case RT_FDOP_CLOSE:
-        if (--socket->refs == 0 && !socket_count())
+        if (--socket->refs == 0 && !socket_count() && net_up) {
             net_write(VR_STATUS, 0);
+            net_up = false;
+        }
         return 0;
     default:
         return -95; /* EOPNOTSUPP */

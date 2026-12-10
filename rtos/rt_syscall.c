@@ -2445,14 +2445,15 @@ static long sys_udp_sendto(u64 *frame, struct rt_open_file *file)
     ret = udp_address(&addr, (const void *)FR(4), FR(5));
     if (ret < 0)
         return ret;
-    if (!udp_ip_matches(addr.ip, 2))
+    if (!udp_ip_matches(addr.ip, 2) && !udp_ip_matches(addr.ip, 1))
         return -101; /* ENETUNREACH */
     fd_zero(&req, sizeof(req));
     if (len && (!access_ok(buf, len) || rt_copy_from_user(req.data, buf, len)))
         return -ES_EFAULT;
     req.op = RT_FDOP_UDP_SEND;
     req.a = (u32)len;
-    req.rsv = udp_port(&addr);
+    req.rsv = udp_port(&addr) |
+              (udp_ip_matches(addr.ip, 1) ? RT_UDP_SEND_LOCAL : 0u);
     return rt_fd_udp(file, &req, NULL);
 }
 
