@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Julian Chu
+name: Feature / Hardware Bring-up Idea
+description: Propose a hypervisor/RTOS capability, board bring-up target, or developer-experience improvement.
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What problem or board target should this address?
+      placeholder: e.g. Board HAL abstraction for Raspberry Pi 5 / RK3588, or QEMU 10.2 EL2 alignment fix.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed Design / Notes (optional)
+      description: Any constraints, registers, or verification criteria you have in mind.

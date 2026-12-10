@@ -17,14 +17,16 @@ build() {
                         --build-arg https_proxy="$ESHINE_PROXY"} "$REPO"
 }
 
-run() {
+run_with_net() {
+    local net="$1"
+    shift
     mkdir -p "$ESHINE_WORK/home" "$ESHINE_WORK/tmp"
     # docker run 默认不挂 stdin:make run 的 QEMU 控制台和 shell 都会
     # "能看不能敲"。调用方是 tty 时补 -i/-t;CI/脚本管道保持现状。
     local tty=()
     if [ -t 0 ]; then tty=(-i); fi
     if [ -t 0 ] && [ -t 1 ]; then tty=(-i -t); fi
-    "$ENGINE" run --rm --network "${ESHINE_CONTAINER_NETWORK:-none}" \
+    "$ENGINE" run --rm --network "$net" \
         --user "$(id -u):$(id -g)" \
         ${tty[@]+"${tty[@]}"} \
         -v "$REPO:/src" -v "$ESHINE_WORK:/work" \
@@ -33,18 +35,28 @@ run() {
         -w /src "$IMAGE" "$@"
 }
 
+run() {
+    run_with_net "${ESHINE_CONTAINER_NETWORK:-none}" "$@"
+}
+
+bootstrap_in_container() {
+    run_with_net "${ESHINE_BOOTSTRAP_NETWORK:-bridge}" bash -ec \
+        'scripts/bootstrap.sh --fetch && make -j"$(nproc)" rtos.bin'
+}
+
 case "$cmd" in
     build) build ;;
     make) run make "$@" ;;
     shell) run bash ;;
+    bootstrap) bootstrap_in_container ;;
+    run-lite)
+        run bash -ec 'make -j"$(nproc)" && make run-lite' ;;
     run)
-        # 交互跑 QEMU(make run):.work 从宿主挂载,镜像在容器内启动。
-        # 容器默认 --network none:bootstrap 的网络面(下载 pinned 源)
-        # 必须在宿主侧完成——先补齐工作根再进容器,容器内 make run 的
-        # --check 即过、零网络需求(工作根本来就是挂载进去的)。
-        if ! "$REPO/scripts/bootstrap.sh" --check >/dev/null 2>&1; then
-            echo "== work root incomplete; bootstrap --fetch on the host (the container runs with --network none) ==" >&2
-            "$REPO/scripts/bootstrap.sh" --fetch || exit 1
+        # Check and bootstrap inside the container so hosts without cross-gcc
+        # or Linux build tools never fail; keep QEMU execution offline.
+        if ! run scripts/bootstrap.sh --check >/dev/null 2>&1; then
+            echo "== work root incomplete; fetching & building VM2 Linux artifacts inside container ==" >&2
+            bootstrap_in_container || exit 1
         fi
         run make run ;;
     verify)
@@ -60,14 +72,16 @@ case "$cmd" in
         cat <<EOF
 usage: scripts/container.sh <command>
   build                 build the pinned toolchain image
+  bootstrap             fetch & build Linux 6.6 / musl / busybox inside container
   make [args]           run make inside the container
-  run                   interactive QEMU: make run inside the container
+  run-lite              instant QEMU boot (EL2 + VM0 RTOS + VM1, no Linux download)
+  run                   full QEMU boot (auto-bootstraps VM2 Linux inside container)
   verify [--stop-after=N]  in-container build + verify (preflight-driven)
   selftest              build image, make -B, verify --stop-after=36
   shell                 interactive shell in the container
 environment: ESHINE_CONTAINER_ENGINE (docker/podman), ESHINE_WORK,
   ESHINE_CONTAINER_IMAGE, ESHINE_CONTAINER_NETWORK (default none),
-  ESHINE_PROXY
+  ESHINE_BOOTSTRAP_NETWORK (default bridge), ESHINE_PROXY
 EOF
         ;;
 esac

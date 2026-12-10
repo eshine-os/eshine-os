@@ -83,6 +83,10 @@ run: $(TARGET) rtos.bin guest2.bin
 	fi
 	./scripts/run_qemu.sh
 
+# Fast boot without fetching/building Linux 6.6 (EL2 Hypervisor + VM0 RTOS + VM1).
+run-lite: $(TARGET) rtos.bin guest2.bin
+	./scripts/run_qemu.sh
+
 # Fixture-based gate suite: each gate runs in its own fresh QEMU (or a
 # scenario fixture for stateful families). Stable IDs keep the historical
 # 1..183 namespace; RETIRED gates are listed, never renumbered.

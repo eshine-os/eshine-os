@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Julian Chu
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Q&A / Architecture / 架构交流)
+    url: https://github.com/eshine-os/eshine-os/discussions
+    about: Ask questions, discuss EL2/RTOS design, or share ideas (EN / 中文).
+  - name: Gitee Issues (国内镜像反馈入口)
+    url: https://gitee.com/eshine-os/eshine-os/issues
+    about: Report issues or discuss in Chinese via the Gitee mirror.
