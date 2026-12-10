@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Julian Chu
+name: Bug Report
+description: Report a build failure, QEMU boot problem, or runtime/gate regression.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear summary of the problem and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (Host OS, QEMU version, Docker or Native)
+      placeholder: e.g. Ubuntu 24.04, QEMU 8.2.2, Docker
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps & Command
+      placeholder: |
+        1. scripts/container.sh build
+        2. scripts/container.sh run-lite
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Serial / Terminal Output
+      render: shell

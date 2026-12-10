@@ -7,16 +7,21 @@ Real semantics:
   Model: <model>            primary model, if any (one line)
   Assisted-by: <model>      additional model that actually contributed
   Reviewed-by: <reviewer>   only after a real review; requires Review-Ref
+                            (optional on --external-pr)
   Review-Ref: website:documents/docs/reviews/<file>.md (or legacy docs/reviews/<file>.md)
-  Signed-off-by: Julian Chu <rootuliux@gmail.com>   mandatory, last line
+  Signed-off-by: Name <email@domain>   mandatory DCO sign-off, last line
 
 The legacy uniform four-line AI block is rejected on new commits. Set
 ALLOW_HISTORICAL_TRAILERS=1 for history rewrites/cherry-picks.
 Set ALLOW_NO_MODEL=1 for a genuinely human-only commit.
+Pass --external-pr (or ALLOW_EXTERNAL_PR=1) for external pull requests.
+Pass --strict-maintainer (or ESHINE_STRICT_MAINTAINER=1) to enforce the
+maintainer's own Signed-off-by identity.
 
 Usage:
   scripts/check-commit-msg.py --file .git/COMMIT_EDITMSG
   scripts/check-commit-msg.py --range BASE..HEAD
+  scripts/check-commit-msg.py --external-pr --range BASE..HEAD
 """
 import argparse
 import os
@@ -27,6 +32,7 @@ from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGN = 'Signed-off-by: Julian Chu <rootuliux@gmail.com>'
+DCO_IDENTITY_RE = re.compile(r'^[^<>]+ <[^<>@ ]+@[^<> ]+\.[^<> ]+>$')
 SUBJECT_RE = re.compile(r'^[a-z][a-z0-9._+/-]*: .+$')
 TRAILER_RE = re.compile(r'^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.+)$')
 REVIEW_REF_RE = re.compile(r'^docs/reviews/[A-Za-z0-9._/-]+\.md$')
@@ -147,7 +153,8 @@ def check_review_ref(ref, commit=None, *, staged=False):
     return None
 
 
-def validate(message, commit=None, *, staged=False):
+def validate(message, commit=None, *, staged=False,
+             external_pr=False, strict_maintainer=False):
     errors = []
     if not message.isascii():
         errors.append('message must be ASCII only')
@@ -192,11 +199,15 @@ def validate(message, commit=None, *, staged=False):
 
     if counts.get('Signed-off-by', 0) != 1:
         errors.append('exactly one Signed-off-by is required')
-    if trailers and trailers[-1] != ('Signed-off-by', SIGN.split(': ', 1)[1]):
+    if trailers and trailers[-1][0] != 'Signed-off-by':
         errors.append('Signed-off-by must be the final trailer line')
-    if 'Signed-off-by' in values and values['Signed-off-by'][0] != \
-            SIGN.split(': ', 1)[1]:
-        errors.append('Signed-off-by must be: ' + SIGN)
+    if 'Signed-off-by' in values:
+        sob = values['Signed-off-by'][0]
+        if strict_maintainer:
+            if sob != SIGN.split(': ', 1)[1]:
+                errors.append('Signed-off-by must be: ' + SIGN)
+        elif not DCO_IDENTITY_RE.match(sob):
+            errors.append('Signed-off-by must be "Name <email@domain>": ' + sob)
 
     if counts.get('Model', 0) > 1:
         errors.append('at most one Model trailer')
@@ -204,7 +215,7 @@ def validate(message, commit=None, *, staged=False):
         errors.append('at most one Review-Ref trailer')
 
     historical = bool(os.environ.get('ALLOW_HISTORICAL_TRAILERS'))
-    if not os.environ.get('ALLOW_NO_MODEL') and not historical:
+    if not os.environ.get('ALLOW_NO_MODEL') and not historical and not external_pr:
         if counts.get('Model', 0) != 1:
             errors.append('exactly one Model trailer is required '
                           '(set ALLOW_NO_MODEL=1 for a human-only commit)')
@@ -233,9 +244,9 @@ def validate(message, commit=None, *, staged=False):
                               'use Assisted-by for models')
 
     if counts.get('Reviewed-by', 0) and not historical:
-        if counts.get('Review-Ref', 0) != 1:
+        if not external_pr and counts.get('Review-Ref', 0) != 1:
             errors.append('Reviewed-by requires exactly one Review-Ref')
-        else:
+        elif counts.get('Review-Ref', 0) == 1:
             err = check_review_ref(values['Review-Ref'][0], commit, staged=staged)
             if err:
                 errors.append(err)
@@ -260,7 +271,16 @@ def main():
     ap.add_argument('--message-stdin', action='store_true')
     ap.add_argument('--staged', action='store_true',
                     help='read review evidence from the Git index')
+    ap.add_argument('--external-pr', action='store_true',
+                    help='allow external PRs without Model/Review-Ref trailers')
+    ap.add_argument('--strict-maintainer', action='store_true',
+                    help='require the maintainer Signed-off-by identity')
     args = ap.parse_args()
+
+    external_pr = args.external_pr or bool(os.environ.get('ALLOW_EXTERNAL_PR'))
+    strict_maintainer = args.strict_maintainer or bool(
+        os.environ.get('ESHINE_STRICT_MAINTAINER')
+    )
 
     if args.range:
         r = subprocess.run(['git', '-C', REPO, 'rev-list', '--no-merges',
@@ -272,7 +292,8 @@ def main():
             msg = subprocess.run(['git', '-C', REPO, 'show', '-s',
                                   '--format=%B', sha],
                                  capture_output=True, text=True).stdout
-            errs = validate(msg, commit=sha)
+            errs = validate(msg, commit=sha, external_pr=external_pr,
+                            strict_maintainer=strict_maintainer)
             if errs:
                 bad += 1
                 print('%s: %s' % (sha[:7], '; '.join(errs)),
@@ -295,16 +316,17 @@ def main():
     # Strip git comment lines in commit-editmsg files.
     msg = '\n'.join(line for line in msg.split('\n')
                     if not line.startswith('#'))
-    errs = validate(msg, staged=args.staged)
+    errs = validate(msg, staged=args.staged, external_pr=external_pr,
+                    strict_maintainer=strict_maintainer)
     if errs:
         for e in errs:
             print('commit-msg: ' + e, file=sys.stderr)
         print('\nExpected trailer block (real semantics):\n'
-              'Model: <primary model>\n'
+              'Model: <primary model>      # maintainer/AI commits\n'
               'Assisted-by: <model>        # only if actually involved\n'
               'Reviewed-by: <reviewer>     # only after a real review\n'
               'Review-Ref: website:documents/docs/reviews/<file>.md\n'
-              'Signed-off-by: Julian Chu <rootuliux@gmail.com>',
+              'Signed-off-by: Your Name <you@domain.com>',
               file=sys.stderr)
         return 1
     return 0

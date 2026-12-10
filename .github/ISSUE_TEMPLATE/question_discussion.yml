@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Julian Chu
+name: Question / Discussion (问题咨询与技术交流)
+description: Ask anything about EL2 hypervisor, VM0 RTOS, QEMU setup, or architecture (EN / 中文).
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Welcome! Feel free to write in **English or Chinese (中英文均可)**.
+        欢迎提问：无论是构建报错、ARM64 EL2/Stage-2 实现细节，还是使用建议，都可以直接在这里交流。
+  - type: textarea
+    id: question
+    attributes:
+      label: Question or Topic / 问题或想讨论的主题
+      description: What are you trying to understand, build, or explore?
+      placeholder: e.g. How does EL2 switch Stage-2 context between VM0 and VM2?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context (optional) / 补充上下文（可选）
+      description: Relevant file path, commit hash, or terminal output if applicable.
