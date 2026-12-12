@@ -3,7 +3,7 @@
 
 # eshine-os
 
-**[Website](https://www.eshine-os.org/)** · **[中文官网](https://www.eshine-os.org/zh/)** · **[Discussions](https://github.com/eshine-os/eshine-os/discussions)** · **[Contributing](CONTRIBUTING.md)** · **[License](LICENSE)** · **[SBOM](3rd/LEDGER.md)**
+**[Website](https://www.eshine-os.org/)** · **[中文官网](https://www.eshine-os.org/zh/)** · **[Blog](https://www.eshine-os.org/blog/)** · **[Discussions](https://github.com/eshine-os/eshine-os/discussions)** · **[Contributing](CONTRIBUTING.md)** · **[License](LICENSE)** · **[SBOM](3rd/LEDGER.md)**
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 [![Gates: 181/181 Green](https://img.shields.io/badge/Gates-181%2F181%20Green%20(0%20Quarantined)-1D6838.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
@@ -14,27 +14,25 @@
 **Open-source ARM64 Type-1 hypervisor and from-scratch SMP RTOS** — running a safety RTOS (`VM0`) and upstream Linux 6.6 (`VM2`) on one machine with a 4-core EL2 Stage-1 MMU, hardware Stage-2 isolation, **Write-XOR-Execute (`W^X` — no page both writable & executable)**, private cross-VM virtio-net UDP, and **181/181** green QEMU gates (**0** quarantined).
 
 > 底层之光，守护生命 · The light beneath, guarding life.
+>
+> **Reading on mobile?** Browse the [Engineering Blog](https://www.eshine-os.org/blog/), join [GitHub Discussions](https://github.com/eshine-os/eshine-os/discussions), or **Star / Watch → Releases only** to follow Raspberry Pi 5 / RK3588 hardware bring-up.
 
-| **181 / 181 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **27.0K LOC** |
+| **181 / 181 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **27.3K LOC** |
 |---|---|---|---|
 | 0 quarantined (`+4` heavy release gates) | 4-core `W^X` (`RO+X` / `RW+XN`), `.ex_table`, `xvmacl` | Private `vmnet` UDP + identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · 100% SPDX Apache-2.0 |
 
 ## Live QEMU Demos
 
-### 1. Fault Isolation & Cross-VM UDP (`Gates 184, 186, 187`)
-![eshine-os fault isolation and cross-VM UDP demo](https://www.eshine-os.org/assets/demo-isolation.v1.gif)
-
-*`vmnet on` links `VM0` RTOS and `VM2` Linux 6.6 over private virtio-net UDP → `xvmacl 1 off` traps revoked `VM1` (`FAR=0x41200008`) to `VM_DEAD` and `vmkill 2` tears down `VM2` while `VM0` stays `VM_RUNNING` and passes `secprobe`.*
-
-### 2. Dual-World Boot (`VM0` RTOS + `VM2` Linux 6.6)
-![eshine-os dual-world boot demo](https://www.eshine-os.org/assets/demo-boot.v2.gif)
+### 1. Dual-World Boot (`VM0` RTOS + `VM2` Linux 6.6)
+![eshine-os dual-world boot demo](https://www.eshine-os.org/assets/demo-boot.v3.gif)
 
 *EL2 SMP boot → `VM0` RTOS running `/bin/hello` & BusyBox `bsh` → `VM2` Linux 6.6 running the exact same static musl `/bin/hello` → `vmls` shows both `VM_RUNNING`.*
 
-### 3. Hardware Isolation, EL2 MMU & `W^X` Memory Protection (`Gates 184–186`)
-![eshine-os hardware isolation and W^X demo](https://www.eshine-os.org/assets/demo-security.v1.gif)
+### 2. Hardware Isolation, EL2 MMU & `W^X` Memory Protection (`Gates 184–186`)
+![eshine-os hardware isolation and W^X demo](https://www.eshine-os.org/assets/demo-security.v2.gif)
 
 *`el2mmu` 4-core L3 `W^X` (`RO+X` code / `RW+XN` data) → `xvmacl 1 off` traps revoked `VM1` to `VM_DEAD` while `VM0` keeps running → `rtos> secprobe` verifies `access_ok`, `.ex_table`, and Stage-1 `W^X`/TLBI.*
+- **Cross-VM Networking (`Gate 187`):** `vmnet on` links `VM0` RTOS and `VM2` Linux 6.6 over private virtio-net UDP (`AF_INET` round-trip verified across socket close).
 
 ## System Architecture
 
@@ -49,6 +47,14 @@
 
 > **Honest boundary:** ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are architectural design targets; formal third-party certification has not started.
 
+## How eshine-os Compares
+
+| Project | Architecture & TCB | Built-in SMP RTOS | License | Where `eshine-os` Fits |
+|---|---|---|---|---|
+| **Xen / KVM** | General-purpose / cloud / auto hypervisors (millions of LOC, Dom0/Linux host) | No | GPLv2 | **6.7K LOC** EL2 hypervisor with no host OS — small enough for one engineer to audit end-to-end |
+| **Jailhouse / Bao** | Static-partitioning embedded Type-1 hypervisors in lightweight C | No (bring your own guest) | GPLv2 / Apache-2.0 | Ships an integrated, from-scratch **2-vCPU SMP RTOS (`VM0`)** + shared musl userland beside Linux 6.6 |
+| **seL4** | Formally verified microkernel (steep proof/framework curve) | Requires userland OS stack | GPLv2 / BSD | Clean-room C/ASM + **181/181 replayable QEMU gates** runnable in 60s via Docker, under **Apache-2.0** |
+
 ## Hardware Defense-in-Depth (`EL0 → EL1 → EL2`)
 
 ![ARM64 hardware defense-in-depth](https://www.eshine-os.org/assets/security-layers.v2.png)
@@ -56,6 +62,8 @@
 ## Replayable Verification & Codebase Footprint
 
 ![eshine-os 180/180 verification matrix and 25.7K LOC breakdown](https://www.eshine-os.org/assets/verification-matrix.v1.png)
+
+*Figure shows the `180/180` baseline snapshot (`25.7K LOC`); `27.04-dev` mainline now runs **181/181** active green gates (**0** quarantined, including Gate 187 cross-VM UDP) across **27.3K LOC**.*
 
 ## Quick Start
 
@@ -82,6 +90,22 @@ scripts/container.sh run
 
 - `make verify` runs all **181** active green gates; `make verify-heavy` runs the **4** Yocto/Docker release gates; `scripts/bootstrap.sh --adopt` reuses offline `.work/` artifacts.
 
+## 5-Minute Code Reading Map
+
+Want to inspect the core mechanism without cloning a multi-million-line repo? Start with these 9 files (`master`, `27.04-dev`):
+
+| File | LOC | What It Teaches |
+|---|---:|---|
+| [hypervisor/arch/arm64/start.S](hypervisor/arch/arm64/start.S) | 73 | EL2 boot entry & secondary CPU startup guard |
+| [hypervisor/arch/arm64/mm/el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c) | 223 | 4-core EL2 Stage-1 L3 `W^X` (`RO+X` / `RW+XN`) MMU setup |
+| [hypervisor/arch/arm64/mm/stage2.c](hypervisor/arch/arm64/mm/stage2.c) | 110 | Per-VM Stage-2 page tables (`SH=IS`, `AF=1`) & `tlbi ipas2e1is` revocation |
+| [hypervisor/kernel/exceptions.c](hypervisor/kernel/exceptions.c) | 517 | EL2 synchronous trap decode, HVC dispatch & host IRQ handling |
+| [hypervisor/kernel/vm.c](hypervisor/kernel/vm.c) | 1,414 | VM lifecycle state machine & fail-closed `xvmacl` table |
+| [hypervisor/drivers/vgic.c](hypervisor/drivers/vgic.c) | 410 | Virtual GICv3 distributor/redistributor & LR injection |
+| [rtos/rt_main.c](rtos/rt_main.c) | 373 | VM0 RTOS bring-up & device self-check chain |
+| [rtos/rt_sched.c](rtos/rt_sched.c) | 504 | 2-vCPU SMP 32-priority bitmap scheduler & cross-CPU SGI wakeups |
+| [rtos/rt_as.c](rtos/rt_as.c) | 921 | Per-process Stage-1 address spaces, ASID bitmap & `W^X` isolation |
+
 ## Honest Scope & Boundaries
 
 | Area | Verified Today | Next Step |
@@ -101,6 +125,6 @@ Questions, architecture discussions, bug reports, and pull requests (English or 
 
 ## Repository, Releases & AI-Pair Discipline
 
-- **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,337 LOC) · [rtos/](rtos/) (VM0 · 17,593 LOC) · [guest/](guest/) (ABI & VM1 · 1,139 LOC) · [common/](common/) (shared log · 617 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
+- **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,675 LOC) · [rtos/](rtos/) (VM0 · 18,935 LOC) · [guest/](guest/) (ABI & VM1 · 1,112 LOC) · [common/](common/) (shared log · 617 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
 - **AI-Pair Engineering:** Initiated by **Julian Chu**; built with cross-family T3 reviews (`Gemini 4 Neon` ↔ `Codex / GPT-6.2`) alongside `Claude Code`, `GLM-5.3`, and `DeepSeek V4.1` — where replayable QEMU gates judge truth and CI enforces real `Model:` attribution ([check-commit-msg.py](scripts/check-commit-msg.py), [ci.yml](.github/workflows/ci.yml)).
 - **Releases & Mirrors:** `27.04-dev` mainline · **`v26.10`** (`2026-10-21`, [VERSION](VERSION)) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee](https://gitee.com/eshine-os/eshine-os) · **Apache-2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md)).
