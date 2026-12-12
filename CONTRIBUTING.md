@@ -35,12 +35,12 @@ make verify-fast      # Build + run smoke gates (1..18)
 ## Pull Request Guidelines
 
 1. **Keep commits clean and verifiable:**
-   - Subject line: `<subsystem>: concise summary` (ASCII, <= 72 bytes, no trailing period), e.g. `hypervisor: validate gdump length bound`.
-   - Include a standard DCO sign-off on the last line:
+   - Include a standard DCO sign-off (use `git commit -s`):
      ```text
      Signed-off-by: Your Name <you@domain.com>
      ```
-   - Human contributors do **not** need a `Model:` trailer (CI runs `scripts/check-commit-msg.py --external-pr` on pull requests).
+   - Recommended subject format: `<subsystem>: concise summary`, e.g. `hypervisor: validate gdump length bound`.
+   - External contributors do **not** need `Model:` or `Review-Ref:` trailers (these are enforced on maintainer commits only; external PRs and merged contributor commits only require a valid `Signed-off-by:` DCO line).
 2. **SPDX & Clean-Room Licensing:**
    - Every new file must include `SPDX-License-Identifier: Apache-2.0` and `Copyright (c) <year> <author>`.
    - Cite only public hardware and protocol specifications (ARM ARM, GICv3, OASIS VirtIO, POSIX, Linux ABI).

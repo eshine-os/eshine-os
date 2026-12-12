@@ -31,7 +31,9 @@ import sys
 from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIGN = 'Signed-off-by: Julian Chu <rootuliux@gmail.com>'
+MAINTAINER_SOB = 'Julian Chu <rootuliux@gmail.com>'
+MAINTAINER_EMAIL = 'rootuliux@gmail.com'
+SIGN = 'Signed-off-by: ' + MAINTAINER_SOB
 DCO_IDENTITY_RE = re.compile(r'^[^<>]+ <[^<>@ ]+@[^<> ]+\.[^<> ]+>$')
 SUBJECT_RE = re.compile(r'^[a-z][a-z0-9._+/-]*: .+$')
 TRAILER_RE = re.compile(r'^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.+)$')
@@ -153,23 +155,75 @@ def check_review_ref(ref, commit=None, *, staged=False):
     return None
 
 
+def is_external_commit(values, commit, *, strict_maintainer):
+    """Return True when the commit belongs to an external contributor."""
+    if strict_maintainer:
+        return False
+    sobs = values.get('Signed-off-by', [])
+    if sobs and any(sob != MAINTAINER_SOB for sob in sobs):
+        return True
+    if commit is not None:
+        r = subprocess.run(
+            ['git', '-C', REPO, 'show', '-s', '--format=%ae', commit],
+            capture_output=True, text=True,
+        )
+        author_email = r.stdout.strip().lower()
+        if author_email and author_email != MAINTAINER_EMAIL and \
+                MAINTAINER_SOB not in sobs:
+            return True
+    return False
+
+
 def validate(message, commit=None, *, staged=False,
              external_pr=False, strict_maintainer=False):
-    errors = []
-    if not message.isascii():
-        errors.append('message must be ASCII only')
     text = message.replace('\r\n', '\n').rstrip('\n')
     lines = text.split('\n')
     if not lines or not lines[0].strip():
         return ['empty subject']
     subject = lines[0]
+    trailer_errors = []
+    body, trailers = parse_trailers(lines, trailer_errors)
+
+    counts = {}
+    values = {}
+    for key, value in trailers:
+        counts[key] = counts.get(key, 0) + 1
+        values.setdefault(key, []).append(value)
+
+    relaxed = (not strict_maintainer) and (
+        external_pr or is_external_commit(
+            values, commit, strict_maintainer=strict_maintainer
+        )
+    )
+
+    errors = []
+    if relaxed:
+        sobs = values.get('Signed-off-by', [])
+        if not sobs:
+            errors.append(
+                'missing DCO sign-off (run "git commit --amend -s" or add '
+                '"Signed-off-by: Your Name <you@domain.com>")'
+            )
+        for sob in sobs:
+            if sob.strip().lower() in BANNED_VALUES:
+                errors.append('empty/placeholder value for Signed-off-by')
+            elif 'example.com' in sob:
+                errors.append('example.com address is not a real identity')
+            elif not DCO_IDENTITY_RE.match(sob):
+                errors.append(
+                    'Signed-off-by must be "Name <email@domain>": ' + sob
+                )
+        return errors
+
+    if not message.isascii():
+        errors.append('message must be ASCII only')
     if len(subject.encode()) > 72:
         errors.append('subject exceeds 72 bytes')
     if not SUBJECT_RE.match(subject):
         errors.append('subject must be "subsystem: summary"')
     if subject.rstrip().endswith('.'):
         errors.append('subject must not end with a period')
-    body, trailers = parse_trailers(lines, errors)
+    errors.extend(trailer_errors)
 
     # A trailer-looking attribution line buried in the body is almost always
     # a copied legacy block; reject it so attribution stays in the trailer
@@ -184,14 +238,10 @@ def validate(message, commit=None, *, staged=False,
                           + m.group(1))
             break
 
-    counts = {}
-    values = {}
     for key, value in trailers:
         if key not in ALLOWED_KEYS:
             errors.append('unknown trailer key: ' + key)
             continue
-        counts[key] = counts.get(key, 0) + 1
-        values.setdefault(key, []).append(value)
         if value.strip().lower() in BANNED_VALUES:
             errors.append('empty/placeholder value for ' + key)
         if 'example.com' in value:
@@ -204,7 +254,7 @@ def validate(message, commit=None, *, staged=False,
     if 'Signed-off-by' in values:
         sob = values['Signed-off-by'][0]
         if strict_maintainer:
-            if sob != SIGN.split(': ', 1)[1]:
+            if sob != MAINTAINER_SOB:
                 errors.append('Signed-off-by must be: ' + SIGN)
         elif not DCO_IDENTITY_RE.match(sob):
             errors.append('Signed-off-by must be "Name <email@domain>": ' + sob)
