@@ -102,6 +102,8 @@ void rt_thr_exit(void)
 
     u64 ctid = rt_cur->ctid;
 
+    if (p)
+        rt_robust_exit_walk(p, rt_cur);
     if (p && ctid && rt_put_user_u32((void *)ctid, 0) == 0)
         rt_futex_wake_key(p, ctid, 1);
     rt_task_exit();                 /* noreturn:DEAD+切走 */

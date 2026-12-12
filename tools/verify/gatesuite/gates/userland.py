@@ -593,7 +593,7 @@ def gate_120(ctx):
 def gate_121(ctx):
     s = ctx.s
     p = _line(ctx, "ps")
-    s.expect("blk sem", 120.0, start=p)
+    s.expect("blk msg", 120.0, start=p)
 
 
 @gate(122, NAMES[122], fixture="vm0", timeout_s=1080.0)

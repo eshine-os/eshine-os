@@ -270,11 +270,16 @@ static void ptimer_exit_all(struct rt_proc *p)
 
 /* Fetch the next link before waking a waiter. The walk is best effort
  * because the registered list is in the exiting process's address space. */
-static void robust_exit_walk(struct rt_proc *p)
+void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t)
 {
-    u64 node = p->robust_head;
+    u64 node;
     u32 guard = 0;
 
+    if (!p || !t)
+        return;
+    node = t->robust_head;
+    t->robust_head = 0;
+    t->robust_len = 0;
     while (node && guard++ < 100) {
         u64 next;
 
@@ -307,7 +312,7 @@ static long sys_exit(u64 *frame)
          * rt_cur=死者本人,阻塞往返合法(仅此处调,ISR 无涉) */
         /* 站42:先 robust 链唤醒(锁面)与 posix timer 摘池
          * (tick 回调持 owner 指针)——都先于地址空间拆除。 */
-        robust_exit_walk(p);
+        rt_robust_exit_walk(p, rt_cur);
         ptimer_exit_all(p);
         rt_thr_group_kill(p);             /* cancel task pins before dropping the table */
         rt_fd_close_all(p);
@@ -472,6 +477,8 @@ static long sys_exec_setup(u64 *frame)
         rt_proc_t *p = rt_cur->proc;
         rt_fd_close_exec(p);
         p->brk = p->mmap_next;
+        rt_cur->robust_head = 0;
+        rt_cur->robust_len = 0;
         /* 站40:堆种子=装像末(窗内游标;brk(0)=读,brk(a)=增量
          * hint-mmap——musl mallocng 探测面,qemu-user 实测定谳) */
     }
@@ -1948,27 +1955,46 @@ static long sys_getpgid(u64 *frame)
 
 static long sys_set_robust_list(u64 *frame)
 {
-    struct rt_proc *p = rt_cur->proc;
-
-    if (!p)
+    if (!rt_cur->proc)
         return -ES_EINVAL;
-    p->robust_head = FR(0);
-    p->robust_len = (u32)FR(1);
+    rt_cur->robust_head = FR(0);
+    rt_cur->robust_len = (u32)FR(1);
     return 0;
 }
 
 static long sys_get_robust_list(u64 *frame)
 {
-    struct rt_proc *p = (long)FR(0) <= 0 ? rt_cur->proc
-                                         : rt_proc_lookup((int)FR(0));
+    long who = (long)FR(0);
+    rt_task_t *t = NULL;
     void *uhead = (void *)FR(1), *ulen = (void *)FR(2);
     u64 head;
     u32 len;
 
-    if (!p)
+    if (who <= 0) {
+        t = rt_cur->proc ? rt_cur : NULL;
+    } else {
+        struct rt_proc *p = rt_proc_lookup((int)who);
+
+        if (p) {
+            t = p->leader;
+        } else {
+            unsigned int idx;
+            rt_task_t *cand;
+
+            for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
+                if (cand->state != RT_FREE && cand->state != RT_DEAD &&
+                    cand->state != RT_CREATING && cand->proc &&
+                    cand->tid && cand->tid == (u64)who) {
+                    t = cand;
+                    break;
+                }
+            }
+        }
+    }
+    if (!t)
         return -ES_ESRCH;
-    head = p->robust_head;
-    len = p->robust_len;
+    head = t->robust_head;
+    len = t->robust_len;
     if (!access_ok(uhead, sizeof(head)) || (ulen && !access_ok(ulen, sizeof(len))))
         return -ES_EFAULT;
     if (rt_copy_to_user(uhead, &head, sizeof(head)) ||

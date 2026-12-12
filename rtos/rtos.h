@@ -125,6 +125,8 @@ struct rt_task {
                                     * ——结构尾追加纪律,前部 asm 钉死 */
     struct rt_open_file *fd_pins[2]; /* lookup and optional open/accept result */
     struct rt_mutex *pend_mutex;     /* only while linked on a PI wait queue */
+    u64 robust_head;                 /* per-thread robust futex list (0 = unset) */
+    u32 robust_len;
 };
 typedef struct rt_task rt_task_t;
 _Static_assert(__builtin_offsetof(rt_task_t, usp) == 672, "RT_TASK_USP=672");
@@ -593,8 +595,6 @@ struct rt_proc {
      * posix timer(尾追纪律:前部偏移 asm/帧契约钉死)。 */
     int pgid;                     /* 进程组(leader 自成组 pid;fork 承继) */
     int sid;                      /* 会话(setsid=自成会话) */
-    u64 robust_head;              /* musl pthread robust 链头(0=未注册) */
-    u32 robust_len;
     u64 sig_altsp;                /* 站42:sigaltstack 注册(v0=记档不切栈) */
     u32 sig_altsize;
     u32 sig_retmask;              /* 站42:sigsuspend 还原掩码(sigreturn 兜) */
@@ -858,6 +858,7 @@ void rt_fp_trap_cur(void);   /* 站33:FP 陷阱体(EL0/EL1 共用) */
 long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
                     u64 tls, u64 ctid);
 void rt_thr_exit(void);              /* 线程退场:noreturn 纯任务死 */
+void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t);
 void rt_thr_group_kill(struct rt_proc *p);  /* leader 退场清扫线程群 */
 void rt_fp_trap_cur(void);   /* 站33:FP 陷阱体(EL0/EL1 共用) */
 struct rt_proc *rt_proc_of(rt_task_t *t);  /* 任务->进程(NULL=内核) */

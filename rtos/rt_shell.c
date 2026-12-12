@@ -2025,12 +2025,12 @@ static u64 robust_thr_stack[512];
 
 static void robust_thread_entry(void)
 {
-    /* 自有帧:线程恢复后唯一合法落脚(见 cmd_robustdemo 注)。
-     * 字恒 0=值校验即过入等;leader 死亡→robust 链遍历唤醒。 */
-    long r = sys4(ES_NR_futex, (long)&robust_word, RT_FUTEX_WAIT, 0, 0);
-
-    sys_puts(r >= 0 ? "robust: waiter woke after death ok\n"
-                    : "robust: waiter woke with err ok\n");
+    /* Worker thread acquires the robust lock and exits without unlocking;
+     * rt_thr_exit walks this thread's robust list and wakes the leader. */
+    sleep_ticks(4);
+    robust_node[0] = (u64)&robust_word;
+    robust_word = 1;
+    sys2(ES_NR_set_robust_list, (long)robust_node, 8 * 8);
     sys1(ES_NR_exit, 0);
 }
 
@@ -2039,6 +2039,7 @@ static void cmd_robustdemo(void)
     long pid = sys0(ES_NR_fork), st = 0;
 
     if (pid == (long)RT_FORK_MAGIC) {
+        robust_word = 0;
         long t = sys6(ES_NR_clone,
                       (long)(RT_CLONE_VM | RT_CLONE_THREAD | RT_CLONE_FS |
                              RT_CLONE_FILES | RT_CLONE_SIGHAND |
@@ -2057,13 +2058,11 @@ static void cmd_robustdemo(void)
             sys_puts("robustdemo: clone failed\n");
             sys1(ES_NR_exit, 1);
         }
-        /* leader:先让线程入等(睡 4 tick),再注册链(节点基=锁字,
-         * next 环 0 终)持锁即退(不解锁)——死亡唤醒=链遍历面。 */
-        sleep_ticks(4);
-        robust_node[0] = (u64)&robust_word;
-        robust_word = 1;               /* 持锁记号(等者已入等,值校验已过) */
-        sys2(ES_NR_set_robust_list, (long)robust_node, 8 * 8);
-        sys1(ES_NR_exit, 0);          /* →链遍历→futex_wake(word) */
+        long r = sys4(ES_NR_futex, (long)&robust_word, RT_FUTEX_WAIT, 0, 0);
+
+        sys_puts(r >= 0 ? "robust: waiter woke after death ok\n"
+                        : "robust: waiter woke with err ok\n");
+        sys1(ES_NR_exit, 0);
     }
     if (pid < 0) {
         sys_puts("robustdemo: fork failed\n");

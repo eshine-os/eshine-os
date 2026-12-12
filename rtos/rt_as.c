@@ -398,8 +398,6 @@ int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
                                      * 分区 0,fork 儿全被 max=0 拒,
                                      * 冒烟四脸连炸定谳) */
     p->mpart_pages = 0;             /* 声明页账由 declare 累计 */
-    p->robust_head = 0;             /* 站42:robust 链未注册 */
-    p->robust_len = 0;
     p->leader = leader;
     p->mmap_next = AS_MMAP_BASE;
     as_build_tables(p);
@@ -548,8 +546,6 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     child->pgid = parent->pgid;      /* 站42:进程组承继(POSIX 语义:
                                       * fork 入组;setsid 面另立) */
     child->sid = parent->sid;
-    child->robust_head = 0;          /* 站42:robust 链不承继(Linux 律:
-                                      * 每线程自注册,musl 启动即 set) */
     {
         char ub[8];
 

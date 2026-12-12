@@ -2162,7 +2162,7 @@ def main():
             print("  [120/183] polldemo: ppoll timeout/POLLIN/drain (pipe POLL op)")
             p3 = len(buf)
             s.sendall(b"ps\n")
-            buf = read_until(s, buf, b"blk sem", time.time() + 120, start=p3)
+            buf = read_until(s, buf, b"blk msg", time.time() + 120, start=p3)
             print("  [121/183] ps blk column: wait-source attribution live")
 
             # ---- 站45:APS+MPRT 分区化(CPU/内存双分区调度;

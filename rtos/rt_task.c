@@ -117,6 +117,8 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->pend_qt = NULL;
     __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
     t->pend_mutex = NULL;
+    t->robust_head = 0;
+    t->robust_len = 0;
     t->timed_out = 0;
     t->low_warned = 0;              /* 站23B:守卫一次性旗,复用槽必清 */
     t->ttbr = 0;                    /* 站29:0=内核 PGD;EL0 任务由
