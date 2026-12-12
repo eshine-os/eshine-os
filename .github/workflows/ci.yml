@@ -2,12 +2,12 @@
 # Copyright (c) 2026 Julian Chu
 #
 # Fixture-based CI. Gates run independently (a fresh QEMU per gate, or a
-# scenario fixture for stateful families), so one red gate cannot block
-# the rest. `static` runs the checkout-only checks; `artifacts` builds
-# (and caches) the external Linux/busybox artifacts once per generation;
-# `green` runs every active non-heavy gate in three shards inside the
-# pinned toolchain image; `container` re-runs the boot smoke with no
-# network. Yocto/image gates are local/release only.
+# shared-boot batch for stateless host/vm0 commands), so one red gate cannot
+# block the rest. `static` runs checkout-only checks (trailers, host
+# independence, syntax, registry/ledger tests, SBOM); `artifacts` builds (and
+# caches) external Linux/busybox artifacts once per generation; `green` runs
+# every active non-heavy gate across three weight-balanced offline shards inside
+# the pinned toolchain image. Yocto/image gates are local/release only.
 #
 # Runner pin: ubuntu-24.04. The QEMU shipped by ubuntu-latest
 # (26.04 at the time of writing, qemu-system-arm 10.2.1) takes an EL2
@@ -25,12 +25,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   static:
-    # The boot tier lives in `container` (same script, pinned image,
-    # no network) and green gates 1-18 cover it again; a host-side
-    # smoke job would be a third copy plus an apt-get that repeatedly
-    # stalled 7-15 min on hosted runners (runs 44225068223/
-    # 44226378906/44262298722).  This job only runs the checks that
-    # need nothing but the checkout.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -58,6 +52,19 @@ jobs:
           python3 scripts/check-commit-msg.py $extra_flags --range "$base..HEAD"
       - name: host independence
         run: scripts/check-host-independence.sh
+      - name: shell & python syntax
+        run: |
+          bash -n scripts/*.sh tools/*.sh
+          python3 -m py_compile \
+            tools/verify/*.py \
+            tools/verify/gatesuite/*.py \
+            tools/verify/gatesuite/gates/*.py \
+            tools/verify/tests/*.py \
+            tools/*.py scripts/*.py
+      - name: gate registry & ledger tests
+        run: python3 -m unittest discover -s tools/verify/tests -v
+      - name: SBOM integrity
+        run: python3 tools/sbom-check.py
 
   artifacts:
     # Guest artifacts (Linux Image, 8MiB initramfs, musl busybox) are
@@ -127,7 +134,7 @@ jobs:
           CI_SHARD: ${{ matrix.shard }}/3
         run: |
           mkdir -p "$RUNNER_TEMP/workdir/home" "$RUNNER_TEMP/workdir/tmp"
-          docker run --rm \
+          docker run --rm --network none \
             --user "$(id -u):$(id -g)" \
             -v "$PWD:$PWD" -v "$RUNNER_TEMP/workdir:/workdir" \
             -e ESHINE_WORK="$PWD/.work" -e HOME=/workdir/home \
@@ -144,21 +151,3 @@ jobs:
             .work/logs
             .work/logs/gates-summary.json
           if-no-files-found: warn
-
-  container:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - name: build toolchain image
-        run: docker build -t eshine-build:ci -f docker/Dockerfile.build .
-      - name: prepare work root
-        run: mkdir -p "$RUNNER_TEMP/work/home" "$RUNNER_TEMP/work/tmp"
-      - name: container smoke
-        run: |
-          docker run --rm --network none \
-            --user "$(id -u):$(id -g)" \
-            -v "$PWD:/src" -v "$RUNNER_TEMP/work:/work" \
-            -e ESHINE_WORK=/work -e HOME=/work/home -e TMPDIR=/work/tmp \
-            -w /src eshine-build:ci \
-            bash scripts/ci-smoke.sh

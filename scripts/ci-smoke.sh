@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Julian Chu
 #
-# Local/container smoke: host boot + VM0 boot (gates 1..18), no external
+# Local/container smoke: host boot + EL2 MMU + VM0 boot, no external
 # artifacts.  The full green suite is scripts/ci-gates.sh.
 #
 # Env:
-#   CI_SMOKE_GATES  legacy compatibility: run gates 1..N as PARTIAL-PASS
+#   CI_GATES        optional comma-separated gate IDs or subsystems
 #   CI_NO_BUILD=1   skip the build (caller already built)
 set -euo pipefail
 
@@ -25,8 +25,8 @@ python3 -m py_compile \
     tools/verify/tests/*.py \
     tools/*.py scripts/*.py
 
-if [ -n "${CI_SMOKE_GATES:-}" ]; then
-    python3 tools/verify/gate_suite.py --stop-after "${CI_SMOKE_GATES}"
+if [ -n "${CI_GATES:-}" ]; then
+    python3 tools/verify/gate_suite.py --gates "${CI_GATES}"
 else
     python3 tools/verify/gate_suite.py --suite smoke
 fi

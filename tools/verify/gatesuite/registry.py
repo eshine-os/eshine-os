@@ -2,28 +2,33 @@
 # Copyright (c) 2026 Julian Chu
 """Gate and scenario registry.
 
-IDs are stable documentation anchors.  The historical namespace is
-1..183; retired gates leave gaps and new gates start at 184.
+Gates are identified by stable `<subsystem>.<name>` strings (e.g. `host.mmu`,
+`rtos.boot`, `user.signals`, `net.vm0_vm2_udp`) and registered in logical
+subsystem order.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import re
 import sys
 from typing import Callable
 
 from .model import Gate, GateContext, ScenarioContext
 
-GATE: dict[int, Gate] = {}
-RETIRED: dict[int, str] = {}
-SCENARIO_IDS: dict[str, tuple[int, ...]] = {}
+ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+
+GATE: dict[str, Gate] = {}
+RETIRED: dict[str, str] = {}
+SCENARIO_IDS: dict[str, tuple[str, ...]] = {}
+ORDER: list[str] = []
 
 
 @dataclasses.dataclass
 class ScenarioDef:
     key: str
     fixture: str
-    gate_ids: tuple[int, ...]
+    gate_ids: tuple[str, ...]
     fn: Callable[[ScenarioContext], None]
 
 
@@ -64,13 +69,16 @@ def _steps_fn(steps: tuple[Step, ...]):
     return run
 
 
-def gate(gate_id: int, name: str, *,
+def gate(gate_id: str, name: str, *,
          fixture: str | None = "host",
          suites: tuple[str, ...] = ("green",),
          artifacts: tuple[str, ...] = ("elf",),
          timeout_s: float = 120.0,
          timing: bool = False,
          scenario: str | None = None,
+         batch: str | None = None,
+         isolated: bool = False,
+         weight: int = 0,
          status: str = "active",
          reason: str = "",
          steps: tuple[Step, ...] | None = None,
@@ -78,9 +86,9 @@ def gate(gate_id: int, name: str, *,
     """Register a gate.  Use as a decorator or with steps=/fn=."""
     def register(callable_fn):
         if gate_id in GATE:
-            raise ValueError("duplicate gate id %d" % gate_id)
+            raise ValueError("duplicate gate id %r" % gate_id)
         if gate_id in RETIRED:
-            raise ValueError("gate %d is retired" % gate_id)
+            raise ValueError("gate %r is retired" % gate_id)
         if status == "retired":
             RETIRED[gate_id] = reason
             return callable_fn
@@ -88,8 +96,10 @@ def gate(gate_id: int, name: str, *,
             id=gate_id, name=name, fixture=fixture,
             fn=callable_fn, suites=frozenset(suites),
             artifacts=frozenset(artifacts), timeout_s=timeout_s,
-            timing=timing, scenario=scenario, status=status,
-            reason=reason)
+            timing=timing, scenario=scenario, batch=batch,
+            isolated=isolated, weight=weight,
+            status=status, reason=reason)
+        ORDER.append(gate_id)
         return callable_fn
 
     if steps is not None or fn is not None:
@@ -98,7 +108,7 @@ def gate(gate_id: int, name: str, *,
     return register
 
 
-def scenario(key: str, fixture: str, gate_ids: tuple[int, ...]):
+def scenario(key: str, fixture: str, gate_ids: tuple[str, ...]):
     """Register a stateful scenario fixture."""
     def deco(callable_fn):
         if key in SCENARIOS:
@@ -108,7 +118,7 @@ def scenario(key: str, fixture: str, gate_ids: tuple[int, ...]):
     return deco
 
 
-def scenario_gate(gate_id: int, name: str, key: str, *,
+def scenario_gate(gate_id: str, name: str, key: str, *,
                   suites: tuple[str, ...] = ("green",),
                   timing: bool = False):
     """Register a gate that is executed by scenario `key`."""
@@ -120,24 +130,26 @@ def scenario_gate(gate_id: int, name: str, key: str, *,
 def validate() -> list[str]:
     errors: list[str] = []
     for gid, g in GATE.items():
+        if not ID_RE.match(gid):
+            errors.append("gate %r must match <subsystem>.<name>" % gid)
         if g.scenario is None:
             continue
         sc = SCENARIOS.get(g.scenario)
         if sc is None:
-            errors.append("gate %d references unknown scenario %r"
+            errors.append("gate %r references unknown scenario %r"
                           % (gid, g.scenario))
         elif gid not in sc.gate_ids:
-            errors.append("gate %d missing from scenario %r ids"
+            errors.append("gate %r missing from scenario %r ids"
                           % (gid, g.scenario))
     for key, sc in SCENARIOS.items():
         for gid in sc.gate_ids:
             g = GATE.get(gid)
             if g is None:
                 if gid not in RETIRED:
-                    errors.append("scenario %r references unknown gate %d"
+                    errors.append("scenario %r references unknown gate %r"
                                   % (key, gid))
             elif g.scenario != key:
-                errors.append("gate %d claims scenario %r, scenario says %r"
+                errors.append("gate %r claims scenario %r, scenario says %r"
                               % (gid, g.scenario, key))
     return errors
 
@@ -147,42 +159,45 @@ def load_all() -> None:
     from . import gates  # noqa: F401  (import for side effects)
 
 
-# 共享引导批次（2026-11-18 提速）：同一批 vm0 门共用一个 QEMU 会话，
-# 每门仍有独立 PASS/FAIL；失败的那门在新引导上重试（语义同 --retries）。
-# 只批「跑完回提示符、不改全局态」的普通命令门；会暂停/杀 VM、切控制台
-# 所有者的门保持独立引导。排除表=25(yield 暂停)/26(host 交还控制台)/
-# 122-126(分区与崩溃族)/130(exit)/131(overflow panic)。
-BATCH_EXCLUDE = frozenset({25, 26, 122, 123, 124, 125, 126, 130, 131})
-BATCH_SIZE = 5
-BATCHES: dict[str, tuple[int, ...]] = {}
+BATCH_SIZE = 8
+BATCHES: dict[str, tuple[str, ...]] = {}
 
 
-def _assign_batches(gates: dict[int, Gate]) -> None:
-    cand = [g.id for g in gates.values()
-            if g.status == "active" and g.fixture == "vm0"
-            and g.scenario is None and g.id not in BATCH_EXCLUDE]
+def _assign_batches(gates: dict[str, Gate]) -> None:
     BATCHES.clear()
-    for i in range(0, len(cand), BATCH_SIZE):
-        chunk = tuple(sorted(cand[i:i + BATCH_SIZE]))
-        key = "vm0-%02d" % (i // BATCH_SIZE + 1)
-        BATCHES[key] = chunk
-        for gid in chunk:
-            gates[gid] = dataclasses.replace(gates[gid], batch=key)
+    explicit: dict[str, list[str]] = {}
+    for gid, g in gates.items():
+        if g.batch:
+            explicit.setdefault(g.batch, []).append(gid)
+    for key, gids in explicit.items():
+        BATCHES[key] = tuple(gids)
+
+    for fix in ("host", "vm0"):
+        cand = [gid for gid, g in gates.items()
+                if g.status == "active" and g.fixture == fix
+                and g.scenario is None and g.batch is None
+                and not g.isolated]
+        for i in range(0, len(cand), BATCH_SIZE):
+            chunk = tuple(cand[i:i + BATCH_SIZE])
+            key = "%s-%02d" % (fix, i // BATCH_SIZE + 1)
+            BATCHES[key] = chunk
+            for gid in chunk:
+                gates[gid] = dataclasses.replace(gates[gid], batch=key)
 
 
-def collect() -> dict[int, Gate]:
+def collect() -> dict[str, Gate]:
     load_all()
     errors = validate()
     if errors:
         for e in errors:
             print("registry: " + e, file=sys.stderr)
         raise SystemExit("gate registry invalid")
-    out = dict(sorted(GATE.items()))
+    out = {gid: GATE[gid] for gid in ORDER}
     _assign_batches(out)
     return out
 
 
-def name_of(gate_id: int) -> str:
+def name_of(gate_id: str) -> str:
     g = GATE.get(gate_id)
     if g is not None:
         return g.name

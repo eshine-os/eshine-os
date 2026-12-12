@@ -87,9 +87,8 @@ run: $(TARGET) rtos.bin guest2.bin
 run-lite: $(TARGET) rtos.bin guest2.bin
 	./scripts/run_qemu.sh
 
-# Fixture-based gate suite: each gate runs in its own fresh QEMU (or a
-# scenario fixture for stateful families). Stable IDs keep the historical
-# 1..183 namespace; RETIRED gates are listed, never renumbered.
+# Fixture-based gate suite: gates run in independent QEMU fixtures,
+# shared-boot batches, or stateful scenarios under `<subsystem>.<name>` IDs.
 verify: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite green
 
@@ -103,7 +102,7 @@ verify-all: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite all
 
 # CI smoke tier (GitHub Actions / Gitee Go / local sanity): build + static
-# checks + gates 1..18 (hypervisor boot + VM0 RTOS up). Full green suite =
+# checks + smoke gates (host boot + EL2 MMU + VM0 boot). Full green suite =
 # scripts/ci-gates.sh.
 ci-smoke: $(TARGET) rtos.bin guest2.bin
 	CI_NO_BUILD=1 bash scripts/ci-smoke.sh
@@ -118,7 +117,7 @@ container-build:
 	scripts/container.sh build
 
 container-verify:
-	scripts/container.sh verify --stop-after=36
+	scripts/container.sh verify --suite smoke
 
 guest/main1.o: guest/main.c guest/hvc.h guest/miniuart.h guest/gic.h guest/timer.h guest/virtio.h guest/fdt.h
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<

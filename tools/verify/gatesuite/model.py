@@ -22,7 +22,7 @@ TIMING_SUITE = "timing"
 class Gate:
     """One gate definition; the callable receives a GateContext."""
 
-    id: int
+    id: str
     name: str
     fixture: str | None
     fn: Callable[["GateContext"], None]
@@ -32,7 +32,9 @@ class Gate:
     timing: bool = False
     scenario: str | None = None
     batch: str | None = None      # shared-boot batch key (runner reuses one QEMU)
-    status: str = "active"          # active | retired | quarantined
+    isolated: bool = False        # True = run in its own fresh QEMU boot
+    weight: int = 0               # extra shard-balancing cost weight
+    status: str = "active"        # active | retired | quarantined
     reason: str = ""
 
     def selected_by(self, suite: str) -> bool:
@@ -47,7 +49,7 @@ class Gate:
 
 @dataclasses.dataclass
 class GateResult:
-    gate_id: int
+    gate_id: str
     name: str
     fixture: str
     status: str
@@ -90,7 +92,7 @@ class RunReport:
 
     def summary_line(self, *, allow_skip: bool = True) -> str:
         c = self.counts()
-        red = "[" + ",".join(str(r.gate_id) for r in self.red()) + "]"
+        red = "[" + ",".join(r.gate_id for r in self.red()) + "]"
         kind = "PARTIAL-PASS" if self.partial else "PASS"
         if self.exit_code(allow_skip=allow_skip):
             kind = "FAIL"
@@ -104,8 +106,8 @@ class RunReport:
 class ScenarioFailure(Exception):
     """A selected scenario gate's assertion failed; later steps are SKIP."""
 
-    def __init__(self, gate_id: int, name: str, cause: BaseException):
-        super().__init__("%d: %s" % (gate_id, cause))
+    def __init__(self, gate_id: str, name: str, cause: BaseException):
+        super().__init__("%s: %s" % (gate_id, cause))
         self.gate_id = gate_id
         self.name = name
         self.cause = cause
@@ -132,13 +134,13 @@ class ScenarioContext(GateContext):
     """Scenario context: actions always run, checks emit selected results."""
 
     def __init__(self, session, gate: Gate, fixture_name: str,
-                 selected: set[int], results_out: list[GateResult]):
+                 selected: set[str], results_out: list[GateResult]):
         super().__init__(session, gate, fixture_name)
         self.selected = selected
         self.results = results_out
         self._t0 = time.time()
 
-    def check(self, gate_id: int, name: str, fn: Callable[[], None]):
+    def check(self, gate_id: str, name: str, fn: Callable[[], None]):
         """Run an assertion for gate_id when selected; record PASS."""
         if gate_id not in self.selected:
             return
@@ -154,7 +156,7 @@ class ScenarioContext(GateContext):
         self.results.append(result)
         self._stream(result)
 
-    def emit(self, gate_id: int, name: str):
+    def emit(self, gate_id: str, name: str):
         if gate_id in self.selected:
             result = GateResult(
                 gate_id=gate_id, name=name, fixture=self.fixture_name,
@@ -169,6 +171,6 @@ class ScenarioContext(GateContext):
         print_result(result)
 
 
-def mark_selected(gates: Iterable[Gate], selected: set[int]) -> None:
+def mark_selected(gates: Iterable[Gate], selected: set[str]) -> None:
     """Default selection helper used by gate modules' scenario functions."""
     selected.update(g.id for g in gates)

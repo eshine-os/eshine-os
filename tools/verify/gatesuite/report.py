@@ -13,7 +13,7 @@ def print_result(r: GateResult) -> None:
         suffix += " attempts=%d" % r.attempts
     if r.scenario:
         suffix += " scenario=%s" % r.scenario
-    print("  [%d/183] %s ... %s (%.1fs)%s"
+    print("  [%s] %s ... %s (%.1fs)%s"
           % (r.gate_id, r.name, r.status, r.duration_s, suffix), flush=True)
     if r.status in (FAIL, BLOCKED) and r.detail:
         first = r.detail.splitlines()[0] if r.detail else ""

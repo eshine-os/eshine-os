@@ -5,7 +5,7 @@
 # the repository settings (服务 -> Gitee Go); until then this file has no
 # effect. Same battery as GitHub Actions: build + external artifacts +
 # all active non-heavy gates (scripts/ci-gates.sh, --suite green).
-# The 183-ID gate namespace is stable; heavy Yocto/image gates run
+# Subsystem-named gates are stable; heavy Yocto/image gates run
 # locally/release only.
 version: '1.0'
 name: ci
