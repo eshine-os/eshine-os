@@ -116,14 +116,13 @@ long rt_mq_send(long mqd, u64 val, u32 prio)
             mq_insert(q, val, prio);
             got = 1;
         } else {
-            rt_cur->state = RT_BLOCK;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;   /* 0=无限等 */
             rt_cur->pend_qh = &q->tx_h;
             rt_cur->pend_qt = &q->tx_t;
-            rt_cur->pend_owner = NULL;
+            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
             rt_wq_push(&q->tx_h, &q->tx_t, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         }
         rt_daif_load(d);
         if (got) {
@@ -169,14 +168,13 @@ long rt_mq_receive_user(long mqd, void *uval, u64 ticks)
             q->count--;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->state = RT_BLOCK;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->rx_h;
             rt_cur->pend_qt = &q->rx_t;
-            rt_cur->pend_owner = NULL;
+            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
             rt_wq_push(&q->rx_h, &q->rx_t, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         }
         rt_daif_load(d);
         if (got) {

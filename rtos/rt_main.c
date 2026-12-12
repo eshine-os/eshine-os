@@ -233,7 +233,7 @@ rt_task_t *rt_irq_dispatch(void)
      * 兑付令牌才能 *返回调用者*(否则醒令被吞,state 已被改成 RUN,
      * wake_sleepers/wake_all 从此永久跳过——旧代码全靠僵尸条目碰巧
      * 在队才没必现,即 [41] 闪断的真身);后者醒来直接回调用者,残
-     * 留令牌由各阻塞位点的 rdy_remove 清除,不残留不占位。 */
+     * 留令牌由各阻塞位点的 rt_rdy_leave 清除,不残留不占位。 */
     if (rt_need_switch() || rt_cur->state != RT_RUN) {
         next = rt_pick_ready();
 

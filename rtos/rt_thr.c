@@ -127,15 +127,14 @@ void rt_thr_group_kill(struct rt_proc *p)
         if (t->state == RT_FREE || t->state == RT_DEAD ||
             t->state == RT_CREATING || t == p->leader || t->proc != p)
             continue;
-        if (t->state == RT_READY)
-            rdy_remove(t);
+        rt_rdy_leave(t, RT_BLOCK);
         rt_msg_abandon_task(t);
         rt_fd_abandon_task(t);
         if (t->pend_qh)
             rt_timeout_unpend(t);  /* futex/sem 等待队自摘 */
         t->pend_deadline = 0;
         t->wait_mask = 0;
-        t->state = RT_DEAD;
+        rt_rdy_leave(t, RT_DEAD);
     }
     rt_daif_load(d);
 }

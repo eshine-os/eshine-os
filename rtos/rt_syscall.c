@@ -403,8 +403,7 @@ static long sys_wait4(u64 *frame)
             return 0;
         }
         rt_cur->wait_mask = RT_PROC_BIT;
-        rt_cur->state = RT_BLOCK;
-        rdy_remove(rt_cur);
+        rt_rdy_leave(rt_cur, RT_BLOCK);
         rt_spin_unlock(&proc_wait_lock, d);
         rt_sched();
     }
@@ -1680,30 +1679,9 @@ static rt_task_t *sched_target(long pid, struct rt_proc **pp)
     return p->leader;
 }
 
-/* 优先级落位(站 18 PI 纪律:基准位全树唯一回收点——写 base_prio;
- * 被 boost 中(prio!=base)只动基准,boost 卸载自然归新位;就绪者
- * 摘队重排)。 */
 static void sched_apply_prio(rt_task_t *t, u32 np)
 {
-    u64 d;
-
-    if (np == t->base_prio)
-        return;
-    d = rt_daif_save();
-    if (t->prio == t->base_prio) {  /* 未被 boost:两域齐动 */
-        if (t->state == RT_READY) {
-            rdy_remove(t);
-            t->prio = np;
-            t->base_prio = np;
-            rt_ready_push(t);
-        } else {
-            t->prio = np;
-            t->base_prio = np;
-        }
-    } else {
-        t->base_prio = np;          /* boost 中:基准先行 */
-    }
-    rt_daif_load(d);
+    rt_pi_refresh(t, np);
 }
 
 static long sys_sched_getparam(u64 *frame)
@@ -1889,8 +1867,7 @@ static long sys_rt_sigsuspend(u64 *frame)
             break;
         }
         rt_cur->wait_mask = RT_SIG_BIT;
-        rt_cur->state = RT_BLOCK;
-        rdy_remove(rt_cur);
+        rt_rdy_leave(rt_cur, RT_BLOCK);
         rt_daif_load(d);
         rt_sched();
         rt_cur->wait_mask = 0;        /* sig_wake 清后此处恒 0;防重

@@ -80,7 +80,6 @@ static long rt_futex_wait(struct rt_proc *p, u64 va, u32 expect, u64 ticks)
             rt_daif_load(d);
             return 0;
         }
-        rt_cur->state = RT_BLOCK;
         rt_cur->timed_out = 0;
         rt_cur->sig_intr = 0;           /* 重挂恒自清(kill 只碰 BLOCK) */
         rt_cur->fut_woken = 0;
@@ -89,11 +88,11 @@ static long rt_futex_wait(struct rt_proc *p, u64 va, u32 expect, u64 ticks)
         rt_cur->pend_deadline = deadline;
         rt_cur->pend_qh = &b->head;
         rt_cur->pend_qt = &b->tail;
-        rt_cur->pend_owner = NULL;
+        __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
         rt_cur->fut_proc = p;
         rt_cur->fut_va = va;
         rt_wq_push(&b->head, &b->tail, rt_cur);
-        rdy_remove(rt_cur);
+        rt_rdy_leave(rt_cur, RT_BLOCK);
         rt_daif_load(d);
         rt_sched();
         if (rt_cur->timed_out) {

@@ -132,14 +132,14 @@ static void pi_low(void *arg)
 
     (void)arg;
     rt_mutex_take(&pi_mutex);       /* t=0 即进临界区 */
-    rt_puts("pi: low in CS at prio 9\n");
+    rt_puts_u64("pi: low in CS at prio ", rt_cur->prio, "\n");
     t0 = rt_ticks;
     while (rt_ticks - t0 < 150)
         ;                           /* 临界区忙旋;boost 后反超 mid 完工 */
-    rt_puts("pi: low running at prio 6 (boosted)\n");
+    rt_puts_u64("pi: low running at prio ", rt_cur->prio, " (boosted)\n");
     rt_puts("pi: low done (boosted)\n");
     rt_mutex_give(&pi_mutex);       /* 还继承:low 回 9 */
-    rt_puts("pi: low restored prio 9\n");
+    rt_puts_u64("pi: low restored prio ", rt_cur->prio, "\n");
 }
 
 void rt_demo_pi(void)

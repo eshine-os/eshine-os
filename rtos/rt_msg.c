@@ -373,13 +373,12 @@ static bool msg_wait(rt_sem_t *sem, u64 deadline, u64 *daif)
     if (deadline && (s64)(rt_ticks - deadline) >= 0)
         return false;
     task->wait_src = RT_WSRC_MSG;
-    task->state = RT_BLOCK;
     task->pend_deadline = deadline;
     task->pend_qh = &sem->wq_head;
     task->pend_qt = &sem->wq_tail;
-    task->pend_owner = NULL;
+    __atomic_store_n(&task->pend_owner, NULL, __ATOMIC_RELEASE);
     rt_wq_push(task->pend_qh, task->pend_qt, task);
-    rdy_remove(task);
+    rt_rdy_leave(task, RT_BLOCK);
     rt_spin_unlock(&msg_lock, *daif);
     rt_sched();
     *daif = rt_spin_lock(&msg_lock);
