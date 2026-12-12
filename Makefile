@@ -88,7 +88,7 @@ run-lite: $(TARGET) rtos.bin guest2.bin
 	./scripts/run_qemu.sh
 
 # Fixture-based gate suite: gates run in independent QEMU fixtures,
-# shared-boot batches, or stateful scenarios under `<subsystem>.<name>` IDs.
+# shared-boot batches, or stateful scenarios under `<NN>.<subsystem>.<name>` IDs.
 verify: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite green
 

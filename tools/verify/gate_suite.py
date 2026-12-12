@@ -4,13 +4,13 @@
 """Fixture-based gate suite entry point.
 
 Gates run in independent fixtures (a fresh QEMU per gate, a shared-boot
-batch, or one scenario fixture for stateful families).  Gates are named by
-subsystem (`<subsystem>.<name>`).
+batch, or one scenario fixture for stateful families).  Gates use numbered
+subsystem identifiers (`<NN>.<subsystem>.<name>`).
 
 Examples:
     python3 tools/verify/gate_suite.py --suite smoke
     python3 tools/verify/gate_suite.py --suite green --retries 2
-    python3 tools/verify/gate_suite.py --gates host.mmu,rtos.*,net
+    python3 tools/verify/gate_suite.py --gates 02.host.mmu,1-5,rtos.*,net
     python3 tools/verify/gate_suite.py --list
 """
 

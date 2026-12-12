@@ -21,7 +21,7 @@ def _line(s, text: str) -> int:
     return p
 
 
-@gate("host.boot", "banner, shell prompt, help overview, echo, tick, and vmls validation",
+@gate("01.host.boot", "banner, shell prompt, help overview, echo, tick, and vmls validation",
       fixture="host", suites=("smoke", "green"))
 def gate_host_boot(ctx):
     s = ctx.s
@@ -76,7 +76,7 @@ def gate_host_boot(ctx):
         assert b"Usage: vmls" in out and b"VM table:" not in out
 
 
-@gate("host.mmu", "4-core PSCI online + EL2 Stage-1 MMU W^X L3 split & UART Device+XN",
+@gate("02.host.mmu", "4-core PSCI online + EL2 Stage-1 MMU W^X L3 split & UART Device+XN",
       fixture="host", suites=("smoke", "green"))
 def gate_host_mmu(ctx):
     for core in (b"cpu1", b"cpu2", b"cpu3"):
@@ -155,7 +155,7 @@ def gate_host_mmu(ctx):
     assert ((uart_desc >> 54) & 0x1) == 1, "uart XN must be 1: %#x" % uart_desc
 
 
-@gate("host.log", "host logdemo filter/ratelimit, loglevel, logmods registry, and logdump ring",
+@gate("03.host.log", "host logdemo filter/ratelimit, loglevel, logmods registry, and logdump ring",
       fixture="host", isolated=True)
 def gate_host_log(ctx):
     s = ctx.s
@@ -189,7 +189,7 @@ def gate_host_log(ctx):
     s.expect("logdump: --- ring end ---", 60.0, start=p4)
 
 
-@gate("host.vmtrail", "host vmtrail cpu3/cpu0 filtered queries without cross-CPU leaks",
+@gate("04.host.vmtrail", "host vmtrail cpu3/cpu0 filtered queries without cross-CPU leaks",
       fixture="host")
 def gate_host_vmtrail(ctx):
     s = ctx.s
@@ -204,7 +204,7 @@ def gate_host_vmtrail(ctx):
         raise AssertionError("vmtrail cpu0 filter leaks cpu3 lines")
 
 
-@gate("host.vm_lifecycle_gate", "vmcreate 0 -> CREATED and vmconsole denied before vmrun",
+@gate("05.host.vm_lifecycle_gate", "vmcreate 0 -> CREATED and vmconsole denied before vmrun",
       fixture="host", suites=("smoke", "green"), isolated=True)
 def gate_host_vm_lifecycle_gate(ctx):
     s = ctx.s

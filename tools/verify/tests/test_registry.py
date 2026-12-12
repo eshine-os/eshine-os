@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 from gatesuite import artifacts, registry, selection  # noqa: E402
 from gatesuite.runner import build_groups, shard_groups  # noqa: E402
 
-ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+ID_RE = re.compile(r"^\d{2,}\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 
 class RegistryTest(unittest.TestCase):
@@ -23,9 +23,10 @@ class RegistryTest(unittest.TestCase):
     def test_ids_unique_and_subsystem_format(self):
         gates = registry.collect()
         self.assertGreater(len(gates), 0)
-        for gid, g in gates.items():
+        for idx, (gid, g) in enumerate(gates.items(), 1):
             self.assertEqual(gid, g.id)
             self.assertTrue(ID_RE.match(gid), "bad gate ID %r" % gid)
+            self.assertEqual(int(gid.split(".", 1)[0]), idx)
             self.assertTrue(g.name)
         for gid in registry.RETIRED:
             self.assertNotIn(gid, gates)
@@ -42,7 +43,8 @@ class RegistryTest(unittest.TestCase):
         sel = selection.select(suite="smoke")
         self.assertEqual(
             [g.id for g in sel.gates],
-            ["host.boot", "host.mmu", "host.vm_lifecycle_gate", "rtos.boot"],
+            ["01.host.boot", "02.host.mmu",
+             "05.host.vm_lifecycle_gate", "06.rtos.boot"],
         )
 
     def test_shared_boot_batches(self):
@@ -65,28 +67,44 @@ class RegistryTest(unittest.TestCase):
         groups = build_groups(sel.gates)
 
         seen = []
-        linux_boots = {"vm2.linux_boot", "vm2.multi_world", "net.vm0_vm2_udp"}
+        weights = []
+        linux_boots = {
+            "52.vm2.linux_boot", "53.vm2.multi_world", "54.net.vm0_vm2_udp"
+        }
         for k in range(1, 4):
             sg = shard_groups(groups, k, 3)
             seen.extend(sg)
+            weights.append(sum(item[1] for item in sg))
             gate_ids = {item[3].id for item in sg if item[2] == "gate"}
             self.assertEqual(
                 len(gate_ids & linux_boots), 1,
                 "shard %d/3 must carry exactly 1 Linux boot: %s" % (k, gate_ids))
+        self.assertLessEqual(max(weights) - min(weights), 5,
+                             "shard weights imbalanced: %s" % weights)
         self.assertEqual(sorted(seen, key=lambda x: x[0]), groups)
 
     def test_parse_gate_spec(self):
         all_ids = list(registry.collect().keys())
         matched, unknown = selection.resolve_gate_spec("host", all_ids)
         self.assertEqual(unknown, [])
-        self.assertTrue(all(gid.startswith("host.") for gid in matched))
+        self.assertTrue(all(
+            gid.split(".", 1)[1].startswith("host.") for gid in matched))
         self.assertEqual(len(matched), 5)
 
         matched_wc, unknown_wc = selection.resolve_gate_spec(
             "rtos.*,net.vm0_vm2_udp,no.such_gate", all_ids)
         self.assertEqual(unknown_wc, ["no.such_gate"])
-        self.assertIn("rtos.boot", matched_wc)
-        self.assertIn("net.vm0_vm2_udp", matched_wc)
+        self.assertIn("06.rtos.boot", matched_wc)
+        self.assertIn("54.net.vm0_vm2_udp", matched_wc)
+
+        matched_num, unknown_num = selection.resolve_gate_spec(
+            "02.host.mmu,1,52-54", all_ids)
+        self.assertEqual(unknown_num, [])
+        self.assertEqual(
+            matched_num,
+            ["02.host.mmu", "01.host.boot", "52.vm2.linux_boot",
+             "53.vm2.multi_world", "54.net.vm0_vm2_udp"],
+        )
 
     def test_third_party_ledger(self):
         ledger_path = os.path.join(artifacts.REPO, "3rd/LEDGER.md")

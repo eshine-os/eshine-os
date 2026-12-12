@@ -103,7 +103,7 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
             proc.wait(5)
 
 
-@gate("heavy.yocto_image", "yocto image aggregate (sha256 manifest) + run.sh boots musl hello",
+@gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + run.sh boots musl hello",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("yocto",), timeout_s=1800.0)
 def gate_heavy_yocto_image(ctx):
@@ -130,7 +130,7 @@ def gate_heavy_yocto_image(ctx):
     _boot_product(ctx, ["bash", os.path.join(imgdir, "run.sh"), sock], sock)
 
 
-@gate("heavy.release_scripts", "Dockerfile.build pinned toolchain + docker-build/make-release audit hooks",
+@gate("56.heavy.release_scripts", "Dockerfile.build pinned toolchain + docker-build/make-release audit hooks",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("docker",), timeout_s=120.0)
 def gate_heavy_release_scripts(ctx):

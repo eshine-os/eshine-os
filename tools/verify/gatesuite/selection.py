@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import os
+import re
 from typing import Iterable
 
 from . import registry
@@ -28,7 +29,7 @@ class Selection:
 
 def resolve_gate_spec(spec: str,
                       all_ids: Iterable[str]) -> tuple[list[str], list[str]]:
-    """Resolve comma-separated gate IDs, subsystem prefixes, or wildcards."""
+    """Resolve comma-separated gate IDs, numbers/ranges, subsystems, or wildcards."""
     ordered = list(all_ids)
     known = set(ordered)
     selected: list[str] = []
@@ -40,11 +41,28 @@ def resolve_gate_spec(spec: str,
             continue
         if tok in known:
             matches = [tok]
+        elif tok.isdigit():
+            num = int(tok)
+            matches = [gid for gid in ordered
+                       if int(gid.split(".", 1)[0]) == num]
+        elif (m := re.fullmatch(r"(\d+)-(\d+)", tok)):
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if lo <= hi:
+                matches = [gid for gid in ordered
+                           if lo <= int(gid.split(".", 1)[0]) <= hi]
+            else:
+                matches = []
         elif "*" in tok or "?" in tok:
-            matches = [gid for gid in ordered if fnmatch.fnmatchcase(gid, tok)]
+            matches = [gid for gid in ordered
+                       if fnmatch.fnmatchcase(gid, tok)
+                       or fnmatch.fnmatchcase(gid.split(".", 1)[1], tok)]
+        elif "." in tok:
+            matches = [gid for gid in ordered
+                       if gid.split(".", 1)[1] == tok]
         else:
             prefix = tok + "."
-            matches = [gid for gid in ordered if gid.startswith(prefix)]
+            matches = [gid for gid in ordered
+                       if gid.split(".", 1)[1].startswith(prefix)]
         if not matches:
             unknown.append(tok)
             continue
