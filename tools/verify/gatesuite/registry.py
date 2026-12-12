@@ -37,7 +37,7 @@ SCENARIOS: dict[str, ScenarioDef] = {}
 
 @dataclasses.dataclass(frozen=True)
 class Step:
-    """A declarative command/expect step (smoke.py schema, extended)."""
+    """A declarative command/expect step."""
 
     send: str | None
     expect: str
