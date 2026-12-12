@@ -26,6 +26,7 @@
 
 void vuart_init(struct vuart *vu)
 {
+    console_lock();
     vu->rx_h = 0;
     vu->rx_t = 0;
     vu->tx_len = 0;
@@ -39,6 +40,7 @@ void vuart_init(struct vuart *vu)
     vu->ifls = 0x12u;                   /* 真复位值:默认 FIFO 水位 */
     vu->dmacr = 0;
     vu->flush_at = 0;                /* 站23C:延迟冲刷未武装 */
+    console_unlock();
 }
 
 /* 站20:三物理核下 vuart 状态面出现真并发写者——CPU0 宿主 shell

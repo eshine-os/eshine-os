@@ -274,6 +274,7 @@ long rt_mutex_take(rt_mutex_t *m)
 long rt_mutex_give(rt_mutex_t *m)
 {
     rt_task_t *w;
+    bool resched = false;
     u64 d = rt_spin_lock(&m->lock);
 
     if (m->owner != rt_cur) {
@@ -292,12 +293,18 @@ long rt_mutex_give(rt_mutex_t *m)
     rt_pi_refresh(rt_cur, RT_NPRIO);
     w = wq_pop(&m->wq_head, &m->wq_tail);
     if (w) {
+        if (w->cpu == rt_cpu_id() &&
+            __atomic_load_n(&w->prio, __ATOMIC_RELAXED) <
+            __atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED))
+            resched = true;
         __atomic_store_n(&w->pend_mutex, NULL, __ATOMIC_RELEASE);
         w->pend_deadline = 0;
         rt_ready_push(w);
     }
+    if (!resched && rt_higher_ready_than(rt_cur))
+        resched = true;
     rt_spin_unlock(&m->lock, d);
-    if (w && w->prio < rt_cur->prio)
+    if (resched)
         rt_sched();
     return 0;
 }

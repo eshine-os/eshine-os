@@ -434,7 +434,7 @@ static bool msg_enqueue(struct rt_chan *ch, struct rt_msg *m)
     m->next = *entry;
     *entry = m;
     if (receiver && receiver->prio > m->sprio)
-        receiver->prio = m->sprio;
+        __atomic_store_n(&receiver->prio, m->sprio, __ATOMIC_RELAXED);
     return msg_post(&ch->msgs);
 }
 
@@ -806,8 +806,7 @@ long rt_msg_reply(int chid, u64 rcvid, const void *rbuf, u32 rlen, long status)
             msg_copy(m->rdata, rbuf, rlen);
         resched = msg_post(&m->reply_sem);
     }
-    if (rt_cur->prio < rt_cur->base_prio)
-        rt_cur->prio = rt_cur->base_prio;
+    rt_pi_refresh(rt_cur, RT_NPRIO);
     msg_unlock_and_put(files, d);
     if (resched)
         rt_sched();

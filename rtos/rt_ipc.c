@@ -51,6 +51,7 @@ int rt_event_wait(rt_event_t *e, u32 want, int and_mode, u32 *got)
         e->wait[e->nw].want = want;
         e->wait[e->nw].and_mode = and_mode;
         e->nw++;
+        rt_cur->wait_src = RT_WSRC_NONE;
         rt_rdy_leave(rt_cur, RT_BLOCK);             /* 站19:清自拣残令牌再挂 */
         rt_daif_load(d);
         rt_sched();
@@ -128,6 +129,7 @@ int rt_queue_send_to(rt_queue_t *q, u64 msg, u64 ticks)
             q->count++;
             got = 1;
         } else if (ticks != 0) {
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->tx_h;
@@ -167,6 +169,7 @@ int rt_queue_recv_to(rt_queue_t *q, u64 *msg, u64 ticks)
             q->count--;
             got = 1;
         } else if (ticks != 0) {
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->rx_h;

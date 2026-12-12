@@ -289,11 +289,14 @@ void rt_task_exit(void)             /* noreturn:DEAD 后必切走 */
 
 void rt_sleep_ticks(u64 n)
 {
+    u64 d = rt_daif_save();
+
     rt_cur->wake_tick = rt_ticks + n;
     rt_cur->wait_src = RT_WSRC_SLEEP;  /* 站43:归属列 */
     rt_rdy_leave(rt_cur, RT_SLEEP);              /* 站19:真挂睡前清自拣令牌——不清则
                                       * rt_sched 摘到自己即"醒",睡不
                                       * 落地变忙自旋,饿死低优先就绪者 */
+    rt_daif_load(d);
     rt_sched();                      /* 让位;醒来从此处继续 */
 }
 

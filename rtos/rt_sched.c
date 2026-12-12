@@ -416,12 +416,13 @@ void rt_preempt_requeue(rt_task_t *t)
 }
 
 /* 就绪最高位是否比 cur 高(数字更小即优先级更高)——本核队判据 */
-static int higher_ready_than(rt_task_t *cur)
+int rt_higher_ready_than(rt_task_t *cur)
 {
     u32 c = rt_cpu_id();
     u64 d = rt_spin_lock(&rdy_lk[c]);
     u32 map = rdy_map[c];
-    int higher = map && (u32)__builtin_ctz(map) < cur->prio;
+    u32 cur_prio = __atomic_load_n(&cur->prio, __ATOMIC_RELAXED);
+    int higher = map && (u32)__builtin_ctz(map) < cur_prio;
 
     rt_spin_unlock(&rdy_lk[c], d);
     return higher;
@@ -444,6 +445,10 @@ void rt_sched(void)
         d = rt_daif_save();
         next = rt_pick_ready();
         if (!next) {
+            if (rt_task_in_pool(rt_cur) && rt_cur->state == RT_RUN) {
+                rt_daif_load(d);
+                return;
+            }
             rt_daif_load(d);
             /* 空转语境:无一就绪——WFI 让位(泵判 WAIT)。不 WFI 的话
              * 壳 BLOCK 后会热自旋;醒来重扫,IRQ 出口可能已直接切走
@@ -574,7 +579,7 @@ void rt_tick_bookkeep(void)
             }
         }
     }
-    if (higher_ready_than(t))
+    if (rt_higher_ready_than(t))
         need_switch[c] = 1;
     if (rt_cpart_tick(t))            /* 站45:分区记账+超标节流
                                       * (两核同面;返 1=已节流,

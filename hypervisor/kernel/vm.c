@@ -202,8 +202,10 @@ static int create_reserved(u32 id)
     if (vm->state == VM_DEAD)
         vm_transition(vm, VM_INIT);            /* DEAD→INIT 槽位复用 */
     if (vm->state != VM_INIT) {
+        console_lock();
         vm_id_label(id);
         console_puts("denied: slot busy\n");
+        console_unlock();
         return -1;
     }
 
@@ -251,8 +253,10 @@ static int create_reserved(u32 id)
             dtb_size > VM_DTB_BUDGET ||
             vm_geo[id].dtb_off > vm_geo[id].ram_size ||
             dtb_size > vm_geo[id].ram_size - vm_geo[id].dtb_off) {
+            console_lock();
             vm_id_label(id);
             console_puts("dtb rejected (bad blob)\n");
+            console_unlock();
             return -1;
         }
         memcpy((void *)(vm_geo[id].ram_pa + vm_geo[id].dtb_off), blob, dtb_size);
@@ -324,17 +328,21 @@ static int create_reserved(u32 id)
 
     if (stage2_build(&vm->space, vm->vmid, vm->mem, vm->n_mem,
                      vm->devices, vm->n_dev) != 0) {
+        console_lock();
         vm_id_label(id);
         console_puts("stage2_build rejected config\n");
+        console_unlock();
         return -1;
     }
     vm_transition(vm, VM_CREATED);
+    console_lock();
     vm_id_label(id);
     console_puts("CREATED (ram ");
     console_puthex(vm->mem[0].pa);
     console_puts(", entry ");
     console_puthex(vm->vcpus[0].pc);
     console_puts(")\n");
+    console_unlock();
     return 0;
 }
 
@@ -347,8 +355,10 @@ static int start_reserved(u32 id)
     vm = &vm_table[id];
     resumed = (vm->state == VM_PAUSED);
     if (vm->state != VM_PAUSED && vm->state != VM_CREATED) {
+        console_lock();
         vm_id_label(id);
         console_puts("denied: vmcreate first\n");
+        console_unlock();
         return -1;
     }
     if (!resumed && id == 2) {
@@ -359,10 +369,12 @@ static int start_reserved(u32 id)
         u32 magic = *(volatile u32 *)(vm_geo[2].ram_pa +
                                       (vm_geo[2].entry - VM_RAM_IPA) + 0x38);
         if (magic != 0x644d5241u) {          /* "ARM\x64" */
+            console_lock();
             vm_id_label(id);
             console_puts("denied: Linux Image not loaded at slot 2\n");
             console_puts("  bootstrap it: scripts/bootstrap.sh --fetch\n");
             console_puts("  (or --adopt --from ... ), then restart make run\n");
+            console_unlock();
             return -1;
         }
     }
@@ -379,11 +391,13 @@ static int start_reserved(u32 id)
         __asm__ volatile("msr sctlr_el1, %0" :: "r"(sctlr));
         vcpu_flush_all_tables();   /* 站19D:出生口同熄(同 vm_finish 理由) */
     }
+    console_lock();
     vm_id_label(id);
     if (resumed)
         console_puts("resumed (breakpoint)\n");
     else
         console_puts("entering EL1 via stage-2 (non-identity map)\n");
+    console_unlock();
     return 0;
 }
 
@@ -456,6 +470,7 @@ static void finish_drain(u32 id, u64 reason)
     life[id].reserved = reason == VCPU_RESET;
     vm_slot_unlock(id, flags);
 
+    console_lock();
     vm_id_label(id);
     if (reason == HOST_KILL)
         console_puts("killed (host authority)\n");
@@ -463,6 +478,7 @@ static void finish_drain(u32 id, u64 reason)
         console_puts("yielded -> PAUSED (vmrun to resume)\n");
     else
         console_puts(reason == VCPU_FAULT ? "faulted -> VM_DEAD\n" : "VM_DEAD\n");
+    console_unlock();
     if (reason == VCPU_RESET) {
         restart = !create_reserved(id) && !start_reserved(id);
         publish_slot(id, restart);
@@ -1013,9 +1029,10 @@ static bool pump_run_vcpu(u32 id, u32 vi)
         l->reserved = true;
         vm_transition(vm, reason == VCPU_YIELD ? VM_PAUSED : VM_TEARDOWN);
     }
-    /* A peer fault during a cooperative pause must not be resumable. */
-    if (reason == VCPU_FAULT && vm->state == VM_PAUSED) {
-        l->reason = VCPU_FAULT;
+    /* Terminal or reset exits from a peer override a cooperative pause. */
+    if ((reason == VCPU_FAULT || reason == VCPU_EXIT ||
+         reason == VCPU_RESET) && vm->state == VM_PAUSED) {
+        l->reason = reason;
         vm_transition(vm, VM_TEARDOWN);
     }
     l->active &= ~(1U << vi);
@@ -1089,11 +1106,18 @@ bool sched_pump(void)
     if (sched_vtimer_recall[cpu_id()]) {
         u32 last = (u32)sched_vtimer_last[cpu_id()];
         u32 lid = last >> 4, lvi = last & 0xF;
+        bool stale = true;
 
         sched_vtimer_recall[cpu_id()] = 0UL;
-        if (vm_table[lid].state != VM_RUNNING ||
-            timer_generation[cpu_id()] != life[lid].generation ||
-            vm_cpu_map[lid][lvi] != cpu_id())
+        if (lid < ESHINE_MAX_VMS) {
+            u64 flags = vm_slot_lock(lid);
+
+            stale = vm_table[lid].state != VM_RUNNING ||
+                    timer_generation[cpu_id()] != life[lid].generation ||
+                    vm_cpu_map[lid][lvi] != cpu_id();
+            vm_slot_unlock(lid, flags);
+        }
+        if (stale)
             vgic_wake_waiter();
         else
             rr_next = lid;
@@ -1196,9 +1220,24 @@ int vm_kill(u32 id)
     if (idle) {
         finish_drain(id, HOST_KILL);
     } else {
-        /* The final departure reports completion. Keep the shell usable
-         * if a remote CPU cannot reach a guest exit. */
+        u64 start, freq, now;
+
+        /* Wake sleeping pumps and wait briefly for remote vCPUs to drain. */
         __asm__ volatile("dsb ishst\n\tsev" ::: "memory");
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+        while (__atomic_load_n(&life[id].reserved, __ATOMIC_ACQUIRE) &&
+               vm->state == VM_TEARDOWN) {
+            __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+            if (freq && (now - start) >= freq + freq / 2UL) {
+                console_lock();
+                vm_id_label(id);
+                console_puts("teardown pending (remote vCPU busy)\n");
+                console_unlock();
+                break;
+            }
+            __asm__ volatile("yield");
+        }
     }
     return 0;
 }

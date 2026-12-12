@@ -989,6 +989,7 @@ void rt_rdy_leave(rt_task_t *t, u32 state);
 void rt_pi_refresh(rt_task_t *t, u32 base);
 void rt_mutex_timeout(rt_task_t *t);
 bool rt_rdy_orphan(rt_task_t *t);
+int  rt_higher_ready_than(rt_task_t *cur);
 int  rt_rdy_audit(int *c, int *p, unsigned long *v1, unsigned long *v2); /* 站68:队链全审计(泼溅源+尾脱链+环+幽灵) */
 void rt_wake_rx(void);
 void rt_tick_bookkeep(void);     /* tick ISR:唤醒/轮转/切判 */

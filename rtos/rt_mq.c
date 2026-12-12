@@ -116,6 +116,7 @@ long rt_mq_send(long mqd, u64 val, u32 prio)
             mq_insert(q, val, prio);
             got = 1;
         } else {
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;   /* 0=无限等 */
             rt_cur->pend_qh = &q->tx_h;
@@ -168,6 +169,7 @@ long rt_mq_receive_user(long mqd, void *uval, u64 ticks)
             q->count--;
             got = 1;
         } else if (ticks != 0) {
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->rx_h;
