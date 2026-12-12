@@ -31,15 +31,12 @@ def _attach(s, vm_id: int, prompt: str) -> None:
 
 
 @gate("vm2.linux_boot", "VM2 Linux SMP boot, VM1 spin preemption, VM0 hb concurrency, userland & musl",
-      fixture="vm2boot0", artifacts=("elf", "linux"), isolated=True,
-      weight=10, timeout_s=480.0)
+      fixture="host", artifacts=("elf", "linux"), isolated=True,
+      weight=55, timeout_s=480.0)
 def gate_vm2_linux_boot(ctx):
     s = ctx.s
-    if b"Booting Linux on physical CPU" not in s.buf:
-        raise AssertionError("stage-2 Linux entry banner missing")
-    p_boot = s.buf.index(b"Booting Linux on physical CPU")
-    s.expect("smp: Brought up 1 node, 2 CPUs", 360.0, start=p_boot)
-    s.expect("CPU1: Booted secondary processor", 30.0, start=p_boot)
+    recipes.vm0_ready(s, ctx.env, attach=False)
+    recipes.vm1_boot(s, ctx.env)
 
     p_vs0 = _line(s, "vmstat")
     s.expect("preempts: ", 30.0, start=p_vs0)
@@ -48,10 +45,12 @@ def gate_vm2_linux_boot(ctx):
         raise AssertionError("pre-spin vmstat unparseable: %r" % s.buf[p_vs0:][-120:])
     pe0 = int(m0.group(1))
 
-    p = _line(s, "vmcreate 1")
-    s.expect("vm1: CREATED", 30.0, start=p)
-    p = _line(s, "vmrun 1")
-    s.expect("hypervisor> ", 30.0, start=p)
+    p = _line(s, "vmcreate 2")
+    s.expect("vm2: CREATED", 45.0, start=p)
+    p_run2 = _line(s, "vmrun 2")
+    s.expect("Booting Linux on physical CPU", 270.0, start=p_run2)
+    p_boot = s.buf.index(b"Booting Linux on physical CPU", p_run2)
+
     _attach(s, 1, "\nvm1> ")
 
     p_spin = _line(s, "spin")
@@ -115,6 +114,8 @@ def gate_vm2_linux_boot(ctx):
     s.expect("console -> host", 45.0, start=p)
 
     for needle, tmo in (
+        ("smp: Brought up 1 node, 2 CPUs", 360.0),
+        ("CPU1: Booted secondary processor", 30.0),
         ("Machine model: eshine-os,vm", 90.0),
         ("arch_timer: cp15 timer(s) running at 62.50MHz (virt)", 90.0),
         ("clocksource: arch_sys_counter", 90.0),
@@ -126,7 +127,8 @@ def gate_vm2_linux_boot(ctx):
     ):
         s.expect(needle, tmo, start=p_boot)
 
-    _attach(s, 2, "~ # ")
+    recipes.attach_vm(s, 2, "~ # ", pre_sleep_s=0.0,
+                      wake_retries=8, timeout_s=90.0)
 
     p_tok = ctx.mark()
     tok = "LINUX15TK%d" % (os.getpid() + 2)
