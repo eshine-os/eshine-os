@@ -44,7 +44,7 @@ el2_trap:
 /* ---- 第五站:guest 运行态物理中断桩(lower-EL IRQ 槽专用) ----
  * 帧布局同 el2_trap(256B,建在 SP_EL2=excp_stack 栈顶,el1_trap 归位后
  * 每次入口必在栈顶;IRQ 进入硬件自动掩 I,无嵌套)。
- * 出口查 sched_need_resched:置位则帧转写进 cur_vcpu 陷阱帧后
+ * 出口查本次 IRQ 返回值:置位则帧转写进 cur_vcpu 陷阱帧后
  * vcpu_exit() 弃帧而走(与 HVC 退出同构,host_ctx.sp 重置宿主栈,
  * excp_stack 帧遗弃无害);对称恢复路径与 el2_trap 完全一致。 */
 .global el2_trap_guest
@@ -66,9 +66,7 @@ el2_trap_guest:
     stp     x26, x27, [sp, #224]
     str     x28, [sp, #240]
     bl      el2_irq_guest               /* C:ticker/量子递减/vtimer WOKE */
-    ldr     x0, =sched_need_resched
-    ldr     x1, [x0]
-    cbz     x1, 9f
+    cbz     x0, 9f
     bl      preempt_save_frame           /* 帧 -> cur_vcpu 陷阱帧 */
     /* PREEMPT 转写出口归位 SP(el1_trap 同款哲学,站十四战况:此口曾
      * 不还,vcpu_exit noreturn 后续跑泵链,SP 棘轮每发 guest-tick 净泄
@@ -154,7 +152,7 @@ preempt_save_frame:
     mrs     x0, spsr_el2
     str     x0, [x29, #264]
     /* 站68C-9:IRQ 陷阱存的蹦床窗检查(tag=2;此路径从未审计)。
-     * x29=vcpu 暂存 x28(bl 坏 x0-x18 含 x29),归位后续跑。 */
+     * 跨诊断调用保留帧指针及返回地址。 */
     ldr     x9, [x29, #248]
     movz    x10, #0x4018, lsl #16
     movk    x10, #0x8e00
@@ -164,11 +162,11 @@ preempt_save_frame:
     movk    x10, #0x9180
     cmp     x9, x10
     b.hs    9f
-    mov     x28, x29
+    stp     x29, x30, [sp, #-16]!
     mov     x0, x29
     mov     x1, x9
     mov     x2, #2
     bl      hv_sp_el1_tramp_hit
-    mov     x29, x28
+    ldp     x29, x30, [sp], #16
 9:
     ret
