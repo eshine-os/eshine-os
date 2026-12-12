@@ -307,6 +307,35 @@ def _run_static(gate: Gate, env: artifacts.Env,
                           time.time() - t0, detail=str(e)[:2000])
 
 
+def build_groups(gates, order_map: dict[str, int] | None = None):
+    """Group scenario gates and shared-boot batches with calibrated shard weights."""
+    if order_map is None:
+        order_map = {g.id: idx for idx, g in enumerate(gates)}
+    groups: list[tuple[int, int, str, object]] = []
+    scen: dict[str, list[Gate]] = {}
+    bat: dict[str, list[Gate]] = {}
+    for gate in gates:
+        if gate.scenario:
+            scen.setdefault(gate.scenario, []).append(gate)
+        elif gate.batch:
+            bat.setdefault(gate.batch, []).append(gate)
+        else:
+            w = fixtures.fixture_weight(gate.fixture) + gate.weight
+            groups.append((order_map[gate.id], w, "gate", gate))
+    for key, gs in scen.items():
+        sc = registry.SCENARIOS[key]
+        w = fixtures.fixture_weight(sc.fixture) + sum(4 + g.weight for g in gs)
+        groups.append((min(order_map[g.id] for g in gs), w,
+                       "scenario", (key, gs)))
+    for key, gs in bat.items():
+        w = (fixtures.fixture_weight(gs[0].fixture)
+             + sum(4 + g.weight for g in gs))
+        groups.append((min(order_map[g.id] for g in gs), w,
+                       "batch", (key, gs)))
+    groups.sort(key=lambda x: x[0])
+    return groups
+
+
 def run(selection, env: artifacts.Env | None = None,
         opts: RunOptions | None = None) -> RunReport:
     env = env or artifacts.load_env()
@@ -333,28 +362,7 @@ def run(selection, env: artifacts.Env | None = None,
     # Group scenario gates and shared-boot batches; everything else runs
     # on its own fixture.
     order_map = {g.id: idx for idx, g in enumerate(selection.gates)}
-    groups: list[tuple[int, int, str, object]] = []
-    scen: dict[str, list[Gate]] = {}
-    bat: dict[str, list[Gate]] = {}
-    for gate in runnable:
-        if gate.scenario:
-            scen.setdefault(gate.scenario, []).append(gate)
-        elif gate.batch:
-            bat.setdefault(gate.batch, []).append(gate)
-        else:
-            w = fixtures.fixture_weight(gate.fixture) + gate.weight
-            groups.append((order_map[gate.id], w, "gate", gate))
-    for key, gates in scen.items():
-        sc = registry.SCENARIOS[key]
-        w = fixtures.fixture_weight(sc.fixture) + sum(2 + g.weight for g in gates)
-        groups.append((min(order_map[g.id] for g in gates), w,
-                       "scenario", (key, gates)))
-    for key, gates in bat.items():
-        w = (fixtures.fixture_weight(gates[0].fixture)
-             + sum(2 + g.weight for g in gates))
-        groups.append((min(order_map[g.id] for g in gates), w,
-                       "batch", (key, gates)))
-    groups.sort(key=lambda x: x[0])
+    groups = build_groups(runnable, order_map)
     if opts.shard:
         k, n = opts.shard
         groups = shard_groups(groups, k, n)

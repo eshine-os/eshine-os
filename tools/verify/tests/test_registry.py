@@ -10,8 +10,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 
-from gatesuite import artifacts, fixtures, registry, selection  # noqa: E402
-from gatesuite.runner import shard_groups  # noqa: E402
+from gatesuite import artifacts, registry, selection  # noqa: E402
+from gatesuite.runner import build_groups, shard_groups  # noqa: E402
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
@@ -62,29 +62,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_weighted_shard_partition_and_balance(self):
         sel = selection.select(suite="green")
-        order_map = {g.id: idx for idx, g in enumerate(sel.gates)}
-        groups = []
-        scen, bat = {}, {}
-        for g in sel.gates:
-            if g.scenario:
-                scen.setdefault(g.scenario, []).append(g)
-            elif g.batch:
-                bat.setdefault(g.batch, []).append(g)
-            else:
-                w = fixtures.fixture_weight(g.fixture) + g.weight
-                groups.append((order_map[g.id], w, "gate", g))
-        for k, gs in scen.items():
-            sc = registry.SCENARIOS[k]
-            w = (fixtures.fixture_weight(sc.fixture)
-                 + sum(2 + g.weight for g in gs))
-            groups.append((min(order_map[g.id] for g in gs), w,
-                           "scenario", (k, gs)))
-        for k, gs in bat.items():
-            w = (fixtures.fixture_weight(gs[0].fixture)
-                 + sum(2 + g.weight for g in gs))
-            groups.append((min(order_map[g.id] for g in gs), w,
-                           "batch", (k, gs)))
-        groups.sort(key=lambda x: x[0])
+        groups = build_groups(sel.gates)
 
         seen = []
         linux_boots = {"vm2.linux_boot", "vm2.multi_world", "net.vm0_vm2_udp"}

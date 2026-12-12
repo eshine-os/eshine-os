@@ -341,7 +341,7 @@ def gate_user_bsh(ctx):
 
 
 @gate("user.part_cpu", "apsdemo CPU partition throttle/steal + parts table",
-      fixture="vm0", isolated=True, weight=25, timeout_s=1080.0)
+      fixture="vm0", isolated=True, weight=4, timeout_s=1080.0)
 def gate_user_part_cpu(ctx):
     s = ctx.s
     p = _line(ctx, "apsdemo")
@@ -358,7 +358,7 @@ def gate_user_part_cpu(ctx):
 
 
 @gate("user.part_mem", "mprtdemo: memory partition cap (mmap/fork denied, munmap uncharge, exit 0)",
-      fixture="vm0", isolated=True, weight=15, timeout_s=540.0)
+      fixture="vm0", isolated=True, weight=3, timeout_s=540.0)
 def gate_user_part_mem(ctx):
     s = ctx.s
     p = _line(ctx, "mprtdemo")
