@@ -61,13 +61,13 @@ case "$cmd" in
         run make run ;;
     verify)
         # The verifier's own preflight decides which artifacts this run
-        # needs; --stop-after=36 must work on a clean work root.
+        # needs; --suite smoke must work on a clean work root.
         run make -B -j"$(nproc)"
         run python3 tools/verify/gate_suite.py "$@" ;;
     selftest)
         build
         run make -B -j"$(nproc)"
-        run python3 tools/verify/gate_suite.py --stop-after=36 ;;
+        run python3 tools/verify/gate_suite.py --suite smoke ;;
     help|*)
         cat <<EOF
 usage: scripts/container.sh <command>
@@ -76,8 +76,8 @@ usage: scripts/container.sh <command>
   make [args]           run make inside the container
   run-lite              instant QEMU boot (EL2 + VM0 RTOS + VM1, no Linux download)
   run                   full QEMU boot (auto-bootstraps VM2 Linux inside container)
-  verify [--stop-after=N]  in-container build + verify (preflight-driven)
-  selftest              build image, make -B, verify --stop-after=36
+  verify [--suite ...|--gates ...]  in-container build + verify (preflight-driven)
+  selftest              build image, make -B, verify --suite smoke
   shell                 interactive shell in the container
 environment: ESHINE_CONTAINER_ENGINE (docker/podman), ESHINE_WORK,
   ESHINE_CONTAINER_IMAGE, ESHINE_CONTAINER_NETWORK (default none),

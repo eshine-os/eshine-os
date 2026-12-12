@@ -29,7 +29,7 @@ Requires `aarch64-linux-gnu-gcc`, `qemu-system-aarch64` (8.2.x), `dtc`, and `pyt
 
 ```bash
 make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)
-make verify-fast      # Build + run smoke gates (1..18)
+make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
 ```
 
 ## Pull Request Guidelines

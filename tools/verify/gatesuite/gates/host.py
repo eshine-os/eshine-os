@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Julian Chu
-"""Host boot and host-shell gates 1..8 (fresh host fixture each)."""
+"""Host EL2 and hypervisor-shell gates."""
 
 from __future__ import annotations
 
@@ -11,15 +11,23 @@ from .. import artifacts, serial
 from ..registry import gate
 
 
-@gate(1, "banner ok", fixture="host", suites=("smoke", "green"))
-def gate_1(ctx):
-    if artifacts.BANNER not in ctx.s.buf:
-        raise AssertionError("banner missing: %r" % ctx.s.tail(400))
+def _line(s, text: str) -> int:
+    data = text if text.endswith("\n") else text + "\n"
+    p = len(s.buf)
+    if len(data) > 16:
+        s.send_guest(data)
+    else:
+        s.send(data)
+    return p
 
 
-@gate(2, "shell prompt ok", fixture="host", suites=("smoke", "green"))
-def gate_2(ctx):
+@gate("host.boot", "banner, shell prompt, help overview, echo, tick, and vmls validation",
+      fixture="host", suites=("smoke", "green"))
+def gate_host_boot(ctx):
     s = ctx.s
+    if artifacts.BANNER not in s.buf:
+        raise AssertionError("banner missing: %r" % s.tail(400))
+
     s.expect("Commands: help (list)  vmls (VMs)  version (build)\r\nhypervisor> ",
              30.0)
 
@@ -47,69 +55,30 @@ def gate_2(ctx):
     s.expect("No help for that command.", 30.0, start=p)
     s.expect("hypervisor> ", 30.0, start=p)
 
+    serial.token_echo(s, "ESHINEOK%d" % os.getpid())
+    serial.tick_pair(s, "host tick")
 
-@gate(3, "cpu1/2/3 online (psci cpu_on) — three secondary cores up",
-      fixture="host", suites=("smoke", "green"))
-def gate_3(ctx):
-    for core in (b"cpu1", b"cpu2", b"cpu3"):
-        ctx.s.expect(core + b": online (psci cpu_on)", 10.0)
-
-
-@gate(4, "host token double-echo ok", fixture="host",
-      suites=("smoke", "green"))
-def gate_4(ctx):
-    serial.token_echo(ctx.s, "ESHINEOK%d" % os.getpid())
-
-
-@gate(5, "tick grows (CNTHP->GICv3->EL2 IRQ)", fixture="host",
-      suites=("smoke", "green"))
-def gate_5(ctx):
-    serial.tick_pair(ctx.s, "host tick")
-
-
-@gate(6, "vmls: empty table", fixture="host", suites=("smoke", "green"))
-def gate_6(ctx):
     for typed in ("vmls", "  vmls\t", "\x7fvmls", "\u3000vmls\xa0",
                   "\x1b[200~vmls\x1b[201~"):
         p = ctx.mark()
-        ctx.s.send(typed + "\n")
-        ctx.s.expect("hypervisor> ", 30.0, start=p)
-        out = ctx.s.buf[p:]
+        s.send(typed + "\n")
+        s.expect("hypervisor> ", 30.0, start=p)
+        out = s.buf[p:]
         assert b"VM table:" in out, (typed, out)
         for slot in range(3):
             assert ("[%d] VM_INIT" % slot).encode() in out
 
     for arg in ("0", "1", "5"):
         p = ctx.mark()
-        ctx.s.send("vmls " + arg + "\n")
-        ctx.s.expect("hypervisor> ", 30.0, start=p)
-        out = ctx.s.buf[p:]
+        s.send("vmls " + arg + "\n")
+        s.expect("hypervisor> ", 30.0, start=p)
+        out = s.buf[p:]
         assert b"Usage: vmls" in out and b"VM table:" not in out
 
 
-
-@gate(7, "vmcreate 0 -> CREATED", fixture="host",
-      suites=("smoke", "green"))
-def gate_7(ctx):
-    p = ctx.mark()
-    ctx.s.send("vmcreate 0\n")
-    ctx.s.expect("vm0: CREATED", 30.0, start=p)
-
-
-@gate(8, "vmconsole state gate: denied before vmrun", fixture="host",
-      suites=("smoke", "green"))
-def gate_8(ctx):
-    p = ctx.mark()
-    ctx.s.send("vmcreate 0\n")
-    ctx.s.expect("vm0: CREATED", 30.0, start=p)
-    p = ctx.mark()
-    ctx.s.send("vmconsole 0\n")
-    ctx.s.expect("vm0: denied: not running", 30.0, start=p)
-
-
-@gate(185, "el2 stage-1 mmu: SCTLR M/C/I/A=0, W^X L3 split, UART Device+XN, 4-core up",
+@gate("host.mmu", "4-core PSCI online + EL2 Stage-1 MMU W^X L3 split & UART Device+XN",
       fixture="host", suites=("smoke", "green"))
-def gate_185(ctx):
+def gate_host_mmu(ctx):
     for core in (b"cpu1", b"cpu2", b"cpu3"):
         ctx.s.expect(core + b": online (psci cpu_on)", 10.0)
 
@@ -184,3 +153,64 @@ def gate_185(ctx):
     assert ((uart_desc >> 2) & 0x7) == 1, "uart AttrIndx must be 1 (Device): %#x" % uart_desc
     assert ((uart_desc >> 6) & 0x3) == 0, "uart AP must be RW: %#x" % uart_desc
     assert ((uart_desc >> 54) & 0x1) == 1, "uart XN must be 1: %#x" % uart_desc
+
+
+@gate("host.log", "host logdemo filter/ratelimit, loglevel, logmods registry, and logdump ring",
+      fixture="host", isolated=True)
+def gate_host_log(ctx):
+    s = ctx.s
+    p1 = _line(s, "logdemo")
+    s.expect("logdemo err line 1", 60.0, start=p1)
+    s.expect("logdemo wrn line 2", 60.0, start=p1)
+    s.expect("logdemo inf line 3", 60.0, start=p1)
+    s.expect("ratelimit pass=3 suppressed=7", 60.0, start=p1)
+    if b"logdemo dbg line" in s.buf[p1:]:
+        raise AssertionError("logdemo: dbg visible at default INF: %r"
+                             % s.buf[p1:][-300:])
+
+    p2 = _line(s, "loglevel elog dbg")
+    s.expect("loglevel: elog dbg", 60.0, start=p2)
+    p_demo = _line(s, "logdemo")
+    trailer = b"ratelimit pass=3 suppressed=7"
+    s.expect(trailer, 60.0, start=p_demo)
+    output = s.buf[p_demo:s.buf.index(trailer, p_demo)]
+    if b"logdemo dbg line 4" not in output:
+        raise AssertionError("logdemo: dbg missing at DBG: %r" % output[-300:])
+    if b"logdemo trc line 5" in output:
+        raise AssertionError("logdemo: trc visible at DBG: %r" % output[-300:])
+
+    p3 = _line(s, "logmods")
+    s.expect("elog: dbg", 60.0, start=p3)
+    s.expect("boot: inf", 60.0, start=p3)
+
+    p4 = _line(s, "logdump")
+    s.expect("logdump: --- ring start ---", 60.0, start=p4)
+    s.expect("log core up, mods=2", 60.0, start=p4)
+    s.expect("logdump: --- ring end ---", 60.0, start=p4)
+
+
+@gate("host.vmtrail", "host vmtrail cpu3/cpu0 filtered queries without cross-CPU leaks",
+      fixture="host")
+def gate_host_vmtrail(ctx):
+    s = ctx.s
+    p3 = _line(s, "vmtrail 16 cpu3")
+    s.expect("cpu3", 60.0, start=p3)
+    if b"cpu0" in s.buf[p3:]:
+        raise AssertionError("vmtrail cpu3 filter leaks cpu0 lines")
+
+    p0 = _line(s, "vmtrail 16 cpu0")
+    s.expect("cpu0", 60.0, start=p0)
+    if b"cpu3" in s.buf[p0:]:
+        raise AssertionError("vmtrail cpu0 filter leaks cpu3 lines")
+
+
+@gate("host.vm_lifecycle_gate", "vmcreate 0 -> CREATED and vmconsole denied before vmrun",
+      fixture="host", suites=("smoke", "green"), isolated=True)
+def gate_host_vm_lifecycle_gate(ctx):
+    s = ctx.s
+    p = ctx.mark()
+    s.send("vmcreate 0\n")
+    s.expect("vm0: CREATED", 30.0, start=p)
+    p = ctx.mark()
+    s.send("vmconsole 0\n")
+    s.expect("vm0: denied: not running", 30.0, start=p)

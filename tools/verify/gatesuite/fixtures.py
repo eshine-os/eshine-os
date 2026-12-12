@@ -138,6 +138,20 @@ FIXTURES: dict[str, Fixture] = {
     "multi": MultiFixture(),
 }
 
+FIXTURE_WEIGHTS: dict[str | None, int] = {
+    None: 1,
+    "host": 5,
+    "vm0boot": 8,
+    "vm0ready": 10,
+    "vm0": 10,
+    "vm1": 10,
+    "dual": 18,
+    "vm2": 45,
+    "vm2boot": 50,
+    "vm2boot0": 55,
+    "multi": 60,
+}
+
 
 def get(key: str | None) -> Fixture | None:
     if key is None:
@@ -148,3 +162,7 @@ def get(key: str | None) -> Fixture | None:
 def fixture_artifacts(key: str | None) -> tuple[str, ...]:
     f = get(key)
     return f.artifacts if f is not None else ("none",)
+
+
+def fixture_weight(key: str | None) -> int:
+    return FIXTURE_WEIGHTS.get(key, 10)

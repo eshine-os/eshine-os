@@ -20,11 +20,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         description="fixture-based gate suite (independent QEMU fixtures)")
     p.add_argument("--suite", choices=SUITES, default="all",
                    help="smoke | green | heavy | all (default all)")
-    p.add_argument("--gates", help="gate IDs, e.g. 1-18,20,27-29")
+    p.add_argument("--gates", help="gate IDs or subsystems, e.g. host.mmu,rtos.*,net")
     p.add_argument("--fixture", action="append", default=None,
                    help="only gates on this fixture (repeatable)")
-    p.add_argument("--stop-after", type=int, default=None,
-                   help="legacy: select gates 1..N and mark PARTIAL-PASS")
     p.add_argument("--retries", type=int, default=1,
                    help="gate retries (passes on retry are reported FLAKY)")
     p.add_argument("--boot-retries", type=int, default=3,
@@ -59,7 +57,6 @@ def _list(include_retired: bool) -> int:
     gates = registry.collect()
     retired = registry.RETIRED
     quarantined = selection_mod.load_quarantine()
-    print("namespace: 1..183 (new gates start at 184)")
     for gid, g in gates.items():
         if g.status == "retired" and not include_retired:
             continue
@@ -71,11 +68,11 @@ def _list(include_retired: bool) -> int:
         note = ("  # quarantined %s" % quarantined[gid].split()[0]
                 if gid in quarantined else
                 ("  # " + g.reason) if g.reason else "")
-        print("[%d] %-11s %-18s %s%s"
+        print("[%-22s] %-10s %-18s %s%s"
               % (gid, status, fix, g.name, note))
     if include_retired:
         for gid, reason in sorted(retired.items()):
-            print("[%d] retired     %s" % (gid, reason))
+            print("[%-22s] retired    %s" % (gid, reason))
     return 0
 
 
@@ -83,8 +80,11 @@ def _count() -> int:
     gates = registry.collect()
     active = [g for g in gates.values() if g.status == "active"]
     green = selection_mod.select(suite="green").gates
-    print("active=%d green=%d namespace=183 retired=%d total=%d"
-          % (len(active), len(green), len(registry.RETIRED), len(gates)))
+    smoke = selection_mod.select(suite="smoke").gates
+    heavy = selection_mod.select(suite="heavy").gates
+    print("active=%d green=%d smoke=%d heavy=%d retired=%d total=%d"
+          % (len(active), len(green), len(smoke), len(heavy),
+             len(registry.RETIRED), len(gates)))
     return 0
 
 
@@ -129,10 +129,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sel = selection_mod.select(
         suite=args.suite, gates=args.gates, fixtures=args.fixture,
-        stop_after=args.stop_after,
         include_retired=args.include_retired)
     if sel.unknown:
-        print("unknown gate IDs: %s" % ",".join(str(x) for x in sel.unknown),
+        print("unknown gate specs: %s" % ",".join(sel.unknown),
               file=sys.stderr)
         return 2
     if not sel.gates:

@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Julian Chu
+"""VM0 RTOS boot and core kernel gates."""
+
+from __future__ import annotations
+
+import re
+import socket
+import time
+
+from .. import recipes
+from ..registry import gate
+
+
+def _send(ctx, line: str, *, guest: bool = False) -> int:
+    p = ctx.mark()
+    (ctx.s.send_guest if guest else ctx.s.send)(line + "\n")
+    return p
+
+
+@gate("rtos.boot", "vm0 boot stream (fdt/pl011/gicv3/virtio/rtos up) + RX wake attach/escape",
+      fixture="vm0boot", suites=("smoke", "green"), isolated=True)
+def gate_rtos_boot(ctx):
+    s = ctx.s
+    p = ctx.mark()
+    s.send("vmcreate 0\n")
+    s.expect("vm0: CREATED", 30.0, start=p)
+    p = ctx.mark()
+    s.send("vmrun 0\n")
+    for anchor in (
+        b"[vm0] eshine-rtos",
+        b"[vm0] fdt ok: cpu arm,cortex-a57",
+        b"[vm0] fdt ok: uart arm,pl011",
+        b"[vm0] fdt ok: blk virtio,mmio",
+        b"[vm0] pl011 on: amba 00141011",
+        b"[vm0] gicd v3 ok",
+        b"[vm0] gic on: 27 33 35",
+        b"[vm0] uart irq on",
+        b"[vm0] virtio blk on",
+        b"[vm0] rtos: up (eshine-rtos",
+        b"srv: pm bound stdio",
+        b"init: inittab processed",
+    ):
+        s.expect(anchor, 90.0, start=p)
+
+    recipes.wait_quiet(s)
+    p_att = ctx.mark()
+    recipes.attach_vm(s, 0, "\r\nrtos> ", pre_sleep_s=0.0,
+                      wake_retries=6, timeout_s=25.0)
+    assert b"hypervisor> " not in s.buf[p_att:], "host prompt printed on guest attach"
+    p_esc = ctx.mark()
+    s.send(b"\x1d")
+    s.expect("console -> host (escape)\r\nhypervisor> ", 30.0, start=p_esc)
+
+
+@gate("rtos.core_tasks", "selftest, ps task table + blk wait-source, spawn gate16, sleep+heartbeat",
+      fixture="vm0")
+def gate_rtos_core_tasks(ctx):
+    s = ctx.s
+    p = _send(ctx, "selftest")
+    s.expect("selftest OK", 60.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "ps")
+    s.expect("rtos> ", 30.0, start=p)
+    for row in (b"shell", b"heartbeat", b"idle", b"blk msg"):
+        if row not in s.buf[p:]:
+            raise AssertionError("ps missing row %r: %r" % (row, s.buf[p:][-300:]))
+
+    p = _send(ctx, "spawn gate16", guest=True)
+    s.expect("gate16: hello from task", 45.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "sleep 3")
+    s.expect("sleeping...", 30.0, start=p)
+    s.expect("slept (rtos sleep)", 60.0, start=p)
+    end = s.buf.index(b"slept (rtos sleep)", p)
+    if b"rtos: alive" not in s.buf[p:end]:
+        raise AssertionError("no heartbeat during shell sleep: %r"
+                             % s.buf[p:end][-200:])
+
+
+@gate("rtos.yield_resume", "HVC#2 yield -> PAUSED -> vmrun resume -> HVC#4 host handback + vmstat",
+      fixture="vm0", isolated=True)
+def gate_rtos_yield_resume(ctx):
+    s = ctx.s
+    p = _send(ctx, "yield")
+    s.expect("yielding...", 30.0, start=p)
+    s.expect("yielded -> PAUSED", 30.0, start=p)
+    pos = ctx.mark()
+    s.send("vmrun 0\n")
+    s.expect("[vm0] resumed", 45.0, start=pos)
+
+    recipes.attach_vm(s, 0, "\r\nrtos> ", pre_sleep_s=0.0,
+                      wake_retries=6, timeout_s=25.0)
+    p = _send(ctx, "host")
+    s.expect("console -> host", 30.0, start=p)
+    p = _send(ctx, "vmstat")
+    s.expect("preempts: ", 45.0, start=p)
+    if not re.search(rb"preempts: (\d+)", s.buf[p:]):
+        raise AssertionError("vmstat unparseable: %r" % s.buf[p:][-200:])
+
+
+@gate("rtos.sync_sem_queue", "semdemo 8/8, eventdemo AND/OR, queuedemo 16/16 blocking handoff",
+      fixture="vm0")
+def gate_rtos_sync_sem_queue(ctx):
+    s = ctx.s
+    p = _send(ctx, "semdemo")
+    s.expect("semdemo: ring done (8/8)", 60.0, start=p)
+    if s.buf[p:].count(b"semdemo: p") != 8 or s.buf[p:].count(b"semdemo: c") != 8:
+        raise AssertionError("semdemo item counts wrong (p=%d c=%d): %r"
+                             % (s.buf[p:].count(b"semdemo: p"),
+                                s.buf[p:].count(b"semdemo: c"),
+                                s.buf[p:][-200:]))
+
+    p = _send(ctx, "eventdemo")
+    s.expect("evt: waiter fired flags=0x5", 90.0, start=p)
+    s.expect("evt: OR fired flags=0x8", 45.0, start=p)
+    w = s.buf[p:]
+    a = w.index(b"evt: waiter fired flags=0x5")
+    if w.index(b"evt: A set (waiter stays)") > a:
+        raise AssertionError("AND waiter woke before both bits: %r" % w[-300:])
+
+    p = _send(ctx, "queuedemo")
+    s.expect("q: ring full, sender blocked", 60.0, start=p)
+    s.expect("q: done 16/16", 60.0, start=p)
+    w = s.buf[p:]
+    if w.count(b"q: sent ") < 16 or w.count(b"q: got ") < 16:
+        raise AssertionError("queue 16-msg chain incomplete: %r" % w[-300:])
+
+
+@gate("rtos.mutex", "mutex mid-hold ps (BLOCK/SLEEP), block-wake order, recursion, non-owner denial",
+      fixture="vm0")
+def gate_rtos_mutex(ctx):
+    s = ctx.s
+    p_md = ctx.mark()
+    s.send("mutexdemo\n")
+    s.expect("mutex: contender locked", 30.0, start=p_md)
+
+    found_mid = False
+    for attempt in range(2):
+        p_ps = ctx.mark()
+        s.send("ps\n")
+        s.expect("rtos> ", 30.0, start=p_ps)
+        w_ps = s.buf[p_ps:]
+        if b"waiter prio 8  BLOCK" in w_ps and b"contender prio 6  SLEEP" in w_ps:
+            found_mid = True
+            break
+        if attempt == 0:
+            time.sleep(0.3)
+    if not found_mid:
+        raise AssertionError("ps mid-hold rows missing (waiter BLOCK/contender SLEEP): %r"
+                             % s.buf[p_md:][-300:])
+
+    s.expect("mutex: waiter done", 60.0, start=p_md)
+    w = s.buf[p_md:]
+    i = w.index(b"mutex: contender unlocking")
+    if w.index(b"mutex: waiter locked (after block)", i) <= i:
+        raise AssertionError("waiter locked before contender unlock: %r" % w[-300:])
+    if b"mutex: give denied (not owner)" not in w or \
+            b"mutex: recursive take 2 ok" not in w:
+        raise AssertionError("mutex denial/recursion needles missing: %r" % w[-300:])
+
+
+@gate("rtos.pi", "pidemo: priority inheritance starvation reversal (low 9->6->9, high got lock)",
+      fixture="vm0")
+def gate_rtos_pi(ctx):
+    p = _send(ctx, "pidemo")
+    ctx.s.expect("pi: low restored prio 9", 60.0, start=p)
+    ctx.s.expect("pi: mid done", 45.0, start=p)
+    w = ctx.s.buf[p:]
+    a = w.index(b"pi: mid spinning")
+    if w.index(b"pi: low done (boosted)") < a:
+        raise AssertionError("low done before mid spin (PI proof broken): %r"
+                             % w[-300:])
+    for needle in (b"pi: low in CS at prio 9",
+                   b"pi: low running at prio 6 (boosted)",
+                   b"pi: high got lock (after boost)"):
+        if needle not in w:
+            raise AssertionError("pidemo needle missing %r: %r"
+                                 % (needle, w[-300:]))
+
+
+@gate("rtos.timeout_pi", "tmodemo: timeout face full arc (PI 14->9->14)",
+      fixture="vm0", timeout_s=180.0)
+def gate_rtos_timeout_pi(ctx):
+    p = _send(ctx, "tmodemo")
+    ctx.s.expect("tmo: a done", 135.0, start=p)
+    w = ctx.s.buf[p:]
+    for needle in (b"tmo: sem nowait ret=-2", b"tmo: q send ret=-2",
+                   b"tmo: sem timeout ret=-2", b"tmo: sem got ret=0",
+                   b"tmo: mutex timeout ret=-2", b"tmo: q drain 4 ret=0",
+                   b"tmo: q recv timeout ret=-2", b"tmo: b done"):
+        if needle not in w:
+            raise AssertionError("tmodemo needle missing: %r" % needle)
+    i9 = w.find(b"tmo: c prio 9")
+    i14 = w.find(b"tmo: mutex timeout")
+    i14b = w.find(b"tmo: c prio 14", i14)
+    if not (0 <= i9 < i14 < i14b):
+        raise AssertionError("PI arc order broken (boost->timeout->recover): %r"
+                             % w[:200])
+
+
+@gate("rtos.fp_lazy", "fpdual per-task SIMD frames exact + fpstat lazy FP saves << switches",
+      fixture="vm0", timeout_s=150.0)
+def gate_rtos_fp_lazy(ctx):
+    p = _send(ctx, "fpdual")
+    ctx.s.expect("fpdual: B OK: 250000250000", 90.0, start=p)
+    if b"fpdual: A OK: 500000500000" not in ctx.s.buf[p:]:
+        raise AssertionError("fpdual A missing: %r" % ctx.s.buf[p:][-300:])
+
+    p = _send(ctx, "fpstat")
+    ctx.s.expect("fp-saves", 45.0, start=p)
+    m = re.search(rb"lazy: (\d+) switches, (\d+) fp-saves", ctx.s.buf[p:])
+    if not m:
+        raise AssertionError("fpstat format: %r" % ctx.s.buf[p:][-120:])
+    n_sw, n_sv = int(m.group(1)), int(m.group(2))
+    if not (0 < n_sv < n_sw):
+        raise AssertionError("fpstat M<<N broken: %d saves / %d switches"
+                             % (n_sv, n_sw))
+
+
+@gate("rtos.smp_ipi", "smpstat GICR1 en=0x08000001, smpdemo interleave, ipidemo SGI roundtrips",
+      fixture="vm0", timeout_s=180.0)
+def gate_rtos_smp_ipi(ctx):
+    s = ctx.s
+    p = _send(ctx, "smpstat")
+    s.expect("smp: cpu1 gicr1_en=", 30.0, start=p)
+    m = re.search(rb"smp: cpu1 gicr1_en=(\d+)", s.buf[p:])
+    if not m or int(m.group(1)) != 0x08000001:
+        raise AssertionError(
+            "secondary frame1 ISENABLER0 readback bad: %r (boot line seen: %s)"
+            % (s.buf[p:][-300:], b"cpu1: online (rtos psci)" in s.buf))
+
+    p = _send(ctx, "smpdemo")
+    s.expect("cpu0: done=", 60.0, start=p)
+    s.expect("cpu1: done=", 60.0, start=p)
+    w = s.buf[p:]
+    c0, c1 = w.count(b"cpu0: n="), w.count(b"cpu1: n=")
+    m0 = len(re.findall(rb"cpu0: n=(\d+)", w))
+    m1 = len(re.findall(rb"cpu1: n=(\d+)", w))
+    if c1 < 2 or c0 < 2 or c1 != m1 or c0 != m0:
+        raise AssertionError("smpdemo interleave/torn (cpu0 %d/%d, cpu1 %d/%d): %r"
+                             % (c0, m0, c1, m1, w[:400]))
+
+    p = _send(ctx, "ipidemo")
+    s.expect("ipi: rx0=", 90.0, start=p)
+    s.expect("ipi: sleeper done", 120.0, start=p)
+    w = s.buf[p:]
+    m = re.search(rb"ipi: rx0=(\d+) roundtrips", w)
+    if not m or int(m.group(1)) < 20:
+        raise AssertionError("ipi roundtrips < 20: %r" % w[:300])
+    if w.count(b"ipi: cpu1 awake") != 3:
+        raise AssertionError("sleeper wakes != 3: %r" % w[:400])
+    if re.search(rb"rtos: alive", w):
+        raise AssertionError("spontaneous heartbeat inside ipidemo window: %r"
+                             % w[:200])
+
+
+@gate("rtos.fp_smp", "fpsmp: per-CPU FP frames both exact",
+      fixture="vm0", timeout_s=150.0)
+def gate_rtos_fp_smp(ctx):
+    p = _send(ctx, "fpsmp")
+    ctx.s.expect("fpsmp: cpu0 A OK: 500000500000", 120.0, start=p)
+    ctx.s.expect("fpsmp: cpu1 B OK: 250000250000", 120.0, start=p)
+
+
+@gate("rtos.stack_guard", "stkdemo margin + ps stk col, lowdemo lowmargin warn once + magic ok",
+      fixture="vm0")
+def gate_rtos_stack_guard(ctx):
+    p = _send(ctx, "stkdemo")
+    ctx.s.expect("stkdemo: dived", 45.0, start=p)
+    ctx.s.send("stackcheck\n")
+    ctx.s.expect("stk: magic ok", 30.0, start=p)
+    w = ctx.s.buf[p:]
+    m = re.search(rb"stk: deepdiver margin (\d+)", w)
+    m2 = re.search(rb"stk: shell margin (\d+)", w)
+    if not m or not m2 or int(m.group(1)) >= int(m2.group(1)) \
+            or int(m.group(1)) > 1000:
+        raise AssertionError("deepdiver margin judge: %r" % w[:300])
+    p2 = _send(ctx, "ps")
+    ctx.s.expect("ps: task table", 30.0, start=p2)
+    h = ctx.s.buf.index(b"ps: task table", p2) + len(b"ps: task table")
+    ctx.s.expect(" stk ", 5.0, start=h)
+    if b" stk " not in ctx.s.buf[h:]:
+        raise AssertionError("ps missing stk column: %r" % ctx.s.buf[h:][-200:])
+
+    p3 = _send(ctx, "lowdemo")
+    ctx.s.expect("lowdemo: done", 60.0, start=p3)
+    if ctx.s.buf[p3:].count(b"stk: lowmargin lowrunner") != 1:
+        raise AssertionError("lowmargin warn count != 1: %r"
+                             % ctx.s.buf[p3:][:300])
+    p4 = _send(ctx, "stackcheck")
+    ctx.s.expect("stk: magic ok", 30.0, start=p4)
+
+
+@gate("rtos.swtimer", "swtdemo: oneshot x1 + periodic x3 self-stop + cancel",
+      fixture="vm0")
+def gate_rtos_swtimer(ctx):
+    p = _send(ctx, "swtdemo")
+    ctx.s.expect("swt: done", 75.0, start=p)
+    end = time.time() + 1.5
+    while time.time() < end:
+        try:
+            ctx.s.recv(0.2)
+        except socket.timeout:
+            pass
+    w = ctx.s.buf[p:]
+    for needle in (b"swt: periodic 1", b"swt: periodic 2",
+                   b"swt: periodic 3", b"swt: periodic stopped",
+                   b"swt: oneshot fired", b"swt: cancelled", b"swt: done"):
+        if needle not in w:
+            raise AssertionError("swtdemo needle missing: %r" % needle)
+    if w.count(b"swt: oneshot fired") != 1:
+        raise AssertionError("oneshot fired %dx: %r"
+                             % (w.count(b"swt: oneshot fired"), w[:300]))
+    if len(re.findall(rb"swt: periodic \d", w)) != 3:
+        raise AssertionError("periodic fired %dx: %r"
+                             % (len(re.findall(rb"swt: periodic \d", w)),
+                                w[:400]))
+    if b"swt: late" in w:
+        raise AssertionError("cancelled timer fired: %r" % w[-200:])
+    if not (w.find(b"swt: periodic 1") < w.find(b"swt: cancelled")
+            < w.find(b"swt: oneshot fired")
+            < w.find(b"swt: periodic 3")
+            < w.find(b"swt: periodic stopped")):
+        raise AssertionError("swtdemo order broken: %r" % w[:300])
+
+
+@gate("rtos.irq_chain", "irqdemo: registry chain, uart slot restored, shell alive",
+      fixture="vm0")
+def gate_rtos_irq_chain(ctx):
+    p = _send(ctx, "irqdemo")
+    time.sleep(0.1)
+    ctx.s.send("x\n")
+    ctx.s.expect("irqdemo: done", 45.0, start=p)
+    m = re.search(rb"irq: chained (\d+)", ctx.s.buf[p:])
+    if not m or int(m.group(1)) < 1:
+        raise AssertionError("irq chain count < 1: %r" % ctx.s.buf[p:][:300])
+    p2 = _send(ctx, "ps")
+    ctx.s.expect("ps: task table", 30.0, start=p2)
+
+
+@gate("rtos.uaccess_wx", "secprobe: EL0 uaccess bounds, fault recovery and Stage-1 W^X/TLBI",
+      fixture="vm0")
+def gate_rtos_uaccess_wx(ctx):
+    p = _send(ctx, "secprobe")
+    for proof in ("range checks ok", "uaccess fixup ok", "stage-1 W^X and TLBI ok"):
+        ctx.s.expect("secprobe: " + proof, 30.0, start=p)
+    p2 = _send(ctx, "ps")
+    ctx.s.expect("ps: task table", 30.0, start=p2)
+    ctx.s.expect("rtos> ", 30.0, start=p2)

@@ -1,17 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Julian Chu
-"""Heavy gates 133/177/178/180: local/release only.
-
-These gates need a Yocto tree (`scripts/setup-yocto.sh`) or inspect the
-container/release surface. They are excluded from the cloud green suite
-by status `heavy` and run with `make verify-heavy` / `--suite all`.
-
-[133], [177] and [178] share one `scripts/yocto-build.sh` invocation per
-process (sstate fast path; the script prints both DEPLOY= and IMAGE=).
-Each gate still builds the products it needs when selected alone, so
-selection independence is preserved without triple-building in a full
-heavy run.
-"""
+"""Heavy gates: local/release only (Yocto image + release/container audit)."""
 
 from __future__ import annotations
 
@@ -114,39 +103,11 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
             proc.wait(5)
 
 
-@gate(133, "yocto: bitbake eshine-rtos -> deployed artifacts boot "
-      "(musl run on the build-system product)",
+@gate("heavy.yocto_image", "yocto image aggregate (sha256 manifest) + run.sh boots musl hello",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("yocto",), timeout_s=1800.0)
-def gate_133(ctx):
+def gate_heavy_yocto_image(ctx):
     env = ctx.env
-    deploy = _build(ctx)["DEPLOY"]
-    for name in ("eshine.elf", "rtos.bin", "guest2.bin"):
-        if not os.path.isfile(os.path.join(deploy, name)):
-            raise AssertionError("deploy artifact missing: %s/%s"
-                                 % (deploy, name))
-    sock = os.path.join(env.run_dir, "yocto-%d.sock" % os.getpid())
-    argv = [
-        env.qemu,
-        "-M", "virt,virtualization=on,gic-version=3",
-        "-cpu", "cortex-a57", "-m", "512", "-smp", "4",
-        "-display", "none", "-monitor", "none",
-        "-kernel", os.path.join(deploy, "eshine.elf"),
-        "-device", "loader,file=%s,addr=0x50000000,force-raw=on"
-        % os.path.join(deploy, "rtos.bin"),
-        "-device", "loader,file=%s,addr=0x51000000,force-raw=on"
-        % os.path.join(deploy, "guest2.bin"),
-        "-chardev", "socket,id=ser0,path=%s,server=on,wait=on" % sock,
-        "-serial", "chardev:ser0",
-    ]
-    _boot_product(ctx, argv, sock)
-
-
-@gate(177, "yocto image aggregate: boot/ 4 artifacts + run.sh + "
-      "manifest.json (sha256 ledger verified)",
-      fixture=None, suites=("heavy",), status="heavy",
-      artifacts=("yocto",), timeout_s=900.0)
-def gate_177(ctx):
     imgdir = _build(ctx).get("IMAGE", "")
     if not imgdir:
         raise AssertionError("yocto build output missing IMAGE=")
@@ -165,28 +126,14 @@ def gate_177(ctx):
             digest = hashlib.sha256(af.read()).hexdigest()
         if digest != art["sha256"]:
             raise AssertionError("sha256 mismatch %s" % art["name"])
-
-
-@gate(178, "image run.sh boots the product end-to-end (musl hello "
-      "from the aggregated image) - batch D second station",
-      fixture=None, suites=("heavy",), status="heavy",
-      artifacts=("yocto",), timeout_s=900.0)
-def gate_178(ctx):
-    env = ctx.env
-    imgdir = _build(ctx).get("IMAGE", "")
-    if not imgdir:
-        raise AssertionError("yocto build output missing IMAGE=")
     sock = os.path.join(env.run_dir, "image-%d.sock" % os.getpid())
-    _boot_product(ctx, ["bash", os.path.join(imgdir, "run.sh"), sock],
-                  sock)
+    _boot_product(ctx, ["bash", os.path.join(imgdir, "run.sh"), sock], sock)
 
 
-@gate(180, "docker arc: Dockerfile.build pinned toolchain "
-      "(ubuntu:24.04 base) + docker-build/make-release entry scripts + "
-      "container pin audit hooks - batch E first station",
+@gate("heavy.release_scripts", "Dockerfile.build pinned toolchain + docker-build/make-release audit hooks",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("docker",), timeout_s=120.0)
-def gate_180(ctx):
+def gate_heavy_release_scripts(ctx):
     env = ctx.env
     docker_files = ("docker/Dockerfile.build",
                     "scripts/docker-build.sh",

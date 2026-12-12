@@ -44,21 +44,32 @@ def _missing_artifacts(gate: Gate, env: artifacts.Env) -> list[str]:
 
 
 def _session_paths(env: artifacts.Env, tag: str, attempt: int):
-    base = "%s-%d-%d" % (tag, os.getpid(), attempt)
+    safe = tag.replace(".", "-")
+    base = "%s-%d-%d" % (safe, os.getpid(), attempt)
     return (os.path.join(env.run_dir, base + ".sock"),
             os.path.join(env.log_dir, base + ".log"))
 
 
 def shard_groups(groups, k: int, n: int):
-    """Keep every N-th group (1-based k); whole groups, never split."""
-    return [g for i, g in enumerate(groups) if i % n == k - 1]
+    """Deterministic LPT greedy bin-packing across n shards; returns shard k (1-based)."""
+    if n <= 1:
+        return list(groups)
+    buckets: list[list[tuple[int, int, str, object]]] = [[] for _ in range(n)]
+    loads = [0] * n
+    for item in sorted(groups, key=lambda g: (-g[1], g[0])):
+        idx = min(range(n), key=lambda s: (loads[s], s))
+        buckets[idx].append(item)
+        loads[idx] += item[1]
+    chosen = buckets[k - 1]
+    chosen.sort(key=lambda g: g[0])
+    return chosen
 
 
 def _run_fresh(gate: Gate, env: artifacts.Env,
                opts: RunOptions) -> GateResult:
     fixture = fixtures.get(gate.fixture)
     if fixture is None:
-        raise RuntimeError("gate %d has unknown fixture %r"
+        raise RuntimeError("gate %s has unknown fixture %r"
                            % (gate.id, gate.fixture))
     last: Exception | None = None
     log = ""
@@ -67,9 +78,9 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
     # fixture.  Assertion failures retry only up to --retries.
     max_attempts = max(opts.retries, opts.boot_retries)
     for attempt in range(1, max_attempts + 1):
-        sock, log = _session_paths(env, "g%d" % gate.id, attempt)
+        sock, log = _session_paths(env, "g-%s" % gate.id, attempt)
         session = QemuSession(fixture.qemu_args(env, sock), sock, log,
-                              name="gate%d" % gate.id)
+                              name="gate-%s" % gate.id)
         t0 = time.time()
         try:
             try:
@@ -98,7 +109,7 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             last = e
             duration = time.time() - t0
             if opts.forensics:
-                print("  gate %d attempt %d fixture: %s"
+                print("  gate %s attempt %d fixture: %s"
                       % (gate.id, attempt, e))
             session.close()
             continue
@@ -107,7 +118,7 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             duration = time.time() - t0
             tail = session.tail(4000).decode(errors="replace")
             if opts.forensics:
-                print("  gate %d attempt %d failed: %s\n--- output tail ---\n%s"
+                print("  gate %s attempt %d failed: %s\n--- output tail ---\n%s"
                       % (gate.id, attempt, e, tail))
             if attempt < opts.retries:
                 session.close()
@@ -169,7 +180,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
             last = f
             if attempt < max_attempts:
                 if opts.forensics:
-                    print("  scenario %s attempt %d gate %d failed: %s"
+                    print("  scenario %s attempt %d gate %s failed: %s"
                           % (key, attempt, f.gate_id, f.cause))
                 continue
             results.append(GateResult(
@@ -181,7 +192,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 if g.id not in done:
                     results.append(GateResult(
                         g.id, g.name, sc.fixture, SKIP, 0.0,
-                        detail="blocked_by=%d" % f.gate_id, log_path=log,
+                        detail="blocked_by=%s" % f.gate_id, log_path=log,
                         scenario=key))
             return results
         except Exception as e:
@@ -230,7 +241,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
         for attempt in range(1, max_attempts + 1):
             if session is None:
                 sock, log = _session_paths(
-                    env, "b-%s-g%d" % (key, gate.id), attempt)
+                    env, "b-%s-g-%s" % (key, gate.id), attempt)
                 session = QemuSession(fixture.qemu_args(env, sock), sock,
                                       log, name="batch-" + key)
                 try:
@@ -247,7 +258,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                     session.close()
                     session = None
                     if opts.forensics:
-                        print("  batch %s gate %d attempt %d fixture: %s"
+                        print("  batch %s gate %s attempt %d fixture: %s"
                               % (key, gate.id, attempt, e))
                     continue
             t0 = time.time()
@@ -264,7 +275,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                 duration = time.time() - t0
                 last = e
                 if opts.forensics:
-                    print("  batch %s gate %d attempt %d failed: %s"
+                    print("  batch %s gate %s attempt %d failed: %s"
                           % (key, gate.id, attempt, e))
                 session.close()
                 session = None
@@ -321,7 +332,8 @@ def run(selection, env: artifacts.Env | None = None,
 
     # Group scenario gates and shared-boot batches; everything else runs
     # on its own fixture.
-    groups: list[tuple[int, str, object]] = []
+    order_map = {g.id: idx for idx, g in enumerate(selection.gates)}
+    groups: list[tuple[int, int, str, object]] = []
     scen: dict[str, list[Gate]] = {}
     bat: dict[str, list[Gate]] = {}
     for gate in runnable:
@@ -330,19 +342,26 @@ def run(selection, env: artifacts.Env | None = None,
         elif gate.batch:
             bat.setdefault(gate.batch, []).append(gate)
         else:
-            groups.append((gate.id, "gate", gate))
+            w = fixtures.fixture_weight(gate.fixture) + gate.weight
+            groups.append((order_map[gate.id], w, "gate", gate))
     for key, gates in scen.items():
-        groups.append((min(g.id for g in gates), "scenario", (key, gates)))
+        sc = registry.SCENARIOS[key]
+        w = fixtures.fixture_weight(sc.fixture) + sum(2 + g.weight for g in gates)
+        groups.append((min(order_map[g.id] for g in gates), w,
+                       "scenario", (key, gates)))
     for key, gates in bat.items():
-        groups.append((min(g.id for g in gates), "batch", (key, gates)))
+        w = (fixtures.fixture_weight(gates[0].fixture)
+             + sum(2 + g.weight for g in gates))
+        groups.append((min(order_map[g.id] for g in gates), w,
+                       "batch", (key, gates)))
     groups.sort(key=lambda x: x[0])
     if opts.shard:
         k, n = opts.shard
         groups = shard_groups(groups, k, n)
-        print("shard %d/%d: %d of the selected groups run here"
-              % (k, n, len(groups)))
+        print("shard %d/%d: %d of the selected groups run here (weight=%d)"
+              % (k, n, len(groups), sum(g[1] for g in groups)))
 
-    for _, kind, payload in groups:
+    for _, _, kind, payload in groups:
         if kind == "scenario":
             key, gates = payload
             rs = _run_scenario(key, gates, env, opts)
@@ -364,7 +383,7 @@ def run(selection, env: artifacts.Env | None = None,
             report.results.append(r)
             print_result(r)
 
-    report.results.sort(key=lambda r: r.gate_id)
+    report.results.sort(key=lambda r: order_map.get(r.gate_id, 999999))
     report.duration_s = time.time() - t0
     print_summary(report, allow_skip=not opts.strict_artifacts)
     return report

@@ -3,9 +3,8 @@
 
 """Fixture-based gate suite for eshine-os.
 
-The legacy verifier runs all gates in one linear QEMU session.  This
-package runs each gate against its own fixture (a fresh QEMU session or a
-static host check), with explicitly named scenario fixtures for the few
-families whose gates are inherently stateful.  Gate IDs are stable
-documentation anchors: retired gates leave gaps, new gates start at 184.
+This package runs each gate against its own fixture (a fresh QEMU session,
+a shared-boot batch, or a static host check), with explicitly named scenario
+fixtures for inherently stateful families. Gates use stable subsystem-prefixed
+string identifiers (<subsystem>.<name>).
 """
