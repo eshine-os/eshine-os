@@ -5,7 +5,6 @@
  * struct vcpu(guest 态 tick 上下文只握 cur_vcpu,免 VM 反查)。 */
 #include "kernel/include/sched.h"
 
-volatile unsigned long sched_need_resched;   /* asm 桩出口检查(置帧转写) */
 unsigned long sched_preempts;                 /* 抢占计数(vmstat 判据) */
 struct vcpu *sched_console_owner;              /* UART RX 所有权(NULL=host) */
 volatile unsigned long sched_vtimer_recall[4]; /* 站十八A/D:在途回业主标志[cpu];站19D 三核+站20 四核 */

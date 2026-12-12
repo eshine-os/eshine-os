@@ -20,17 +20,57 @@ static struct eshine_vm vm_table[ESHINE_MAX_VMS];
  * DEAD/INIT 下次 vm_create 按新旗建表。 */
 static u8 xvm_acl[ESHINE_MAX_VMS] = { 1, 1, 0 };
 
-/* 站55:PSCI SYSTEM_RESET 复位旗(泵出口消费:teardown 后重建+重启)
- * + per-VM 配额会计(泵量子计数;实时配额调度 BUDGET/USED 会计面) */
-static u8 vm_reset_req[ESHINE_MAX_VMS];
+/* Admission and retirement use the same per-slot lock. No guest,
+ * device cleanup or console output runs inside the critical section. */
+#define HOST_KILL 6UL
+static struct vm_lifetime {
+    unsigned long lock;
+    u32 active;
+    bool reserved;
+    u64 reason;
+    u64 generation;
+} life[ESHINE_MAX_VMS];
+
+static u64 timer_generation[4];
+/* 站25 评审修真:C 臂重复唤醒上界——consume-fail 帧(guest 收到
+ * 注入却 IRQ_NONE 不重装,站十九定谳的死法)在 C 臂下会每泵圈
+ * 再醒=热活锁;计数同 cval 连醒 >2000 次即停醒+吐一行标记
+ * (真绊线:唯一可达的坏类=它),证物交 verify 失败路径自动取证。 */
+static u16 wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
+static u64 wake_retries_cval[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
+
+u64 vm_slot_lock(u32 id)
+{
+    u64 flags, old;
+    u32 failed;
+    unsigned long *lock;
+
+    if (id >= ESHINE_MAX_VMS)
+        panic("invalid VM slot");
+    lock = &life[id].lock;
+
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(flags) :: "memory");
+    do {
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(old) : "r"(lock) : "memory");
+        if (old) {
+            __asm__ volatile("yield");
+            continue;
+        }
+        __asm__ volatile("stxr %w0, %2, [%1]" : "=&r"(failed)
+                         : "r"(lock), "r"(1UL) : "memory");
+        if (!failed)
+            return flags;
+    } while (1);
+}
+
+void vm_slot_unlock(u32 id, u64 flags)
+{
+    __asm__ volatile("stlr xzr, [%0]\n\tmsr daif, %1"
+                     :: "r"(&life[id].lock), "r"(flags) : "memory");
+}
+
 static u64 vm_quanta[ESHINE_MAX_VMS];
 static u64 vm_preempts[ESHINE_MAX_VMS];   /* 站56:per-VM 抢占会计 */
-
-void vm_request_reset(u32 id)
-{
-    if (id < ESHINE_MAX_VMS)
-        vm_reset_req[id] = 1;
-}
 
 u64 vm_quanta_of(u32 id)
 {
@@ -155,20 +195,17 @@ bool vm_transition(struct eshine_vm *vm, enum vm_state next)
     return true;
 }
 
-int vm_create(u32 id)
+static int create_reserved(u32 id)
 {
-    struct eshine_vm *vm;
+    struct eshine_vm *vm = &vm_table[id];
 
-    if (id >= ESHINE_MAX_VMS) {
-        console_puts("no such vm\n");
-        return -1;
-    }
-    vm = &vm_table[id];
     if (vm->state == VM_DEAD)
         vm_transition(vm, VM_INIT);            /* DEAD→INIT 槽位复用 */
     if (vm->state != VM_INIT) {
+        console_lock();
         vm_id_label(id);
         console_puts("denied: slot busy\n");
+        console_unlock();
         return -1;
     }
 
@@ -216,8 +253,10 @@ int vm_create(u32 id)
             dtb_size > VM_DTB_BUDGET ||
             vm_geo[id].dtb_off > vm_geo[id].ram_size ||
             dtb_size > vm_geo[id].ram_size - vm_geo[id].dtb_off) {
+            console_lock();
             vm_id_label(id);
             console_puts("dtb rejected (bad blob)\n");
+            console_unlock();
             return -1;
         }
         memcpy((void *)(vm_geo[id].ram_pa + vm_geo[id].dtb_off), blob, dtb_size);
@@ -267,36 +306,12 @@ int vm_create(u32 id)
         for (vi = 0; vi < nvc; vi++) {
             struct vcpu *v = &vm->vcpus[vi];
 
-            memset(v->gprs, 0, sizeof(v->gprs));
+            /* Every previous writer has retired, including FPSIMD save. */
+            memset(v, 0, sizeof(*v));
+            wake_retries[id * ESHINE_MAX_VCPUS + vi] = 0;
+            wake_retries_cval[id * ESHINE_MAX_VCPUS + vi] = 0;
             v->idx = vi;
-            v->exit_reason = VCPU_EXIT;
-            /* 帧尾复位(第五-八站字段):DEAD->INIT 槽位复用时不许带
-             * 出旧值(wait_state 残 1 则新客永不被泵,潜在雷实测前修) */
-            v->vtimer_ctl = 0UL;
-            v->vtimer_cval = 0UL;
-            v->mdscr = 0UL;         /* 站53:debug ctrl 槽清零起步 */
-            v->sp_el0 = 0UL;        /* 站十四:guest current 槽清零起步
-                                      * (Linux primary 早期 init_cpu_task
-                                      * 自会写入 init_task) */
-            v->wait_reason = 0UL;
-            v->wait_state = 0UL;
-            /* 站28 vtimer 专站补遗(帧即真相同律的站16 漏网):SCTLR/
-             * TTBR0/TCR/VBAR/CPACR/LR0/VMCR/FP 入帧后从未进"槽位复用
-             * 不许带旧值"复位清单——DEAD->CREATE 复用时新客带着前世
-             * SCTLR(M=1)入场:引导的 bss 清零抹掉正在翻译的页表,
-             * 取指即 L2 翻译错;向量取指落同址=向量自陷风暴,泵
-             * "跑到出"楔死宿主壳([79] 脸;-d int 230MB 风暴定谳,
-             * ELR=FAR=VBAR 同址无限循环)。全清=与冷靴 bss 帧
-             * 完全同构,引导自会按新几何建表、设 VBAR、配 ICV。 */
-            v->sctlr = 0UL;         /* MMU 关起步 */
-            v->ttbr0 = 0UL;
-            v->tcr = 0UL;
-            v->vbar = 0UL;           /* guest 首异常前自设(boot 契约) */
-            v->cpacr = 0UL;          /* FPEN 关:首 FP 指令走 guest lazy 陷阱 */
-            v->lr_vtimer = 0UL;      /* 无陈尸 vLR 可装 */
-            v->vmcr = 0UL;           /* 虚拟面全关起步,guest 经 ICV 自配 */
-            v->fpcr = 0UL;
-            v->fpsr = 0UL;
+            v->tpidr_el1 = vi;
             if (vi == 0) {
                 v->pc = vm_geo[id].entry;      /* 帧即真相:新跑=初始化帧 */
                 v->sp = 0x40200000UL;          /* guest 自会重设 */
@@ -313,41 +328,37 @@ int vm_create(u32 id)
 
     if (stage2_build(&vm->space, vm->vmid, vm->mem, vm->n_mem,
                      vm->devices, vm->n_dev) != 0) {
+        console_lock();
         vm_id_label(id);
         console_puts("stage2_build rejected config\n");
+        console_unlock();
         return -1;
     }
-    if (id == 2) {
-        sched_poke_cpu1();          /* 站十八D:CPU1 泵即扫新客 */
-        sched_poke_cpu2();          /* 站19D:CPU2 泵同醒(扫到的是无帧
-                                     * 停泊的 vcpu1,睡回;CPU_ON 再醒) */
-        sched_poke_cpu3();          /* 站二十:CPU3 同醒(vm0.vcpu1 专泵) */
-    }
     vm_transition(vm, VM_CREATED);
+    console_lock();
     vm_id_label(id);
     console_puts("CREATED (ram ");
     console_puthex(vm->mem[0].pa);
     console_puts(", entry ");
     console_puthex(vm->vcpus[0].pc);
     console_puts(")\n");
+    console_unlock();
     return 0;
 }
 
 /* 异步启动:置 RUNNING 立即回 shell,跑动交给调度泵(shell 等输入处)。 */
-int vm_start(u32 id)
+static int start_reserved(u32 id)
 {
     struct eshine_vm *vm;
     bool resumed;
 
-    if (id >= ESHINE_MAX_VMS) {
-        console_puts("no such vm\n");
-        return -1;
-    }
     vm = &vm_table[id];
     resumed = (vm->state == VM_PAUSED);
     if (vm->state != VM_PAUSED && vm->state != VM_CREATED) {
+        console_lock();
         vm_id_label(id);
         console_puts("denied: vmcreate first\n");
+        console_unlock();
         return -1;
     }
     if (!resumed && id == 2) {
@@ -358,16 +369,17 @@ int vm_start(u32 id)
         u32 magic = *(volatile u32 *)(vm_geo[2].ram_pa +
                                       (vm_geo[2].entry - VM_RAM_IPA) + 0x38);
         if (magic != 0x644d5241u) {          /* "ARM\x64" */
+            console_lock();
             vm_id_label(id);
             console_puts("denied: Linux Image not loaded at slot 2\n");
             console_puts("  bootstrap it: scripts/bootstrap.sh --fetch\n");
             console_puts("  (or --adopt --from ... ), then restart make run\n");
+            console_unlock();
             return -1;
         }
     }
     if (!resumed && id != 1)
         virtio_net_attach(vm);
-    vm_transition(vm, VM_RUNNING);           /* 断点续跑 / 新跑 */
     if (!resumed) {
         /* VM 出生即清 stage-1(第十四站从 vcpu_run 收编至此:进场不许
          * 碰 guest 的 SCTLR_EL1,出生清一次防上一位 guest 的陈旧页表
@@ -379,91 +391,100 @@ int vm_start(u32 id)
         __asm__ volatile("msr sctlr_el1, %0" :: "r"(sctlr));
         vcpu_flush_all_tables();   /* 站19D:出生口同熄(同 vm_finish 理由) */
     }
-    if (id == 2) {
-        sched_poke_cpu1();          /* 站十八D:CPU1 泵即扫 */
-        sched_poke_cpu2();          /* 站19D:CPU2 同醒(vcpu1 仍停泊则睡回) */
-        sched_poke_cpu3();          /* 站二十:CPU3 同醒(vm0.vcpu1 专泵) */
-    }
+    console_lock();
     vm_id_label(id);
     if (resumed)
         console_puts("resumed (breakpoint)\n");
     else
         console_puts("entering EL1 via stage-2 (non-identity map)\n");
+    console_unlock();
     return 0;
 }
 
 /* 退场善后:yield 暂停/死亡,两者都回收 RX 所有权(guest 不再读线)。 */
-/* 站十八D:VM 状态锁——kill(CPU0)与在途退场(CPU1 的 vm_finish)
- * 对同一 VM 的迁移都是"查后写",跨核非原子窗互踩即表外 panic。锁内
- * 重检 RUNNING 者独占入殓/让出;他侧见已入殓只收 owner。锁外打印。 */
-static volatile unsigned long vm_state_lock;
-
-static void vm_state_lock_take(void)
+/* Reserve across the entire automatic reset, including DEAD -> INIT.
+ * Publish RUNNING only after device, frame and translation setup. */
+static void publish_slot(u32 id, bool start)
 {
-    for (;;) {
-        unsigned long v;
+    u64 flags = vm_slot_lock(id);
 
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&vm_state_lock) : "memory");
-        if (!v) {
-            unsigned long ok;
-
-            __asm__ volatile("stxr %w0, %2, [%1]"
-                             : "=&r"(ok)
-                             : "r"(&vm_state_lock), "r"(1UL) : "memory");
-            if (!ok)
-                return;
-        }
-        __asm__ volatile("wfe");
+    if (start) {
+        if (vm_table[id].state == VM_CREATED)
+            life[id].generation++;
+        vm_transition(&vm_table[id], VM_RUNNING);
     }
+    life[id].reserved = false;
+    vm_slot_unlock(id, flags);
+    if (start)
+        __asm__ volatile("dsb ishst\n\tsev" ::: "memory");
 }
 
-static void vm_state_lock_drop(void)
+static int manage_slot(u32 id, bool start)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&vm_state_lock) : "memory");
-    __asm__ volatile("sev");
+    u64 flags;
+    int ret;
+
+    if (id >= ESHINE_MAX_VMS) {
+        console_puts("no such vm\n");
+        return -1;
+    }
+    flags = vm_slot_lock(id);
+    if (life[id].reserved || vm_table[id].state == VM_TEARDOWN ||
+        vm_table[id].state == VM_RUNNING) {
+        vm_slot_unlock(id, flags);
+        vm_id_label(id);
+        console_puts(start ? "denied: vmcreate first\n" : "denied: slot busy\n");
+        return -1;
+    }
+    life[id].reserved = true;
+    vm_slot_unlock(id, flags);
+    ret = start ? start_reserved(id) : create_reserved(id);
+    publish_slot(id, start && !ret);
+    return ret;
 }
 
-static void vm_finish(u32 id, u64 reason)
+int vm_create(u32 id) { return manage_slot(id, false); }
+int vm_start(u32 id) { return manage_slot(id, true); }
+
+/* Only the last departure, or the closer of an idle slot, gets here. */
+static void finish_drain(u32 id, u64 reason)
 {
     struct eshine_vm *vm = &vm_table[id];
-    bool paused = false, dead = false;
+    struct vcpu *owner = sched_console_owner;
+    bool restart = false;
+    u64 flags;
 
-    vm->vu.flush_at = 0;                /* 站23C:即冲口同步熄武装——陈旧
-                                           * 死线不得再对死台开冲(评审 c) */
-    vuart_tx_flush(&vm->vu, id);        /* 死/停前冲尾:半行不吞(tag 定前缀) */
-    vm_state_lock_take();
-    if (vm->state != VM_RUNNING) {
-        vm_state_lock_drop();
-        /* 已入殓/已让出(他侧先手):只收 owner,不二次迁移 */
-        if (sched_console_owner && vm_of_vcpu(sched_console_owner) == vm)
-            sched_console_owner = NULL;   /* 站19D:owner 按 VM 收(vm2 双 vcpu) */
-        return;
+    vm->vu.flush_at = 0;
+    vuart_tx_flush(&vm->vu, id);
+    if (owner && vm_of_vcpu(owner) == vm) {
+        sched_console_owner = NULL;
+        if (reason == HOST_KILL)
+            console_puts("console -> host\n");
     }
-    if (reason == VCPU_YIELD) {
-        vm->state = VM_PAUSED;          /* 锁内自证迁移,表语义构造成立 */
-        paused = true;
-    } else {
-        vm->state = VM_TEARDOWN;
-        vm->state = VM_DEAD;
-        dead = true;
-    }
-    vm_state_lock_drop();
-    if (paused) {
-        vm_id_label(id);
-        console_puts("yielded -> PAUSED (vmrun to resume)\n");
-    } else if (dead) {
+    if (reason != VCPU_YIELD)
         virtio_net_reset(vm);
-        vm_id_label(id);
-        if (reason == VCPU_FAULT)
-            console_puts("faulted -> VM_DEAD\n");
-        else
-            console_puts("VM_DEAD\n");
-    }
-    sched_console_owner = NULL;   /* guest 不再读线,RX 归还宿主 */
-    /* 站19D:生命周期口熄表记账(死/停后槽位可被 vmcreate 复用,同值
-     * VTTBR 下重建页表;进场侧按值对比判不出,此口强制下一进场全量
-     * flush,防旧 stage-2 缓存泄给新客) */
     vcpu_flush_all_tables();
+    flags = vm_slot_lock(id);
+    if (reason != VCPU_YIELD)
+        vm_transition(vm, VM_DEAD);
+    life[id].reserved = reason == VCPU_RESET;
+    vm_slot_unlock(id, flags);
+
+    console_lock();
+    vm_id_label(id);
+    if (reason == HOST_KILL)
+        console_puts("killed (host authority)\n");
+    else if (reason == VCPU_YIELD)
+        console_puts("yielded -> PAUSED (vmrun to resume)\n");
+    else
+        console_puts(reason == VCPU_FAULT ? "faulted -> VM_DEAD\n" : "VM_DEAD\n");
+    console_unlock();
+    if (reason == VCPU_RESET) {
+        restart = !create_reserved(id) && !start_reserved(id);
+        publish_slot(id, restart);
+        if (!restart)
+            console_puts("PSCI reset failed\n");
+    }
 }
 
 struct vcpu *vm_vcpu_idx(u32 id, u32 vidx)   /* 站19D:(id,vidx) -> vcpu */
@@ -523,7 +544,8 @@ struct vcpu *vm_vtimer_runnable_owner(u32 cpu)
         return NULL;
     vm = &vm_table[own >> 4];
     v = &vm->vcpus[own & 0xFUL];
-    if (vm->state != VM_RUNNING || v->wait_state != 0UL)
+    if (vm->state != VM_RUNNING || v->wait_state != 0UL ||
+        timer_generation[cpu] != life[own >> 4].generation)
         return NULL;
     return v;
 }
@@ -564,12 +586,6 @@ u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size)
  * 宿主低址区预算无虞)。vmtrail 带可选 N(默认 512):16K 行全量
  * 倾倒是串口级灾难。 */
 #define TRAIL_N 16384
-/* 站25 评审修真:C 臂重复唤醒上界——consume-fail 帧(guest 收到
- * 注入却 IRQ_NONE 不重装,站十九定谳的死法)在 C 臂下会每泵圈
- * 再醒=热活锁;计数同 cval 连醒 >2000 次即停醒+吐一行标记
- * (真绊线:唯一可达的坏类=它),证物交 verify 失败路径自动取证。 */
-static u16 wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
-static u64 wake_retries_cval[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
 struct trail_slot {
     u32 cpu;
     u32 ev;
@@ -693,8 +709,15 @@ u32 sched_vtimer_sweep(void)
     for (id = 0; id < ESHINE_MAX_VMS; id++) {
         u32 vi;
 
-        if (vm_table[id].state != VM_RUNNING)
+        u64 flags;
+
+        if (!vm_on_cpu(id, cpu_id()))
             continue;
+        flags = vm_slot_lock(id);
+        if (vm_table[id].state != VM_RUNNING) {
+            vm_slot_unlock(id, flags);
+            continue;
+        }
         for (vi = 0; vi < vm_vcpu_count(id); vi++) {
             struct vcpu *v = &vm_table[id].vcpus[vi];
 
@@ -717,6 +740,7 @@ u32 sched_vtimer_sweep(void)
             woke++;
             trail_add(2, ((u64)id << 4) | vi, now);
         }
+        vm_slot_unlock(id, flags);
     }
     return woke;
 }
@@ -727,7 +751,7 @@ u32 sched_vtimer_sweep(void)
 /* 单 VM 跑一轮:就绪/等待过滤+WOKE 与设备注入+共享面装载+切出保存
  * +原因善后。CPU0 泵(前台过滤在泵侧)与 CPU1 专泵共用;前台过滤
  * 不在函数内——vm2 在 CPU1 无 RX 直读竞争(owner 环推送),免过滤。 */
-static bool pump_run_vcpu(u32 id, u32 vi)
+static bool run_admitted(u32 id, u32 vi, u64 *result)
 {
     struct eshine_vm *vm = &vm_table[id];
     struct vcpu *v = &vm->vcpus[vi];
@@ -826,16 +850,12 @@ static bool pump_run_vcpu(u32 id, u32 vi)
     }
     trail_add(3, ((u64)id << 4) | vi,
               (v->wait_state << 8) | v->wait_reason);
-    sched_vtimer_last[cpu_id()] = (id << 4) | vi;   /* 站十八A/D+19D:
-                                        * 物理 CNTV 归属随本核进场;
-                                        * (vm,vcpu) 打包进 last */
     v->slice_left = SCHED_QUANTUM_TICKS;
     /* 站十六:GIC 虚拟面恢复必须在 WOKE 注入之前(注入覆写成新唤醒;
      * 放后面会吃掉刚注入的 v27,睡眠永不醒,实测)。LR0 是 per-pCPU
      * 单点:双 vtimer 客并跑,泵为 vm0 注入会覆写 vm2 未认领的 tick。 */
     __asm__ volatile("msr ich_lr0_el2, %0" :: "r"(v->lr_vtimer));
     __asm__ volatile("msr ich_vmcr_el2, %0" :: "r"(v->vmcr));
-    sched_need_resched = 0;
     if (v->wait_state == 2UL) {        /* WOKE 专属 vtimer(27/扫描经
                                         * ctx 表定位;RX 走直通 runnable
                                         * 不经 WOKE——两源零串台) */
@@ -910,6 +930,10 @@ static bool pump_run_vcpu(u32 id, u32 vi)
     __asm__ volatile("msr sctlr_el1, %0" :: "r"(v->sctlr));
     __asm__ volatile("msr cntv_cval_el0, %0" :: "r"(v->vtimer_cval));
     __asm__ volatile("msr cntv_ctl_el0, %0" :: "r"(v->vtimer_ctl));
+    /* Publish the timer owner only after loading this incarnation's
+     * hardware timer, with IRQs still masked. */
+    sched_vtimer_last[cpu_id()] = (id << 4) | vi;
+    timer_generation[cpu_id()] = life[id].generation;
     reason = vcpu_run(v, vm->space.vttbr);
     vm_quanta[id]++;                    /* 站55:per-VM 量子会计 */
 
@@ -974,17 +998,50 @@ static bool pump_run_vcpu(u32 id, u32 vi)
          * 0x1d / VM 死亡三口(裸机客另有 host HVC#4 自报)。 */
         (void)0;
     } else {
-        vm_finish(id, reason);        /* YIELD/EXIT/FAULT */
-        if (vm_reset_req[id]) {       /* 站55:SYSTEM_RESET 复位链——
-                                       * teardown 后按旗重建+重启(泵出口
-                                       * 语境=内核语境,vm_create/print
-                                       * 同锁安全) */
-            vm_reset_req[id] = 0;
-            vm_create(id);
-            vm_start(id);
-        }
+        *result = reason;
     }
     return true;
+}
+
+static bool pump_run_vcpu(u32 id, u32 vi)
+{
+    struct eshine_vm *vm = &vm_table[id];
+    struct vm_lifetime *l = &life[id];
+    u64 flags, reason = VCPU_PREEMPT;
+    bool ran, finish;
+
+    if (vm->state != VM_RUNNING)
+        return false;
+    flags = vm_slot_lock(id);
+    if (vm->state != VM_RUNNING || l->reserved || (l->active & (1U << vi))) {
+        vm_slot_unlock(id, flags);
+        return false;
+    }
+    /* vm_cpu_map pins each vCPU to exactly one non-reentrant pump. */
+    l->active |= 1U << vi;
+    vm_slot_unlock(id, flags);
+
+    ran = run_admitted(id, vi, &reason);
+
+    flags = vm_slot_lock(id);
+    if (reason != VCPU_PREEMPT && vm->state == VM_RUNNING) {
+        l->reason = reason;
+        l->reserved = true;
+        vm_transition(vm, reason == VCPU_YIELD ? VM_PAUSED : VM_TEARDOWN);
+    }
+    /* Terminal or reset exits from a peer override a cooperative pause. */
+    if ((reason == VCPU_FAULT || reason == VCPU_EXIT ||
+         reason == VCPU_RESET) && vm->state == VM_PAUSED) {
+        l->reason = reason;
+        vm_transition(vm, VM_TEARDOWN);
+    }
+    l->active &= ~(1U << vi);
+    finish = !l->active && l->reserved;
+    reason = l->reason;
+    vm_slot_unlock(id, flags);
+    if (finish)
+        finish_drain(id, reason);
+    return ran;
 }
 
 /* 站23C:全帧泊位判(武装与 fire 时刻共用同一静默判)——任一
@@ -1049,10 +1106,18 @@ bool sched_pump(void)
     if (sched_vtimer_recall[cpu_id()]) {
         u32 last = (u32)sched_vtimer_last[cpu_id()];
         u32 lid = last >> 4, lvi = last & 0xF;
+        bool stale = true;
 
         sched_vtimer_recall[cpu_id()] = 0UL;
-        if (vm_table[lid].state != VM_RUNNING ||
-            vm_cpu_map[lid][lvi] != cpu_id())
+        if (lid < ESHINE_MAX_VMS) {
+            u64 flags = vm_slot_lock(lid);
+
+            stale = vm_table[lid].state != VM_RUNNING ||
+                    timer_generation[cpu_id()] != life[lid].generation ||
+                    vm_cpu_map[lid][lvi] != cpu_id();
+            vm_slot_unlock(lid, flags);
+        }
+        if (stale)
             vgic_wake_waiter();
         else
             rr_next = lid;
@@ -1131,51 +1196,49 @@ void pump_cpu(u32 cpu)
 int vm_kill(u32 id)
 {
     struct eshine_vm *vm;
-    bool already;
+    u64 flags;
+    bool idle;
 
     if (id >= ESHINE_MAX_VMS) {
         console_puts("no such vm\n");
         return -1;
     }
     vm = &vm_table[id];
-    /* 站十四:RUNNING 也入列——宿主对僵尸客的绝对处决权。ARM 单核
-     * 无 EL2 级不可屏蔽抢占(DAIF 关尽的死循环客把 PPI26 也挡掉,
-     * Linux panic 后实测 shell 冻结),管理面处决是唯一解;无异步
-     * 问题:shell 命令即原子段,执行时泵必不在跑,帧为静态槽位。
-     * 死客(INIT/DEAD)拒绝:无事可做,防误报。 */
-    if (vm->state != VM_CREATED && vm->state != VM_PAUSED &&
-        vm->state != VM_RUNNING) {
+    flags = vm_slot_lock(id);
+    if (life[id].reserved || (vm->state != VM_CREATED &&
+        vm->state != VM_PAUSED && vm->state != VM_RUNNING)) {
+        vm_slot_unlock(id, flags);
         vm_id_label(id);
         console_puts("kill denied (dead or never created)\n");
         return -1;
     }
-    if (sched_console_owner && vm_of_vcpu(sched_console_owner) == vm) {
-        sched_console_owner = NULL;         /* 管理面接管输入路由(按 VM) */
-        console_puts("console -> host\n");
+    vm_transition(vm, VM_TEARDOWN);
+    life[id].reserved = true;
+    life[id].reason = HOST_KILL;
+    idle = !life[id].active;
+    vm_slot_unlock(id, flags);
+    if (idle) {
+        finish_drain(id, HOST_KILL);
+    } else {
+        u64 start, freq, now;
+
+        /* Wake sleeping pumps and wait briefly for remote vCPUs to drain. */
+        __asm__ volatile("dsb ishst\n\tsev" ::: "memory");
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+        while (__atomic_load_n(&life[id].reserved, __ATOMIC_ACQUIRE) &&
+               vm->state == VM_TEARDOWN) {
+            __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+            if (freq && (now - start) >= freq + freq / 2UL) {
+                console_lock();
+                vm_id_label(id);
+                console_puts("teardown pending (remote vCPU busy)\n");
+                console_unlock();
+                break;
+            }
+            __asm__ volatile("yield");
+        }
     }
-    vm_state_lock_take();
-    already = !(vm->state == VM_CREATED || vm->state == VM_PAUSED ||
-                vm->state == VM_RUNNING);
-    if (!already) {
-        vm->state = VM_TEARDOWN;   /* 站十八D:锁内自证迁移(kill 与
-                                     * CPU1 在途退场赛跑,查后写互踩会
-                                     * 表外 panic;谁先见 RUNNING 谁入殓) */
-        vm->state = VM_DEAD;
-    }
-    vm_state_lock_drop();
-    if (already) {
-        vm_id_label(id);
-        console_puts("kill denied (already closing)\n");
-        return -1;
-    }
-    virtio_net_reset(vm);
-    if (id == 2) {
-        sched_poke_cpu1();          /* 站十八D:即扫即停 */
-        sched_poke_cpu2();          /* 站19D:CPU2 同扫(其 vcpu1 一并收尸) */
-        sched_poke_cpu3();          /* 站二十:CPU3 同醒(vm0.vcpu1 专泵) */
-    }
-    vm_id_label(id);
-    console_puts("killed (host authority)\n");
     return 0;
 }
 
@@ -1183,16 +1246,19 @@ int vm_net_configure(bool enabled)
 {
     enum vm_state rt_state, linux_state;
     int ret = -1;
+    u64 f0 = vm_slot_lock(0);
+    u64 f2 = vm_slot_lock(2);
 
-    vm_state_lock_take();
     rt_state = vm_table[0].state;
     linux_state = vm_table[2].state;
-    if ((rt_state == VM_INIT || rt_state == VM_DEAD) &&
+    if (!life[0].reserved && !life[2].reserved &&
+        (rt_state == VM_INIT || rt_state == VM_DEAD) &&
         (linux_state == VM_INIT || linux_state == VM_DEAD)) {
         virtio_net_set_link(enabled);
         ret = 0;
     }
-    vm_state_lock_drop();
+    vm_slot_unlock(2, f2);
+    vm_slot_unlock(0, f0);
     return ret;
 }
 
@@ -1202,16 +1268,23 @@ int vm_xvm_acl(u32 id, u32 on)
 {
     struct eshine_vm *vm;
     int had, now;
+    u64 flags;
 
     if (id >= ESHINE_MAX_VMS || (id != 0 && id != 1))
         return -1;                     /* 窗只属 vm0/vm1(站47 几何) */
     vm = &vm_table[id];
+    flags = vm_slot_lock(id);
+    if (life[id].reserved) {
+        vm_slot_unlock(id, flags);
+        return -1;
+    }
     had = xvm_acl[id];
     now = on ? 1 : 0;
     xvm_acl[id] = (u8)now;
     if (had != now && vm->state != VM_INIT && vm->state != VM_DEAD)
         stage2_window_toggle(&vm->space, 0x41200000UL,
                              0x52000000UL, S2_ATTR_NORMAL, now);
+    vm_slot_unlock(id, flags);
     return 0;
 }
 

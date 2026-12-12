@@ -115,7 +115,8 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
-    t->pend_owner = NULL;
+    __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
+    t->pend_mutex = NULL;
     t->timed_out = 0;
     t->low_warned = 0;              /* 站23B:守卫一次性旗,复用槽必清 */
     t->ttbr = 0;                    /* 站29:0=内核 PGD;EL0 任务由
@@ -270,8 +271,7 @@ void rt_task_exit(void)             /* noreturn:DEAD 后必切走 */
     rt_task_t *next;
     u64 d = rt_daif_save();         /* 站69:拣选->切换窗全程屏蔽 */
 
-    rt_cur->state = RT_DEAD;
-    rdy_remove(rt_cur);              /* 站19:清自拣残令牌——否则摘头会
+    rt_rdy_leave(rt_cur, RT_DEAD);              /* 站19:清自拣残令牌——否则摘头会
                                       * 摘到自己,DEAD 被复活的假醒 */
     if (rt_fp_owner == rt_cur)       /* 站19C:持权者退场即弃权——槽位
                                       * 会被 create 复用,stale owner 指
@@ -289,12 +289,14 @@ void rt_task_exit(void)             /* noreturn:DEAD 后必切走 */
 
 void rt_sleep_ticks(u64 n)
 {
+    u64 d = rt_daif_save();
+
     rt_cur->wake_tick = rt_ticks + n;
     rt_cur->wait_src = RT_WSRC_SLEEP;  /* 站43:归属列 */
-    rt_cur->state = RT_SLEEP;
-    rdy_remove(rt_cur);              /* 站19:真挂睡前清自拣令牌——不清则
+    rt_rdy_leave(rt_cur, RT_SLEEP);              /* 站19:真挂睡前清自拣令牌——不清则
                                       * rt_sched 摘到自己即"醒",睡不
                                       * 落地变忙自旋,饿死低优先就绪者 */
+    rt_daif_load(d);
     rt_sched();                      /* 让位;醒来从此处继续 */
 }
 
@@ -315,8 +317,7 @@ void rt_block_rx(void)
     }
     rt_cur->wait_mask = RT_RX_BIT;
     rt_cur->wait_src = RT_WSRC_RX;  /* 站43:归属列 */
-    rt_cur->state = RT_BLOCK;
-    rdy_remove(rt_cur);              /* 站19:同上,真阻塞必清令牌 */
+    rt_rdy_leave(rt_cur, RT_BLOCK);              /* 站19:同上,真阻塞必清令牌 */
     rt_daif_load(d);                /* 窗闭合:此后 ISR 见 BLOCK 即正确唤醒 */
     rt_sched();
 }
@@ -367,18 +368,15 @@ void rt_task_wake_sleepers(void)
     for (i = 0; i < RT_POOL_MAX; i++) {
         rt_task_t *t = &pool[i];
 
-        if (TASK_LIVE(t) && t->state == RT_SLEEP &&
-            ((long long)rt_ticks - (long long)t->wake_tick) >= 0)
-            rt_ready_push(t);
-        /* 站21A:超时挂等到账。哨兵门 pend_deadline!=0——wait_mask
-         * 型(壳 RX)与事件注册表型(不挂 wq)的 BLOCK 一律免疫
-         * (评审核:假醒热自旋/rdy 双份入队);有符号惯用法同上
-         * (u64 直减下溢=永不超时)。摘链+owner PI 重算同在
-         * rt_timeout_unpend(ISR 语境自带互斥,demo 全核 0 亲和)。 */
+        if (t->state == RT_SLEEP && (s64)(rt_ticks - t->wake_tick) >= 0)
+            rt_wake_sleeping(t);
+        /* Mutex and message waiters recheck expiry under their object lock. */
         if (TASK_LIVE(t) && t->state == RT_BLOCK && t->pend_deadline &&
             (long long)rt_ticks - (long long)t->pend_deadline >= 0) {
             if (t->wait_src == RT_WSRC_MSG) {
                 rt_msg_timeout(t);
+            } else if (t->wait_src == RT_WSRC_MUT) {
+                rt_mutex_timeout(t);
             } else {
                 rt_timeout_unpend(t);
                 t->pend_deadline = 0;
@@ -419,14 +417,8 @@ void rt_task_wake_sleepers(void)
              * 正身:child 被醒(READY)而队链丢失,调度永不再选,
              * 内核健康空转到地老天荒。孤儿=队操作在 fork/exec churn
              * 下丢链的直接证词。 */
-            if (t->state == RT_READY && !rt_rdy_find(t)) {
-                /* 站68D:跨核陈旧读复检——他核 pick 可能在初读 READY
-                 * 之后摘链置 RUN(rt_pick_ready 锁内原子),find 失败仅
-                 * 证明"走链瞬间不在队",不足以定孤儿;复读 state 仍
-                 * READY 才是真孤儿(volatile 防编译器缓存初读)。 */
-                if (*(volatile u32 *)&t->state == RT_READY)
-                    rt_stack_poison(i, t, lo, hi);
-            }
+            if (t->state == RT_READY && rt_rdy_orphan(t))
+                rt_stack_poison(i, t, lo, hi);
         }
     }
 }

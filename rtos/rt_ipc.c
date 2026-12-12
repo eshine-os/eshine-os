@@ -51,8 +51,8 @@ int rt_event_wait(rt_event_t *e, u32 want, int and_mode, u32 *got)
         e->wait[e->nw].want = want;
         e->wait[e->nw].and_mode = and_mode;
         e->nw++;
-        rt_cur->state = RT_BLOCK;
-        rdy_remove(rt_cur);             /* 站19:清自拣残令牌再挂 */
+        rt_cur->wait_src = RT_WSRC_NONE;
+        rt_rdy_leave(rt_cur, RT_BLOCK);             /* 站19:清自拣残令牌再挂 */
         rt_daif_load(d);
         rt_sched();
         /* 被摇醒(允许重试):摘注册,回环复核——命中即耗,未中再挂 */
@@ -88,7 +88,6 @@ void rt_event_set(rt_event_t *e, u32 bits)
         if (met) {
             /* 只醒不耗:位由醒者复核环自耗(先到先得广播唤醒语义)。
              * setter 代耗会让复核扑空,醒者永远重挂(手验抓出)。 */
-            w->t->state = RT_READY;
             rt_ready_push(w->t);
             if (w->t->prio < rt_cur->prio)
                 woke_higher = 1;
@@ -130,14 +129,14 @@ int rt_queue_send_to(rt_queue_t *q, u64 msg, u64 ticks)
             q->count++;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->state = RT_BLOCK;
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->tx_h;
             rt_cur->pend_qt = &q->tx_t;
-            rt_cur->pend_owner = NULL;
+            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
             rt_wq_push(&q->tx_h, &q->tx_t, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         }
         rt_daif_load(d);
         if (got) {
@@ -170,14 +169,14 @@ int rt_queue_recv_to(rt_queue_t *q, u64 *msg, u64 ticks)
             q->count--;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->state = RT_BLOCK;
+            rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->rx_h;
             rt_cur->pend_qt = &q->rx_t;
-            rt_cur->pend_owner = NULL;
+            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
             rt_wq_push(&q->rx_h, &q->rx_t, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         }
         rt_daif_load(d);
         if (got) {

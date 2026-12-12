@@ -41,7 +41,7 @@ enum vm_state {
 /* 实体内嵌(静态全量,spec §2):槽位生命周期即 VM 生命周期。
  * 分配器落地后只需把内嵌数组换成指针,builder 与命令层不动。 */
 struct eshine_vm {
-    enum vm_state state;
+    volatile enum vm_state state;
     u64 vmid;                          /* VTTBR.VMID(8-bit) */
     u32 n_mem, n_dev;
     struct vcpu       vcpus[ESHINE_MAX_VCPUS];
@@ -65,20 +65,21 @@ int  vm_start(u32 id);           /* 异步启动:置 RUNNING 立即回 */
 struct vcpu *vm_vcpu(u32 id);         /* id -> vcpu(console owner 用) */
 struct vcpu *vm_vcpu_idx(u32 id, u32 vidx);  /* 站19D:(id,vidx) -> vcpu */
 struct eshine_vm *vm_of_vcpu(struct vcpu *v);   /* vcpu -> 所属 VM(mmio 分发用) */
+u64 vm_slot_lock(u32 id);
+void vm_slot_unlock(u32 id, u64 flags);
 struct vcpu *vm_vtimer_runnable_owner(u32 cpu); /* 站28:本核 vtimer 归属的可跑业主
                                                  * (27 宿主语境第四类活火判据) */
 u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size);  /* 静态翻译(virtio/vuart 设备数据面) */
-int  vm_kill(u32 id);
+int  vm_kill(u32 id); /* 0 = accepted, completion is published as VM_DEAD */
 void vm_list(void);
 bool vm_guest_ram_contains(u64 pa, u64 len);
 void vm_dbg_dump(void);
 void vm_s2_ram_dump(u32 id);
 int vm_net_configure(bool enabled);
 int vm_xvm_acl(u32 id, u32 on);
-void vm_request_reset(u32 id);       /* 站55:PSCI SYSTEM_RESET 复位旗 */
 u64 vm_quanta_of(u32 id);            /* 站55:per-VM 泵量子会计 */
 u64 vm_preempts_of(u32 id);          /* 站56:per-VM 抢占会计 */
-void vm_preempt_tick(u32 id);        /* 站56:抢占点计数(两扳机点) */
+void vm_preempt_tick(u32 id);        /* Common pump exit only. */
 void vm_trail_dump(u32 n, int cpu_f); /* 站56:n 条+可选 cpu 过滤 */       /* 站54:safeshm 窗 fail-closed 门 */             /* 站53:per-VM mdscr 槽倾倒(隔离判据) */
 u32 vm_vcpu_count(u32 id);           /* 站二十:槽位真实 vCPU 数(泵/扫描 vi 封界) */
 void vm_rx_dump(void);

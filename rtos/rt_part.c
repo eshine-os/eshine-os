@@ -156,9 +156,7 @@ throttle:
     cp->nthrottle++;
     t->wake_tick = (rt_ticks / RT_CPART_WIN + 1) * RT_CPART_WIN;
     t->wait_src = RT_WSRC_SLEEP;        /* 站43:归属列 */
-    t->state = RT_SLEEP;                /* 复用站 17 睡客机器:
-                                          * 核 0 扫描窗界唤醒 */
-    rdy_remove(t);                      /* 站19:清自拣令牌 */
+    rt_rdy_leave(t, RT_SLEEP);
     return 1;
 }
 

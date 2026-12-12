@@ -77,6 +77,7 @@ _Static_assert(__builtin_offsetof(struct vcpu, idx) == 1032,
 #define VCPU_YIELD  1UL         /* HVC #2:主动让出 -> VM 层 RUNNING->PAUSED */
 #define VCPU_FAULT  2UL         /* 非 HVC 异常 -> 诊断后 TEARDOWN->DEAD */
 #define VCPU_WAIT   3UL         /* HCR.TWI 下 guest WFI -> 泵中让位,vtimer 唤醒 */
+#define VCPU_RESET  5UL         /* PSCI reset after all vCPUs retire */
 #define VCPU_PREEMPT 4UL        /* tick 量子耗尽 -> 出口帧转写切走,PAUSED 续跑同路 */
 
 void vcpu_init(void);

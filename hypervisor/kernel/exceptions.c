@@ -94,6 +94,8 @@ void el2_irq_host(void)
              * (泵下一圈进场装回;无此写则入场恢复以旧帧覆掉本次
              * 注入=站16"活不过切换"律),guest 消费后虚 EOI 经
              * HW-LR 联动撤物理 active,闭环。 */
+            u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+            u64 flags = vm_slot_lock(slot);
             struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
             struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
 
@@ -105,6 +107,7 @@ void el2_irq_host(void)
                                  : "=r"(ov->lr_vtimer));
                 trail_add(16, 1, 0);
             }
+            vm_slot_unlock(slot, flags);
         }
     } else if (intid != IAR_SPURIOUS) {
         gicv3_eoi_dir(intid);
@@ -114,8 +117,9 @@ void el2_irq_host(void)
 /* guest 运行态物理中断(lower-EL 槽):宿主栈帧建在 excp_stack。
  * tick 服务 timer 同时递减量子,耗尽置 PREEMPT 由桩出口帧转写切走;
  * 27 是该 guest 自己的 vtimer 到点:置 WOKE+关线,注入留给下次泵到它。 */
-void el2_irq_guest(void)
+u64 el2_irq_guest(void)
 {
+    u64 preempt = 0;
     u64 intid = gicv3_claim();
 
     if (intid == GIC_PPI_HPTIMER) {
@@ -125,7 +129,7 @@ void el2_irq_guest(void)
             cur_vcpu->slice_left--;
         if (cur_vcpu->slice_left == 0) {
             cur_vcpu->exit_reason = VCPU_PREEMPT;   /* 桩出口转写后弃帧 */
-            sched_need_resched = 1;
+            preempt = 1;
         }
         sched_vtimer_sweep();               /* 每拍表扫:多等待者到期判定 */
         gicv3_eoi_dir(intid);
@@ -156,6 +160,8 @@ void el2_irq_guest(void)
          * WOKE 注入照走(站25C 兜底),物理 active 同由其虚 EOI
          * 合拢。 */
         {
+            u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+            u64 flags = vm_slot_lock(slot);
             struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
 
             gicv3_eoi_drop(GIC_PPI_VTIMER);
@@ -168,10 +174,16 @@ void el2_irq_guest(void)
                     vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER));
                 trail_add(17, 1, 0);
             }
+            vm_slot_unlock(slot, flags);
         }
     } else if (intid != IAR_SPURIOUS) {
         gicv3_eoi_dir(intid);
     }
+    if (vm_of_vcpu(cur_vcpu)->state != VM_RUNNING) {
+        cur_vcpu->exit_reason = VCPU_PREEMPT;
+        preempt = 1;
+    }
+    return preempt;
 }
 
 void el2_unexpected(void);
@@ -223,10 +235,9 @@ void el2_unexpected(void)
  * PREEMPT 的扳机就位在这里——两处合起来量子才真正闭合。 */
 void resume_or_preempt(struct vcpu *v)
 {
-    if (v->slice_left == 0UL) {
+    if (v->slice_left == 0UL || vm_of_vcpu(v)->state != VM_RUNNING) {
         v->exit_reason = VCPU_PREEMPT;
-        sched_preempts++;
-        vm_preempt_tick((u32)vm_of_vcpu(v)->vmid);   /* 站56 */
+        /* Account once at the common pump exit. */
         vcpu_exit();
     }
     trap_resume(v);
@@ -372,11 +383,10 @@ void el1_sync(struct vcpu *v)
                                            * 重建+重启(泵出口复位链) */
             u32 rid = vm_of_vcpu(v)->vmid;
 
-            vm_request_reset(rid);
             console_puts("vm");
             console_putc((char)('0' + rid));
             console_puts(": system reset (psci)\n");
-            v->exit_reason = VCPU_EXIT;
+            v->exit_reason = VCPU_RESET;
             vcpu_exit();
         } else if (fn == 0x84000010UL) {  /* PSCI_FEATURES:全不掲,按位
                                            * 探测降级(cpuidle 各态即哑) */

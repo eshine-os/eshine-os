@@ -137,22 +137,17 @@ void rt_timer_tick(void)
 
 /* ---- 站四十:时间面(clock_gettime/gettimeofday 的 ns 源) ----
  * monotonic=cntvct/freq(站 21 时基直读,无陷阱);realtime=
- * BOOT_EPOCH(2026-11-01 常量;RTC/drvfw=后弧)+mono。freq 一次
- * 读存静态(常数面,CNTFRQ 不可变)。 */
-static u64 time_freq;
-
-static u64 time_hz(void)
-{
-    if (!time_freq)
-        time_freq = vtimer_freq();
-    return time_freq;
-}
-
+ * BOOT_EPOCH(2026-11-01 常量;RTC/drvfw=后弧)+mono。直接读取 CNTFRQ，避免多核首次调用并发写缓存。 */
 u64 rt_time_mono_ns(void)
 {
-    u64 hz = time_hz();
+    u64 hz = vtimer_freq();
+    u64 now = vtimer_now();
 
-    return hz ? vtimer_now() * 1000000000ULL / hz : 0;
+    /* CNTFRQ is 32 bits, so the fractional product fits in u64. */
+    if (!hz)
+        return 0;
+    return (now / hz) * 1000000000ULL +
+           (now % hz) * 1000000000ULL / hz;
 }
 
 u64 rt_time_real_ns(void)

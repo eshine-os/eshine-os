@@ -51,12 +51,13 @@ u64 rt_spin_lock(unsigned long *lk)
     for (;;) {
         unsigned long v, ok;
 
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(lk));
+        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(lk) : "memory");
         if (!v) {
             __asm__ volatile("stxr %w0, %2, [%1]"
                              : "=&r"(ok) : "r"(lk), "r"(1UL) : "memory");
             if (!ok)
                 return d;
+            continue; /* failed exclusive store has no live monitor */
         }
         __asm__ volatile("wfe");
     }
@@ -96,11 +97,10 @@ unsigned long rt_ipi_rx(u32 cpu)
     return ipi_rx_count[cpu];
 }
 
-static void rdy_enqueue_core(rt_task_t *t, int set_ready)
+static void enqueue_locked(rt_task_t *t, int set_ready)
 {
     u32 c = t->cpu;
     u32 p = t->prio;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
 
     /* 站68 修真(58 挂脸族定谳):池外伪任务(idle/idle1=引导语境
      * 就地转正,不占池)永不得入队。案发链:rt_irq_dispatch 出口
@@ -125,10 +125,8 @@ static void rdy_enqueue_core(rt_task_t *t, int set_ready)
      * (68C 守卫实测捕获:rt_cur=已退池任务 st 0,sp 毒 0x1;僵尸
      * 被 pick 后按陈旧帧复活=0xa5a5 野跳族)。陈旧推送落空=无害
      * (被推者已死,醒不醒无意义);合法路径全在 LIVE 态入队。 */
-    if (!rt_task_in_pool(t) || t->state == RT_DEAD || t->state == RT_FREE) {
-        rt_spin_unlock(&rdy_lk[c], d);
+    if (!rt_task_in_pool(t) || t->state == RT_DEAD || t->state == RT_FREE)
         return;
-    }
     if (set_ready)
         t->state = RT_READY;
     t->next = NULL;
@@ -138,12 +136,21 @@ static void rdy_enqueue_core(rt_task_t *t, int set_ready)
         rdy_tail[c][p]->next = t;
     rdy_tail[c][p] = t;
     rdy_map[c] |= 1u << p;
-    rt_spin_unlock(&rdy_lk[c], d);
 }
 
-static void rdy_enqueue(rt_task_t *t)
+static void rdy_enqueue_core(rt_task_t *t, int set_ready)
 {
-    rdy_enqueue_core(t, 0);
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+
+    /* A second wake must not duplicate a ready entry or a RUN token. */
+    if (set_ready) {
+        if (t->state != RT_READY && t->state != RT_RUN)
+            enqueue_locked(t, 1);
+    } else if (t->state == RT_RUN) {
+        enqueue_locked(t, 0);
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
 }
 
 void rt_ready_push(rt_task_t *t)
@@ -153,6 +160,22 @@ void rt_ready_push(rt_task_t *t)
         rt_ipi(t->cpu);             /* 跨核:目标核队里有了新活 */
 }
 
+/* CPU0 scans both queues. Recheck the deadline under the publishing
+ * CPU's lock before waking a task that may already have slept again. */
+void rt_wake_sleeping(rt_task_t *t)
+{
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+    bool due = t->cpu == c && t->state == RT_SLEEP &&
+               (s64)(rt_ticks - t->wake_tick) >= 0;
+
+    if (due)
+        enqueue_locked(t, 1);
+    rt_spin_unlock(&rdy_lk[c], d);
+    if (due && c != rt_cpu_id())
+        rt_ipi(c);
+}
+
 rt_task_t *rt_pick_ready(void)
 {
     u32 c = rt_cpu_id();
@@ -160,10 +183,12 @@ rt_task_t *rt_pick_ready(void)
     rt_task_t *t;
     u64 d;
 
-    if (!rdy_map[c])
-        return NULL;
-    p = (u32)__builtin_ctz(rdy_map[c]);
     d = rt_spin_lock(&rdy_lk[c]);
+    if (!rdy_map[c]) {
+        rt_spin_unlock(&rdy_lk[c], d);
+        return NULL;
+    }
+    p = (u32)__builtin_ctz(rdy_map[c]);
     t = rdy_head[c][p];
     rdy_head[c][p] = t->next;
     t->next = NULL;
@@ -182,7 +207,7 @@ rt_task_t *rt_pick_ready(void)
     }
     /* 站68D:摘链+置 RUN 同锁窗(68B 入队侧 state+link 原子的对称
      * 补角)。旧码摘链在锁内而 state=RUN 由调用方在锁外后写,留
-     * "已摘链/仍 READY"窗——tick 无锁扫描(rt_rdy_find)落窗即假
+     * "已摘链/仍 READY"窗——tick 无锁扫描(rt_rdy_orphan)落窗即假
      * 孤儿(谓词③ noreturn panic 反杀健康靴;fork 子 prio=父+1
      * 入队即被 pick,实测每 ~3/8 靴预 governed 毒发)。锁内置 RUN
      * 后,出队任务恒 RUN,READY 不变量(READY⇔在队)恢复。 */
@@ -196,11 +221,10 @@ rt_task_t *rt_pick_ready(void)
  * 单级链表扫描,池 ≤8、层 ≤32,非热点;站二十:任务恒驻本核队列
  * (亲和不迁移,YAGNI),摘本核全层即摘净;跨核摘除不在用例集
  * (exit/block/sleep 全本核)。 */
-void rdy_remove(rt_task_t *t)
+static bool unlink_locked(rt_task_t *t)
 {
     u32 c = t->cpu;
     u32 p;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
 
     for (p = 0; p < RT_NPRIO; p++) {
         rt_task_t *cur = rdy_head[c][p], *prev = NULL;
@@ -219,32 +243,79 @@ void rdy_remove(rt_task_t *t)
                     rdy_head[c][p] = NULL;
                 if (!rdy_head[c][p])
                     rdy_map[c] &= ~(1u << p);
-                rt_spin_unlock(&rdy_lk[c], d);
-                return;
+                return true;
             }
             prev = cur;
             cur = cur->next;
         }
     }
+    return false;
+}
+
+/* Wait metadata is prepared before publishing the state. The token and
+ * state must change together, including when another CPU audits this queue. */
+void rt_rdy_leave(rt_task_t *t, u32 state)
+{
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+
+    unlink_locked(t);
+    t->state = state;
     rt_spin_unlock(&rdy_lk[c], d);
 }
 
-/* 站68:队列可达性谓词(孤儿守卫的只读访问器)。READY 不变量:
- * 每个 READY 任务必可在其亲和层链上走达(队链丢失=READY 孤儿,
- * 调度器永不再选——beater 脸活体解剖定谳:child READY+陈 pd 挂
- * 在队外,idle 空转而内核 48 万拍全健康,全家桶无声楔的正身)。
- * 只读不锁(守卫在 tick 语境,同核序贯;violation 由守卫 panic
- * 单次收口,判据面允许瞬态模糊零容忍不适用——孤儿即孤儿)。 */
-int rt_rdy_find(rt_task_t *t)
+/* Direct PI only. Each blocked task donates to at most one owner.
+ * Bound the scan by the task pool rather than walking nested locks.
+ * RT_NPRIO means preserve the base priority. Lock order: mutex -> run queue. */
+void rt_pi_refresh(rt_task_t *t, u32 base)
 {
-    rt_task_t *cur = rdy_head[t->cpu][t->prio];
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+    rt_task_t *pool = rt_pool_base();
+    u32 prio;
+    bool notify = false;
 
-    while (cur) {
-        if (cur == t)
-            return 1;
-        cur = cur->next;
+    if (base < RT_NPRIO)
+        t->base_prio = base;
+    prio = t->base_prio;
+    for (u32 i = 0; i < RT_POOL_MAX; i++) {
+        rt_task_t *w = &pool[i];
+
+        if (__atomic_load_n(&w->pend_owner, __ATOMIC_ACQUIRE) == t) {
+            u32 donated = __atomic_load_n(&w->prio, __ATOMIC_RELAXED);
+
+            if (donated < prio)
+                prio = donated;
+        }
     }
-    return 0;
+    if (t->prio != prio) {
+        bool linked = unlink_locked(t);
+
+        __atomic_store_n(&t->prio, prio, __ATOMIC_RELAXED);
+        if (linked)
+            enqueue_locked(t, 0); /* preserve a running task's return token */
+        notify = c != rt_cpu_id() && (linked || t->state == RT_RUN);
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
+    if (notify)
+        rt_ipi(c);
+}
+
+bool rt_rdy_orphan(rt_task_t *t)
+{
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+    bool orphan = false;
+
+    if (t->cpu == c && t->state == RT_READY) {
+        rt_task_t *cur = rdy_head[c][t->prio];
+
+        for (u32 i = 0; cur && cur != t && i < RT_POOL_MAX; i++)
+            cur = cur->next;
+        orphan = cur != t;
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
+    return orphan;
 }
 
 /* 站68:队链全审计(第五仪器,root-b 孤儿案)。谓词族:
@@ -256,62 +327,70 @@ int rt_rdy_find(rt_task_t *t)
  * ④ 链上每员必落池域且态 ∈ {READY, RUN}(RUN=回流令牌,
  *    站19 契约;SLEEP/BLOCK/FREE/DEAD 在链=幽灵)。
  * 违规返回证据四元(c/p/v1 违规值/v2 副证),0=净。 */
-int rt_rdy_audit(int *c_out, int *p_out, unsigned long *v1,
-                 unsigned long *v2)
+static int audit_locked(u32 c, int *c_out, int *p_out, unsigned long *v1,
+                        unsigned long *v2)
 {
     rt_task_t *pool_lo = rt_pool_base();
     rt_task_t *pool_hi = pool_lo + RT_POOL_MAX;
-    u32 c, p;
+    u32 p;
 
-    for (c = 0; c < RT_NCPU; c++)
-        for (p = 0; p < RT_NPRIO; p++) {
-            rt_task_t *h = rdy_head[c][p];
-            rt_task_t *cur, *prev = NULL;
-            u32 steps = 0;
+    for (p = 0; p < RT_NPRIO; p++) {
+        rt_task_t *h = rdy_head[c][p];
+        rt_task_t *cur, *prev = NULL;
+        u32 steps = 0;
 
-            if (h && (h < pool_lo || h >= pool_hi)) {
+        if (h && (h < pool_lo || h >= pool_hi)) {
+            *c_out = (int)c; *p_out = (int)p;
+            *v1 = (unsigned long)h; *v2 = 0;
+            return 1;
+        }
+        if (!h) {
+            if (rdy_tail[c][p]) {   /* 头空尾非空=残迹 */
                 *c_out = (int)c; *p_out = (int)p;
-                *v1 = (unsigned long)h; *v2 = 0;
-                return 1;
+                *v1 = (unsigned long)rdy_tail[c][p]; *v2 = 0;
+                return 2;
             }
-            if (!h) {
-                if (rdy_tail[c][p]) {   /* 头空尾非空=残迹 */
-                    *c_out = (int)c; *p_out = (int)p;
-                    *v1 = (unsigned long)rdy_tail[c][p]; *v2 = 0;
-                    return 2;
-                }
-                continue;
-            }
-            for (cur = h; cur; cur = cur->next) {
-                if (cur < pool_lo || cur >= pool_hi) {
-                    *c_out = (int)c; *p_out = (int)p;
-                    *v1 = (unsigned long)cur; *v2 = (unsigned long)prev;
-                    return 3;           /* 链走野 */
-                }
-                if (cur->state != RT_READY && cur->state != RT_RUN &&
-                    cur->state != RT_DEAD) {   /* DEAD=exit 瞬态窗:
-                                               * state=DEAD→rdy_remove 之间
-                                               * tick 可落窗(合法),恒续
-                                               * 则由 exit 本身收尾 */
-                    *c_out = (int)c; *p_out = (int)p;
-                    *v1 = (unsigned long)cur;
-                    *v2 = (u64)cur->state;
-                    return 4;           /* 幽灵在链 */
-                }
-                prev = cur;
-                if (++steps > RT_POOL_MAX + 1) {
-                    *c_out = (int)c; *p_out = (int)p;
-                    *v1 = (unsigned long)cur; *v2 = steps;
-                    return 5;           /* 环 */
-                }
-            }
-            if (prev != rdy_tail[c][p]) {
+            continue;
+        }
+        for (cur = h; cur; cur = cur->next) {
+            if (cur < pool_lo || cur >= pool_hi) {
                 *c_out = (int)c; *p_out = (int)p;
-                *v1 = (unsigned long)rdy_tail[c][p];
-                *v2 = (unsigned long)prev;
-                return 6;               /* 尾脱链(stale-tail) */
+                *v1 = (unsigned long)cur; *v2 = (unsigned long)prev;
+                return 3;           /* 链走野 */
+            }
+            if (cur->state != RT_READY && cur->state != RT_RUN) {
+                *c_out = (int)c; *p_out = (int)p;
+                *v1 = (unsigned long)cur;
+                *v2 = (u64)cur->state;
+                return 4;           /* 幽灵在链 */
+            }
+            prev = cur;
+            if (++steps > RT_POOL_MAX + 1) {
+                *c_out = (int)c; *p_out = (int)p;
+                *v1 = (unsigned long)cur; *v2 = steps;
+                return 5;           /* 环 */
             }
         }
+        if (prev != rdy_tail[c][p]) {
+            *c_out = (int)c; *p_out = (int)p;
+            *v1 = (unsigned long)rdy_tail[c][p];
+            *v2 = (unsigned long)prev;
+            return 6;               /* 尾脱链(stale-tail) */
+        }
+    }
+    return 0;
+}
+
+int rt_rdy_audit(int *c_out, int *p_out, unsigned long *v1, unsigned long *v2)
+{
+    for (u32 c = 0; c < RT_NCPU; c++) {
+        u64 d = rt_spin_lock(&rdy_lk[c]);
+        int err = audit_locked(c, c_out, p_out, v1, v2);
+
+        rt_spin_unlock(&rdy_lk[c], d);
+        if (err)
+            return err;
+    }
     return 0;
 }
 
@@ -320,26 +399,33 @@ int rt_rdy_audit(int *c_out, int *p_out, unsigned long *v1,
  * 自拣兑付(站19 [41]:唤醒打在 rt_cur 身上时的醒递通道,阻塞位点负责清) */
 void rt_ready_requeue(rt_task_t *t)
 {
-    rdy_enqueue(t);
+    rdy_enqueue_core(t, 0);
 }
 
 /* 被抢占者回队:先清残令牌再入队——运行中任务可能持着醒客令牌,不清就
- * 双份入队,tail->next 会写成自环;自环上的 rdy_remove 摘不掉,DEAD 任务
+ * 双份入队,tail->next 会写成自环;自环上的 unlink_locked 摘不掉,DEAD 任务
  * exit 时残环滞留队头,下一 pick 把 DEAD 复活进 UB(站19 pidemo 定谳) */
 void rt_preempt_requeue(rt_task_t *t)
 {
-    rdy_remove(t);
-    rt_ready_push(t);
+    u32 c = t->cpu;
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+
+    unlink_locked(t);
+    enqueue_locked(t, 1);
+    rt_spin_unlock(&rdy_lk[c], d);
 }
 
 /* 就绪最高位是否比 cur 高(数字更小即优先级更高)——本核队判据 */
-static int higher_ready_than(rt_task_t *cur)
+int rt_higher_ready_than(rt_task_t *cur)
 {
     u32 c = rt_cpu_id();
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 map = rdy_map[c];
+    u32 cur_prio = __atomic_load_n(&cur->prio, __ATOMIC_RELAXED);
+    int higher = map && (u32)__builtin_ctz(map) < cur_prio;
 
-    if (!rdy_map[c])
-        return 0;
-    return (u32)__builtin_ctz(rdy_map[c]) < cur->prio;
+    rt_spin_unlock(&rdy_lk[c], d);
+    return higher;
 }
 
 void rt_sched(void)
@@ -359,6 +445,10 @@ void rt_sched(void)
         d = rt_daif_save();
         next = rt_pick_ready();
         if (!next) {
+            if (rt_task_in_pool(rt_cur) && rt_cur->state == RT_RUN) {
+                rt_daif_load(d);
+                return;
+            }
             rt_daif_load(d);
             /* 空转语境:无一就绪——WFI 让位(泵判 WAIT)。不 WFI 的话
              * 壳 BLOCK 后会热自旋;醒来重扫,IRQ 出口可能已直接切走
@@ -378,7 +468,7 @@ void rt_sched(void)
                                      * 污染 IRQ 出口/RR 的状态门,挂等者
                                      * 被令牌反复"唤醒"短路成忙自旋,
                                      * 等待队列随之双推自环(站19 [41] 定谳) */
-            rdy_enqueue(next);
+            rt_ready_requeue(next);
             rt_daif_load(d);
             return;
         }
@@ -485,12 +575,11 @@ void rt_tick_bookkeep(void)
                                           * 化(head 在 tail 空,NULL deref
                                           * 炸 VM——站19 pidemo 定谳) */
                 rt_preempt_requeue(t);
-                t->state = RT_READY;
                 need_switch[c] = 1;
             }
         }
     }
-    if (higher_ready_than(t))
+    if (rt_higher_ready_than(t))
         need_switch[c] = 1;
     if (rt_cpart_tick(t))            /* 站45:分区记账+超标节流
                                       * (两核同面;返 1=已节流,

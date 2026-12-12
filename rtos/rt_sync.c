@@ -6,7 +6,7 @@
  * 最小形态。契约:take 是重检环(醒后自己复核条件),give 让渡资源并
  * 唤醒队头——"唤醒=允许重试,非授予";被醒者优先级更高则立即让位。
  *
- * 临界段:count/owner/wq 的检查-修改与队列链接都在 DAIF 短临界段内
+ * 互斥锁的 owner、nest、等待链由每把锁独立保护。信号量的 count/wq 的检查-修改与队列链接都在 DAIF 短临界段内
  * (rt_daif_save/rt_daif_load,ISR 语境 restore 不泄掩码)——tick 抢
  * 切能把另一个任务插进两条指令之间:check+dec 不封窗会被双取到负数;
  * 队列双写者交错会挤丢任务。rt_sched()/WFI 永不进临界段。 */
@@ -75,20 +75,11 @@ void rt_pend_disarm(rt_task_t *t)
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
-    t->pend_owner = NULL;
+    __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
     t->timed_out = 0;
 }
 
-/* 站21A:扫描侧超时摘除+owner PI 重算。评审核翻案:v1"give 侧自然
- * 回收"不成立——boost 只写 owner->prio,base_prio 全树唯一回收点
- * 在 give;owner 永不放锁(超时面要防的病)即 boost 无界滞留。修订
- * 与 give 同不变量:等待集任一变化必须重算 owner(回 base 再按
- * 剩余等待者取最强,READY 者摘出重挂)。ISR 单写者语境(demo 全
- * 核 0 亲和;跨核 owner/give 落 §5 残窗)。
- * 残余记档:owner 退出时持有锁(泄漏锁,程序已错)且槽位复用后,
- * stale pend_owner 重算可误写无辜新任务优先级——无锁登记表不可
- * 得,泄漏锁本身已破坏同步面,demo 尺度接受。 */
-void rt_timeout_unpend(rt_task_t *t)
+static bool unlink_waiter(rt_task_t *t)
 {
     rt_task_t **head = t->pend_qh;
     rt_task_t *w = *head;
@@ -99,7 +90,7 @@ void rt_timeout_unpend(rt_task_t *t)
         w = w->wq_next;
     }
     if (!w)
-        return;                     /* 不在队(give 已摘,迟来扫描无害) */
+        return false;
     if (pred)
         pred->wq_next = t->wq_next;
     else
@@ -107,24 +98,50 @@ void rt_timeout_unpend(rt_task_t *t)
     if (*t->pend_qt == t)
         *t->pend_qt = pred;          /* t 是尾:前驱即新尾(空队=NULL) */
     t->wq_next = NULL;
-    if (t->pend_owner) {
-        rt_task_t *o = t->pend_owner;
-        u32 np = o->base_prio;
+    return true;
+}
 
-        w = *head;
-        while (w) {
-            if (w->prio < np)
-                np = w->prio;
-            w = w->wq_next;
-        }
-        if (np != o->prio) {
-            if (o->state == RT_READY)
-                rdy_remove(o);
-            o->prio = np;
-            if (o->state == RT_READY)
-                rt_ready_push(o);
+static void set_donor(rt_task_t *w, rt_task_t *owner)
+{
+    __atomic_store_n(&w->pend_owner, owner, __ATOMIC_RELEASE);
+}
+
+/* A concurrent give may have won after the tick sampled the deadline. */
+static void mutex_unpend(rt_task_t *t, bool expired)
+{
+    rt_mutex_t *m = __atomic_load_n(&t->pend_mutex, __ATOMIC_ACQUIRE);
+    u64 d;
+
+    if (!m)
+        return;
+    d = rt_spin_lock(&m->lock);
+    if (__atomic_load_n(&t->pend_mutex, __ATOMIC_RELAXED) == m && (!expired ||
+        (t->state == RT_BLOCK && t->pend_deadline &&
+         (s64)(rt_ticks - t->pend_deadline) >= 0)) && unlink_waiter(t)) {
+        set_donor(t, NULL);
+        __atomic_store_n(&t->pend_mutex, NULL, __ATOMIC_RELEASE);
+        t->pend_deadline = 0;
+        if (m->owner)
+            rt_pi_refresh(m->owner, RT_NPRIO);
+        if (expired) {
+            t->timed_out = 1;
+            rt_ready_push(t);
         }
     }
+    rt_spin_unlock(&m->lock, d);
+}
+
+void rt_mutex_timeout(rt_task_t *t)
+{
+    mutex_unpend(t, true);
+}
+
+void rt_timeout_unpend(rt_task_t *t)
+{
+    if (t->wait_src == RT_WSRC_MUT)
+        mutex_unpend(t, false);
+    else if (t->pend_qh)
+        unlink_waiter(t);
 }
 
 void rt_sem_init(rt_sem_t *s, long init)
@@ -152,15 +169,14 @@ long rt_sem_take_to(rt_sem_t *s, u64 ticks)
             s->count--;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->state = RT_BLOCK;
             rt_cur->wait_src = RT_WSRC_SEM;  /* 站43:归属列 */
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &s->wq_head;
             rt_cur->pend_qt = &s->wq_tail;
-            rt_cur->pend_owner = NULL;
+            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
             rt_wq_push(&s->wq_head, &s->wq_tail, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         }
         rt_daif_load(d);
         if (got) {
@@ -194,6 +210,7 @@ long rt_sem_give(rt_sem_t *s)
 
 void rt_mutex_init(rt_mutex_t *m)
 {
+    m->lock = 0;
     m->owner = NULL;
     m->nest = 0;
     m->wq_head = NULL;
@@ -210,62 +227,31 @@ long rt_mutex_take_to(rt_mutex_t *m, u64 ticks)
 
     for (;;) {
         int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&m->lock);
 
         if (m->owner == NULL) {
             m->owner = rt_cur;
             m->nest = 1;
-            /* 站21 实现评审收治:获取即继承。give 只弹一个等待者,
-             * 剩余等待者的 pend_owner 仍指旧主(移交后 stale)——
-             * 其超时重算会误写已与锁无关的旧主;且新主从不继承剩余
-             * 等待者的优先级(PI 在交接处断链)。获取分支顺扫等待
-             * 队:pend_owner 重指新主(锁在持态下等待者恒指现任),
-             * 自身按剩余等待者取最强自提(勿照抄 give 先弹后算形)。 */
-            {
-                rt_task_t *w = m->wq_head;
-                u32 np = rt_cur->base_prio;
-
-                while (w) {
-                    w->pend_owner = rt_cur;
-                    if (w->prio < np)
-                        np = w->prio;
-                    w = w->wq_next;
-                }
-                if (np != rt_cur->prio) {
-                    if (rt_cur->state == RT_READY)
-                        rdy_remove(rt_cur);
-                    rt_cur->prio = np;
-                    if (rt_cur->state == RT_READY)
-                        rt_ready_push(rt_cur);
-                }
-            }
+            for (rt_task_t *w = m->wq_head; w; w = w->wq_next)
+                set_donor(w, rt_cur);
+            rt_pi_refresh(rt_cur, RT_NPRIO);
             got = 1;
         } else if (m->owner == rt_cur) {   /* 递归:同 owner 重入计数 */
             m->nest++;
             got = 1;
         } else if (ticks != 0) {
-            /* 站十八B:单级 PI——挂等前把 owner 提到我的优先级
-             * (取最强,重复 boost 不降级);READY 链上位图随 prio 摘挂 */
-            if (m->owner->prio > rt_cur->prio) {
-                rt_task_t *o = m->owner;
-
-                if (o->state == RT_READY)
-                    rdy_remove(o);
-                o->prio = rt_cur->prio;
-                if (o->state == RT_READY)
-                    rt_ready_push(o);
-            }
-            rt_cur->state = RT_BLOCK;
             rt_cur->wait_src = RT_WSRC_MUT;  /* 站43:归属列 */
             rt_cur->timed_out = 0;
             rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &m->wq_head;
             rt_cur->pend_qt = &m->wq_tail;
-            rt_cur->pend_owner = m->owner;
+            __atomic_store_n(&rt_cur->pend_mutex, m, __ATOMIC_RELEASE);
+            set_donor(rt_cur, m->owner);
             rt_wq_push(&m->wq_head, &m->wq_tail, rt_cur);
-            rdy_remove(rt_cur);
+            rt_rdy_leave(rt_cur, RT_BLOCK);
+            rt_pi_refresh(m->owner, RT_NPRIO);
         }
-        rt_daif_load(d);
+        rt_spin_unlock(&m->lock, d);
         if (got) {
             rt_pend_disarm(rt_cur);     /* 站21 评审:成功出口缴械 */
             return 0;
@@ -288,45 +274,37 @@ long rt_mutex_take(rt_mutex_t *m)
 long rt_mutex_give(rt_mutex_t *m)
 {
     rt_task_t *w;
-    u64 d = rt_daif_save();
+    bool resched = false;
+    u64 d = rt_spin_lock(&m->lock);
 
     if (m->owner != rt_cur) {
-        rt_daif_load(d);
+        rt_spin_unlock(&m->lock, d);
         return -1;                   /* 非拥有者:礼貌拒绝(判据用) */
     }
     if (--m->nest > 0) {
-        rt_daif_load(d);
+        rt_spin_unlock(&m->lock, d);
         return 0;
     }
-    /* 站十八B:还继承——先回 base,再按剩余挂等者取最强重升(多等待
-     * 者公平);本人 READY(被切走的 RR 语境)则摘出重挂。 */
-    {
-        rt_task_t *w = m->wq_head;
-        u32 np = rt_cur->base_prio;
-        u64 d2 = rt_daif_save();
-
-        while (w) {
-            if (w->prio < np)
-                np = w->prio;
-            w = w->wq_next;
-        }
-        if (np != rt_cur->prio) {
-            if (rt_cur->state == RT_READY)
-                rdy_remove(rt_cur);
-            rt_cur->prio = np;
-            if (rt_cur->state == RT_READY)
-                rt_ready_push(rt_cur);
-        }
-        rt_daif_load(d2);
-    }
-    m->owner = NULL;                 /* 归零让渡;被醒者重检环里重占 */
+    /* Detach every donation on this mutex before recomputing the
+     * former owner. Other held mutexes keep their donations. */
+    m->owner = NULL;
+    for (w = m->wq_head; w; w = w->wq_next)
+        set_donor(w, NULL);
+    rt_pi_refresh(rt_cur, RT_NPRIO);
     w = wq_pop(&m->wq_head, &m->wq_tail);
-    if (w)
-        rt_ready_push(w);             /* 站21 评审:弹+推原子(弹后 ready
-                                      * 前的无屏窗可被 tick 扫描按
-                                      * BLOCK+stale deadline 双挂) */
-    rt_daif_load(d);
-    if (w && w->prio < rt_cur->prio)
+    if (w) {
+        if (w->cpu == rt_cpu_id() &&
+            __atomic_load_n(&w->prio, __ATOMIC_RELAXED) <
+            __atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED))
+            resched = true;
+        __atomic_store_n(&w->pend_mutex, NULL, __ATOMIC_RELEASE);
+        w->pend_deadline = 0;
+        rt_ready_push(w);
+    }
+    if (!resched && rt_higher_ready_than(rt_cur))
+        resched = true;
+    rt_spin_unlock(&m->lock, d);
+    if (resched)
         rt_sched();
     return 0;
 }

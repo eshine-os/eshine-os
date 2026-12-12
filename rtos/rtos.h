@@ -124,6 +124,7 @@ struct rt_task {
     u32 cpart;                    /* 站45:CPU 分区(0=system)@776
                                     * ——结构尾追加纪律,前部 asm 钉死 */
     struct rt_open_file *fd_pins[2]; /* lookup and optional open/accept result */
+    struct rt_mutex *pend_mutex;     /* only while linked on a PI wait queue */
 };
 typedef struct rt_task rt_task_t;
 _Static_assert(__builtin_offsetof(rt_task_t, usp) == 672, "RT_TASK_USP=672");
@@ -983,8 +984,12 @@ rt_task_t *rt_pick_ready(void);  /* 就绪摘头;空则 NULL */
 void rt_ready_push(rt_task_t *t);
 void rt_ready_requeue(rt_task_t *t); /* 自拣回流令牌:只回队不碰状态(站19) */
 void rt_preempt_requeue(rt_task_t *t); /* 抢占回队恒单份:先清残令牌(站19) */
-void rdy_remove(rt_task_t *t);   /* 站十八B:PI 降级摘除;站19 起兼清自拣令牌 */
-int  rt_rdy_find(rt_task_t *t);  /* 站68:READY 可达性谓词(孤儿守卫面) */
+void rt_wake_sleeping(rt_task_t *t);
+void rt_rdy_leave(rt_task_t *t, u32 state);
+void rt_pi_refresh(rt_task_t *t, u32 base);
+void rt_mutex_timeout(rt_task_t *t);
+bool rt_rdy_orphan(rt_task_t *t);
+int  rt_higher_ready_than(rt_task_t *cur);
 int  rt_rdy_audit(int *c, int *p, unsigned long *v1, unsigned long *v2); /* 站68:队链全审计(泼溅源+尾脱链+环+幽灵) */
 void rt_wake_rx(void);
 void rt_tick_bookkeep(void);     /* tick ISR:唤醒/轮转/切判 */
@@ -1047,6 +1052,7 @@ void rt_daif_load(u64 d);
 
 
 typedef struct rt_mutex {
+    unsigned long lock;          /* protects owner, nest and waiters */
     rt_task_t *owner;             /* 持锁者(递归判据) */
     u32 nest;                     /* 同 owner 重入深度 */
     rt_task_t *wq_head;
