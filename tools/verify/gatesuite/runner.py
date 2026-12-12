@@ -324,12 +324,12 @@ def build_groups(gates, order_map: dict[str, int] | None = None):
             groups.append((order_map[gate.id], w, "gate", gate))
     for key, gs in scen.items():
         sc = registry.SCENARIOS[key]
-        w = fixtures.fixture_weight(sc.fixture) + sum(4 + g.weight for g in gs)
+        w = fixtures.fixture_weight(sc.fixture) + sum(1 + g.weight for g in gs)
         groups.append((min(order_map[g.id] for g in gs), w,
                        "scenario", (key, gs)))
     for key, gs in bat.items():
         w = (fixtures.fixture_weight(gs[0].fixture)
-             + sum(4 + g.weight for g in gs))
+             + sum(1 + g.weight for g in gs))
         groups.append((min(order_map[g.id] for g in gs), w,
                        "batch", (key, gs)))
     groups.sort(key=lambda x: x[0])

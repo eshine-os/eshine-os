@@ -140,16 +140,16 @@ FIXTURES: dict[str, Fixture] = {
 
 FIXTURE_WEIGHTS: dict[str | None, int] = {
     None: 1,
-    "host": 5,
-    "vm0boot": 8,
-    "vm0ready": 10,
-    "vm0": 10,
-    "vm1": 10,
-    "dual": 18,
-    "vm2": 45,
-    "vm2boot": 50,
-    "vm2boot0": 55,
-    "multi": 60,
+    "host": 2,
+    "vm0boot": 2,
+    "vm0ready": 3,
+    "vm0": 3,
+    "vm1": 3,
+    "dual": 3,
+    "vm2": 20,
+    "vm2boot": 20,
+    "vm2boot0": 22,
+    "multi": 20,
 }
 
 

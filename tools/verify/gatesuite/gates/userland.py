@@ -18,7 +18,7 @@ def _line(ctx, text: str) -> int:
     return p
 
 
-@gate("user.syscall_basic", "utest EL0 syscall face, uname utsname fields, and calltrace FP walk",
+@gate("25.user.syscall_basic", "utest EL0 syscall face, uname utsname fields, and calltrace FP walk",
       fixture="vm0", timeout_s=180.0)
 def gate_user_syscall_basic(ctx):
     s = ctx.s
@@ -34,7 +34,7 @@ def gate_user_syscall_basic(ctx):
     s.expect("frames=", 30.0, start=p)
 
 
-@gate("user.proc_lifecycle", "forkdemo reap/exit42, exedemo frame rewrite, pgiddemo setsid/pgid",
+@gate("26.user.proc_lifecycle", "forkdemo reap/exit42, exedemo frame rewrite, pgiddemo setsid/pgid",
       fixture="vm0", timeout_s=200.0)
 def gate_user_proc_lifecycle(ctx):
     s = ctx.s
@@ -52,7 +52,7 @@ def gate_user_proc_lifecycle(ctx):
     s.expect("pgid: setsid self-leader ok", 30.0, start=p)
 
 
-@gate("user.mmap", "mmapdemo: demand paging (VMA lazy zero-fill + rw + munmap)",
+@gate("27.user.mmap", "mmapdemo: demand paging (VMA lazy zero-fill + rw + munmap)",
       fixture="vm0", timeout_s=140.0)
 def gate_user_mmap(ctx):
     s = ctx.s
@@ -62,7 +62,7 @@ def gate_user_mmap(ctx):
     s.expect("rtos> ", 30.0, start=p)
 
 
-@gate("user.musl_pthread", "musl hello loader + 4-thread pthread join via clone(220) TLS/CLEAR_TID",
+@gate("28.user.musl_pthread", "musl hello loader + 4-thread pthread join via clone(220) TLS/CLEAR_TID",
       fixture="vm0", timeout_s=300.0)
 def gate_user_musl_pthread(ctx):
     s = ctx.s
@@ -77,8 +77,8 @@ def gate_user_musl_pthread(ctx):
     s.expect("run: exited code=0", 60.0, start=p)
 
 
-@gate("user.ipc_msg", "ipcdemo 3-phase + PI, abortdemo timeout+UNBLOCK pulse, longdemo 1024B MsgRead",
-      fixture="vm0", timeout_s=300.0)
+@gate("29.user.ipc_msg", "ipcdemo 3-phase + PI, abortdemo timeout+UNBLOCK pulse, longdemo 1024B MsgRead",
+      fixture="vm0", weight=2, timeout_s=300.0)
 def gate_user_ipc_msg(ctx):
     s = ctx.s
     p = _line(ctx, "ipcdemo")
@@ -96,7 +96,7 @@ def gate_user_ipc_msg(ctx):
     s.expect("longdemo: reply 42 ok", 45.0, start=p)
 
 
-@gate("user.ipc_pulse_shm", "pulsedemo 5 drained, shmdemo fork-shared VA, msgseg 1024B single-copy",
+@gate("30.user.ipc_pulse_shm", "pulsedemo 5 drained, shmdemo fork-shared VA, msgseg 1024B single-copy",
       fixture="vm0", timeout_s=260.0)
 def gate_user_ipc_pulse_shm(ctx):
     s = ctx.s
@@ -114,7 +114,7 @@ def gate_user_ipc_pulse_shm(ctx):
     s.expect("msgseg: destroyed ok", 30.0, start=p)
 
 
-@gate("user.ipc_mq_pipe_poll", "mqdemo priority 5-3-1, pipedemo EOF, polldemo ppoll timeout/POLLIN/drain",
+@gate("31.user.ipc_mq_pipe_poll", "mqdemo priority 5-3-1, pipedemo EOF, polldemo ppoll timeout/POLLIN/drain",
       fixture="vm0", timeout_s=520.0)
 def gate_user_ipc_mq_pipe_poll(ctx):
     s = ctx.s
@@ -135,7 +135,7 @@ def gate_user_ipc_mq_pipe_poll(ctx):
     s.expect("polldemo: done", 60.0, start=p)
 
 
-@gate("user.futex_robust", "futexdemo WAIT/WAKE/timeout + robustdemo exit-path robust list wake",
+@gate("32.user.futex_robust", "futexdemo WAIT/WAKE/timeout + robustdemo exit-path robust list wake",
       fixture="vm0", timeout_s=260.0)
 def gate_user_futex_robust(ctx):
     s = ctx.s
@@ -149,8 +149,8 @@ def gate_user_futex_robust(ctx):
     s.expect("robust: waiter woke after death ok", 90.0, start=p)
 
 
-@gate("user.signals", "sigdemo ERESTARTSYS, sigqdemo SA_RESTORER/default-term, sigdemo2 altstack/suspend",
-      fixture="vm0", timeout_s=300.0)
+@gate("33.user.signals", "sigdemo ERESTARTSYS, sigqdemo SA_RESTORER/default-term, sigdemo2 altstack/suspend",
+      fixture="vm0", weight=2, timeout_s=300.0)
 def gate_user_signals(ctx):
     s = ctx.s
     p = _line(ctx, "sigdemo")
@@ -173,8 +173,8 @@ def gate_user_signals(ctx):
     s.expect("sig2: resumed -EINTR ok", 30.0, start=p)
 
 
-@gate("user.timers", "timerdemo POSIX timer/itimer + scheddemo setscheduler/rr_get_interval",
-      fixture="vm0", timeout_s=260.0)
+@gate("34.user.timers", "timerdemo POSIX timer/itimer + scheddemo setscheduler/rr_get_interval",
+      fixture="vm0", weight=2, timeout_s=260.0)
 def gate_user_timers(ctx):
     s = ctx.s
     p = _line(ctx, "timerdemo")
@@ -187,7 +187,7 @@ def gate_user_timers(ctx):
     s.expect("sched: rr slice 40ms ok", 30.0, start=p)
 
 
-@gate("user.vfs_fd", "fddemo resmgr triple, cloexecdemo F_SETFD/F_GETFD, rlimitdemo EMFILE",
+@gate("35.user.vfs_fd", "fddemo resmgr triple, cloexecdemo F_SETFD/F_GETFD, rlimitdemo EMFILE",
       fixture="vm0", timeout_s=240.0)
 def gate_user_vfs_fd(ctx):
     s = ctx.s
@@ -207,7 +207,7 @@ def gate_user_vfs_fd(ctx):
     s.expect("rlimitdemo: done", 30.0, start=p)
 
 
-@gate("user.fs_storage", "wrdemo ramfs COW/SEEK_END/unlink, lsdemo readdir, fblkdemo virtio-blk RMW",
+@gate("36.user.fs_storage", "wrdemo ramfs COW/SEEK_END/unlink, lsdemo readdir, fblkdemo virtio-blk RMW",
       fixture="vm0", timeout_s=240.0)
 def gate_user_fs_storage(ctx):
     s = ctx.s
@@ -225,7 +225,7 @@ def gate_user_fs_storage(ctx):
     s.expect("fblkdemo: sector rw ok", 45.0, start=p)
 
 
-@gate("user.devices", "rngdemo /dev/random+getrandom, clockdemo REAL/MONO, procdemo /proc table",
+@gate("37.user.devices", "rngdemo /dev/random+getrandom, clockdemo REAL/MONO, procdemo /proc table",
       fixture="vm0", timeout_s=180.0)
 def gate_user_devices(ctx):
     s = ctx.s
@@ -241,7 +241,7 @@ def gate_user_devices(ctx):
     s.expect("shell-seen", 45.0, start=p)
 
 
-@gate("user.cap_uid", "capdemo CAP_VFS, capdemo2 CAP_SPAWN, uiddemo uuid, shell CAP_ALL regression",
+@gate("38.user.cap_uid", "capdemo CAP_VFS, capdemo2 CAP_SPAWN, uiddemo uuid, shell CAP_ALL regression",
       fixture="vm0", timeout_s=240.0)
 def gate_user_cap_uid(ctx):
     s = ctx.s
@@ -265,8 +265,8 @@ def gate_user_cap_uid(ctx):
     s.expect("capdemo: done", 30.0, start=p)
 
 
-@gate("user.busybox_init", "inittab sysinit/respawn + busybox echo/cat/ls/date + /proc/{mem,cpu,interrupts}",
-      fixture="vm0", artifacts=("elf", "busybox"), timeout_s=300.0)
+@gate("39.user.busybox_init", "inittab sysinit/respawn + busybox echo/cat/ls/date + /proc/{mem,cpu,interrupts}",
+      fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=300.0)
 def gate_user_busybox_init(ctx):
     s = ctx.s
     for needle in (b"init: sysinit /bin/initmark",
@@ -307,8 +307,8 @@ def gate_user_busybox_init(ctx):
     s.expect(" 0: ", 60.0, start=p)
 
 
-@gate("user.bsh", "bsh: busybox ash subshell + line REPL (musl fork contract + tpidr inheritance)",
-      fixture="vm0", artifacts=("elf", "busybox"), timeout_s=400.0)
+@gate("40.user.bsh", "bsh: busybox ash subshell + line REPL (musl fork contract + tpidr inheritance)",
+      fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=400.0)
 def gate_user_bsh(ctx):
     s = ctx.s
     p = _line(ctx, "bsh echo bsh65-ok")
@@ -340,8 +340,8 @@ def gate_user_bsh(ctx):
     s.expect("rtos> ", 30.0, start=p)
 
 
-@gate("user.part_cpu", "apsdemo CPU partition throttle/steal + parts table",
-      fixture="vm0", isolated=True, weight=4, timeout_s=1080.0)
+@gate("41.user.part_cpu", "apsdemo CPU partition throttle/steal + parts table",
+      fixture="vm0", isolated=True, weight=2, timeout_s=1080.0)
 def gate_user_part_cpu(ctx):
     s = ctx.s
     p = _line(ctx, "apsdemo")
@@ -357,8 +357,8 @@ def gate_user_part_cpu(ctx):
     s.expect("cpart system budget 100%", 90.0, start=p)
 
 
-@gate("user.part_mem", "mprtdemo: memory partition cap (mmap/fork denied, munmap uncharge, exit 0)",
-      fixture="vm0", isolated=True, weight=3, timeout_s=540.0)
+@gate("42.user.part_mem", "mprtdemo: memory partition cap (mmap/fork denied, munmap uncharge, exit 0)",
+      fixture="vm0", isolated=True, timeout_s=540.0)
 def gate_user_part_mem(ctx):
     s = ctx.s
     p = _line(ctx, "mprtdemo")

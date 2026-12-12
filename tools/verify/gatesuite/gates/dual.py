@@ -28,7 +28,7 @@ def _escape(ctx) -> None:
     ctx.s.expect("console -> host (escape)", 30.0, start=p)
 
 
-@gate("dual.basic", "dual-VM running, vmdbg/vmstat quanta accounting, vm0/vm1 echo",
+@gate("20.dual.basic", "dual-VM running, vmdbg/vmstat quanta accounting, vm0/vm1 echo",
       fixture="dual", isolated=True)
 def gate_dual_basic(ctx):
     s = ctx.s
@@ -64,8 +64,8 @@ def gate_dual_basic(ctx):
     _release_host(ctx)
 
 
-@gate("dual.sleep_fairness", "dual sleep: vm1 WAIT fairness, rtos 2s beats vm1 4s, both alive",
-      fixture="dual", isolated=True)
+@gate("21.dual.sleep_fairness", "dual sleep: vm1 WAIT fairness, rtos 2s beats vm1 4s, both alive",
+      fixture="dual", isolated=True, weight=4)
 def gate_dual_sleep_fairness(ctx):
     s = ctx.s
     _attach(ctx, 1, "\nvm1> ")
@@ -91,7 +91,7 @@ def gate_dual_sleep_fairness(ctx):
     _release_host(ctx)
 
 
-@gate("dual.virtio_persist", "virtio-blk R/W IRQ, vmkill deny after exit, data persists across recreate",
+@gate("22.dual.virtio_persist", "virtio-blk R/W IRQ, vmkill deny after exit, data persists across recreate",
       fixture="dual", isolated=True, timeout_s=180.0)
 def gate_dual_virtio_persist(ctx):
     s = ctx.s
@@ -121,7 +121,7 @@ def gate_dual_virtio_persist(ctx):
     s.expect("blk read: ESHINE-BLK-persist", 45.0, start=p)
 
 
-@gate("dual.fault_isolation", "vm1 fault -> VM_DEAD isolated, vmls/vmstat sane, host tick/echo alive",
+@gate("23.dual.fault_isolation", "vm1 fault -> VM_DEAD isolated, vmls/vmstat sane, host tick/echo alive",
       fixture="dual", isolated=True)
 def gate_dual_fault_isolation(ctx):
     s = ctx.s
@@ -145,7 +145,7 @@ def gate_dual_fault_isolation(ctx):
     serial.tick_pair(s, "post-guest tick")
 
 
-@gate("dual.stage2_acl", "stage-2 SH/AF, xvm safeshm round-trip, ACL revoke fault & durable re-grant",
+@gate("24.dual.stage2_acl", "stage-2 SH/AF, xvm safeshm round-trip, ACL revoke fault & durable re-grant",
       fixture="dual", isolated=True, timeout_s=240.0)
 def gate_dual_stage2_acl(ctx):
     s = ctx.s
