@@ -154,6 +154,12 @@ def gate_host_mmu(ctx):
     assert ((uart_desc >> 6) & 0x3) == 0, "uart AP must be RW: %#x" % uart_desc
     assert ((uart_desc >> 54) & 0x1) == 1, "uart XN must be 1: %#x" % uart_desc
 
+    p_b = ctx.mark()
+    ctx.s.send("board\n")
+    ctx.s.expect("board: QEMU virt (qemu_virt)", 30.0, start=p_b)
+    ctx.s.expect("drv=pl011", 30.0, start=p_b)
+    ctx.s.expect("hypervisor> ", 30.0, start=p_b)
+
 
 @gate("03.host.log", "host logdemo filter/ratelimit, loglevel, logmods registry, and logdump ring",
       fixture="host", isolated=True)

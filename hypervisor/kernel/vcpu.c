@@ -19,7 +19,7 @@ struct vcpu *cur_vcpus[4];            /* 站十八D per-CPU;站19D 三核+站20 
 static u64 last_vttbr[4];             /* 站20:四核 */
 
 /* EL2-from-EL1 异常落点专用栈(硬件强制 SPSel=1 -> SP_EL2)。
- * 站十八D:per-CPU,每核一页(512*8);asm 桩按 mpidr.aff0 索引,
+ * 站十八D:per-CPU,每核一页(512*8);asm 桩按 TPIDR_EL2 索引,
  * 归位到本核栈顶 —— handler 链不退栈,eret/retire 都不还 SP_EL2,
  * 不归位则每次陷阱净泄一截,累计碾穿栈底。 */
 u64 excp_stacks[4][512] __attribute__((aligned(16)));   /* 站20 扩四核 */

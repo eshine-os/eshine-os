@@ -33,11 +33,11 @@ static void psci_cpu_on(u64 mpidr, u64 ctx, u64 *ret)
         : "x0", "x1", "x2", "x3");
 }
 
-static void smp_boot_secondary(u64 mpidr, u64 ctx)
+static void smp_boot_secondary(u64 cpu)
 {
     u64 ret = 0xdeadbeef;
 
-    psci_cpu_on(mpidr, ctx, &ret);
+    psci_cpu_on(PLAT_CPU_MPIDR(cpu), cpu, &ret);
     {   /* 站20:三核并发下整行原子(同 smp.c 自报,分段印会互串) */
         char rep[48];
         unsigned int r = 0, i;
@@ -48,12 +48,7 @@ static void smp_boot_secondary(u64 mpidr, u64 ctx)
 
         for (i = 0; i < sizeof(head) - 1; i++)
             rep[r++] = head[i];
-        if (mpidr <= 9u) {
-            rep[r++] = (char)('0' + (u32)mpidr);
-        } else {
-            rep[r++] = '1';
-            rep[r++] = (char)('0' + ((u32)mpidr - 10u));
-        }
+        rep[r++] = (char)('0' + cpu);
         for (i = 0; i < sizeof(mid) - 1; i++)
             rep[r++] = mid[i];
         for (i = 0; i < 16; i++)
@@ -74,23 +69,25 @@ void main(void)
     console_puts("\n" ESHINE_BANNER "\n");
     LOG_INF("log core up, mods=%u\n", elog_mod_count());
     __asm__ volatile("msr daifclr, #2");   /* 解 IRQ:中断面就绪后才可 */
-    smp_boot_secondary(1, 1);           /* 站十八D:CPU1(站19D ctx=核号) */
-    smp_boot_secondary(2, 2);           /* 站十九D:CPU2(vm2.vcpu1 专泵) */
-    smp_boot_secondary(3, 3);           /* 站二十:CPU3(vm0.vcpu1 专泵) */
+    for (u32 cpu = 1; cpu < 4; cpu++)
+        smp_boot_secondary(cpu);
     {
         /* 站十八D:有界等次核上线(握手先行)——判据 token 的逐字符
          * 回显不许被上线打印劈断(实测 d3 败因);~500ms 上限,
          * PSCI 被拒(-smp 1)时从容放弃。站19D:等 1 与 2;站20:加等 3。 */
-        u64 t0;
+        u64 t0, hz;
 
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
         __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
         while (!sched_cpu_up[1] || !sched_cpu_up[2] || !sched_cpu_up[3]) {
             u64 now;
 
             __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
-            if (now - t0 > 31000000ULL)   /* ~500ms @ 62.5MHz */
+            if (now - t0 > hz / 2)
                 break;
         }
     }
+    if (!sched_cpu_up[1] || !sched_cpu_up[2] || !sched_cpu_up[3])
+        console_puts("SMP: incomplete host CPU set, check PSCI and GICR\n");
     shell_run();
 }

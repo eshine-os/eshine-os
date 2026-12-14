@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* per-VM stage-2 构建器。4KB 粒度, T0SZ=32, SL0=1(L1 起), PS=40。
- * EL2 MMU 未开 ⇒ 所有地址即物理地址,表地址可直接取指针值。 */
+ * EL2 恒等映射，表地址可直接取指针值。 */
 #include "arch/arm64/include/mm.h"
+#include "platform/platform.h"
 
 /* 表描述符: valid|table + next table addr[51:12] */
 #define DSC_TABLE(a)      (((u64)(a) & ~0xFFFULL) | 0x3UL)
@@ -20,8 +21,8 @@
 
 #define BLK_2M        0x200000UL
 #define PG_4K         0x1000UL
-#define RAM_IPA_BASE  0x40000000UL
-#define RAM_IPA_END   0x80000000UL
+#define RAM_IPA_BASE  PLAT_GUEST_RAM_IPA
+#define RAM_IPA_END   PLAT_GUEST_RAM_IPA_END
 
 /* RAM 走 l2_ram 2MB block,设备页走 l2_dev→l3_dev 4KB page(强制 XN)。
  * 配置违规(越界/不对齐/表越界)返回 -1,不 panic —— 调用方可礼貌拒绝。 */
@@ -48,7 +49,8 @@ int stage2_build(struct vm_space *sp, u64 vmid,
         if (r->size == 0 || (r->size & (BLK_2M - 1)) ||
             (r->ipa & (BLK_2M - 1)) || (r->pa & (BLK_2M - 1)))
             return -1;
-        if (r->ipa < RAM_IPA_BASE || r->ipa + r->size > RAM_IPA_END)
+        if (r->ipa < RAM_IPA_BASE || r->ipa >= RAM_IPA_END ||
+            r->size > RAM_IPA_END - r->ipa)
             return -1;                       /* RAM 段必须在 IPA 1-2GB 内 */
         if (base + r->size / BLK_2M > 512)
             return -1;
@@ -62,7 +64,7 @@ int stage2_build(struct vm_space *sp, u64 vmid,
 
         if (d->size == 0 || (d->ipa & (PG_4K - 1)) || (d->size & (PG_4K - 1)))
             return -1;                       /* 页对齐 + 4K 整数倍 */
-        if (d->ipa >= 0x40000000UL)
+        if (d->ipa >= RAM_IPA_BASE)
             return -1;                       /* 设备段必须在 IPA 0-1GB 内 */
         if (d->attr == S2_ATTR_EMULATED)
             continue;   /* 仿真设备:不建映射,窗口即陷阱区(第六站);
@@ -82,17 +84,23 @@ int stage2_build(struct vm_space *sp, u64 vmid,
 
 /* 单个 2MB 窗口。VTTBR_EL2 选 VMID，IPAS2E1IS 的操作数为 IPA[47:12]。
  * Stage-2 失效完成后，再清该 VM 的 Stage-1 和组合缓存项。 */
-void stage2_window_toggle(struct vm_space *sp, u64 ipa, u64 pa, u64 attr,
-                          int on)
+int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
+                         int on)
 {
     u64 saved_vttbr;
-    u64 idx;
+    u64 ipa = window->ipa;
+    u64 idx, desc;
 
-    if (ipa < RAM_IPA_BASE || ipa >= RAM_IPA_END || (ipa & (BLK_2M - 1)))
-        return;
+    if (window->size != BLK_2M || window->attr != S2_ATTR_NORMAL ||
+        ipa < RAM_IPA_BASE || ipa >= RAM_IPA_END ||
+        ((ipa | window->pa) & (BLK_2M - 1)))
+        return -1;
 
     idx = (ipa - RAM_IPA_BASE) >> 21;
-    sp->l2_ram[idx] = on ? DSC_MAP(pa, attr) : 0UL;
+    desc = DSC_MAP(window->pa, window->attr);
+    if (sp->l2_ram[idx] != (on ? 0UL : desc))
+        return -1;
+    sp->l2_ram[idx] = on ? desc : 0UL;
     __asm__ volatile("dsb ishst\n\t"
                      "mrs %[saved], vttbr_el2\n\t"
                      "msr vttbr_el2, %[target]\n\t"
@@ -107,4 +115,5 @@ void stage2_window_toggle(struct vm_space *sp, u64 ipa, u64 pa, u64 attr,
                      : [saved] "=&r"(saved_vttbr)
                      : [target] "r"(sp->vttbr), [ipa_page] "r"(ipa >> 12)
                      : "memory");
+    return 0;
 }

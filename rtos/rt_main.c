@@ -372,3 +372,23 @@ void guest_main(void)
 
     rt_idle_loop();                   /* noreturn:idle 即引导语境 */
 }
+
+/* Freestanding runtime primitives required by GCC under -mstrict-align. */
+void *memcpy(void *dst, const void *src, __SIZE_TYPE__ n)
+{
+    u8 *d = dst;
+    const u8 *s = src;
+
+    while (n--)
+        *d++ = *s++;
+    return dst;
+}
+
+void *memset(void *dst, int c, __SIZE_TYPE__ n)
+{
+    u8 *d = dst;
+
+    while (n--)
+        *d++ = (u8)c;
+    return dst;
+}

@@ -123,7 +123,7 @@ static void cmd_board(void)
     console_puts(" irq=");
     util_putdec((u32)PLAT_IRQ_SPI_UART);
     console_puts(" drv=");
-    console_puts(PLAT_UART_NAME);
+    console_puts(uart_name());
     console_puts("\n  guest virtio: blk=0x");
     console_puthex(VIRTIO_BASE);
     console_puts(" net=0x");

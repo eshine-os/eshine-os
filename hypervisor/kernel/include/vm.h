@@ -69,7 +69,7 @@ u64 vm_slot_lock(u32 id);
 void vm_slot_unlock(u32 id, u64 flags);
 struct vcpu *vm_vtimer_runnable_owner(u32 cpu); /* 站28:本核 vtimer 归属的可跑业主
                                                  * (27 宿主语境第四类活火判据) */
-u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size);  /* 静态翻译(virtio/vuart 设备数据面) */
+u64 vm_ipa_to_pa(const struct eshine_vm *vm, u64 ipa, u64 size);  /* 静态翻译(virtio/vuart 设备数据面) */
 int  vm_kill(u32 id); /* 0 = accepted, completion is published as VM_DEAD */
 void vm_list(void);
 bool vm_guest_ram_contains(u64 pa, u64 len);

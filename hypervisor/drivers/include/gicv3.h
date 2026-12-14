@@ -11,7 +11,6 @@
 #define GICD_BASE       PLAT_GICD_BASE
 #define GICR_RD_BASE    PLAT_GICR_RD_BASE
 #define GICR_SGI_OFFSET PLAT_GICR_SGI_OFFSET
-#define GICR_SGI_BASE   PLAT_GICR_SGI_BASE
 #define GICR_STRIDE     PLAT_GICR_STRIDE
 
 /* PPI 接线以活体探针为准(QEMU 8.2.2 -M virt,virtualization=on,gic-version=3,
@@ -30,8 +29,9 @@
 #define HCR_EL2_HOST 0x10UL
 
 void gicv3_init(void);
+u64  gicr_for_cpu(u32 cpu);
 u32  gic_vif_lrs(void);             /* 站58:虚拟接口 LR 数(VTR 探测) */
-void gicv3_secondary_init(u32 cpu);   /* 站19D:帧号=本核 */   /* 站十八D:CPU1 本核面(GICD 共享不动) */                    /* dist/redist/cpuif,EOImode=1 */
+void gicv3_secondary_init(u32 cpu);
 u64  gicv3_claim(void);                   /* mrs ICC_IAR1_EL1 */
 void gicv3_eoi_dir(u64 intid);            /* 降优先级 + DIR 撤销(宿主自有) */
 void gicv3_eoi_drop(u64 intid);           /* 只降优先级(27 的物理线由 guest 虚 EOI 联动撤销) */

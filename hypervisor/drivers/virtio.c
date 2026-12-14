@@ -291,12 +291,7 @@ struct vnet_queue {
 /* Only the device owner's private RAM is a valid DMA target. */
 static void *vnet_dma(const struct eshine_vm *vm, u64 ipa, u64 bytes)
 {
-    const struct mem_region *ram = &vm->mem[0];
-
-    if (ipa < ram->ipa || bytes > ram->size ||
-        ipa - ram->ipa > ram->size - bytes)
-        return NULL;
-    return (void *)(ram->pa + ipa - ram->ipa);
+    return (void *)vm_ipa_to_pa(vm, ipa, bytes);
 }
 
 static bool vnet_queue(const struct eshine_vm *vm, u32 id,

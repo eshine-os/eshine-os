@@ -73,8 +73,7 @@ el2_trap_guest:
      * 256B——裸机站 tick 节奏无感,Linux 全程 RUNNING,16s 碾穿 4KB
      * 栈底踩进 .data,cur_vcpu 遭灾成 guest 内核 VA,宿主崩于 EL2)。 */
     /* 站十八D:归位到本核 excp_stacks[cpu] 栈顶 */
-    mrs     x1, mpidr_el1
-    ubfx    x1, x1, #0, #8
+    mrs     x1, tpidr_el2
     adrp    x0, excp_stacks
     add     x0, x0, :lo12:excp_stacks
     add     x0, x0, x1, lsl #12
@@ -105,9 +104,8 @@ el2_trap_guest:
  * gprs[31]@0..240 sp@248 pc@256 pstate@264。 */
 .global preempt_save_frame
 preempt_save_frame:
-    /* 站十八D:per-CPU cur_vcpu(数组按 mpidr.aff0 索引) */
-    mrs     x1, mpidr_el1
-    ubfx    x1, x1, #0, #8
+    /* 站十八D:per-CPU cur_vcpu(数组按 TPIDR_EL2 索引) */
+    mrs     x1, tpidr_el2
     adrp    x29, cur_vcpus
     add     x29, x29, :lo12:cur_vcpus
     ldr     x29, [x29, x1, lsl #3]

@@ -9,13 +9,12 @@
 .global el1_trap
 el1_trap:
     str     x0, [sp, #-16]!
-    /* 站十八D:per-CPU cur_vcpu(数组按 mpidr.aff0 索引)。x1 押栈
+    /* 站十八D:per-CPU cur_vcpu(数组按 TPIDR_EL2 索引)。x1 押栈
      * 绕一圈:此时 guest x1 尚未入帧,不许直接拿来当 scratch——
      * 首版教训:直接 mrs x1 会把 guest x1 砸成 cpu 号再进帧,MMIO
      * 的 SRT=1 读 gprs[1] 恒得 1(vm2 全线 \x01、vm0 全哑)。 */
     str     x1, [sp, #-16]!
-    mrs     x1, mpidr_el1
-    ubfx    x1, x1, #0, #8
+    mrs     x1, tpidr_el2
     adrp    x0, cur_vcpus
     add     x0, x0, :lo12:cur_vcpus
     ldr     x0, [x0, x1, lsl #3]
@@ -53,8 +52,7 @@ el1_trap:
     /* SP_EL2 归位本核栈顶:handler 链不退栈,eret/retire 都不还
      * SP_EL2。不归位则每次陷阱净泄一截,累计碾穿栈底踩进相邻 BSS
      * (实测第 79 发)。站十八D:excp_stacks[cpu](每核一页)。 */
-    mrs     x1, mpidr_el1
-    ubfx    x1, x1, #0, #8
+    mrs     x1, tpidr_el2
     adrp    x9, excp_stacks
     add     x9, x9, :lo12:excp_stacks
     add     x9, x9, x1, lsl #12      /* cpu * 0x1000 */

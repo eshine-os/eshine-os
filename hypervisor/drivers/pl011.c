@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* QEMU virt UART0, 轮询模型(PL011 公开规范) */
+#include "drivers/include/uart.h"
 #include "drivers/include/pl011.h"
 #include "platform/platform.h"
 
@@ -65,3 +66,10 @@ int pl011_getc_poll(void)
         return -1;                      /* 无输入:泵跑 guest(shell 权威) */
     return (int)(rd(UART_DR) & 0xff);
 }
+
+const struct uart_ops pl011_ops = {
+    .name      = "pl011",
+    .init      = pl011_init,
+    .putc      = pl011_putc,
+    .getc_poll = pl011_getc_poll,
+};

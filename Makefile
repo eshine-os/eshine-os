@@ -9,23 +9,39 @@ BOARD   ?= qemu_virt
 
 ifeq ($(BOARD),qemu_virt)
 BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_QEMU_VIRT=1
+UART_SRC := hypervisor/drivers/pl011.c
+else ifeq ($(BOARD),rk3588)
+BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_RK3588=1
+UART_SRC := hypervisor/drivers/uart8250.c
 else
-$(error unsupported BOARD=$(BOARD); supported: qemu_virt)
+$(error unsupported BOARD=$(BOARD); supported: qemu_virt rk3588)
+endif
+
+QEMU_GOALS := run run-lite verify verify-fast verify-heavy verify-all ci-smoke container-verify
+ifneq ($(BOARD),qemu_virt)
+ifneq ($(filter $(QEMU_GOALS),$(MAKECMDGOALS)),)
+$(error QEMU run and verification targets require BOARD=qemu_virt)
+endif
 endif
 
 CFLAGS  := -ffreestanding -fno-builtin -fno-pie -fno-pic \
            -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables \
-           -mgeneral-regs-only -march=armv8-a -std=gnu11 -O2 -g \
-           -DESHINE_VERSION_STR=\"$(VERSION)\" $(BOARD_CFLAGS) \
+           -mgeneral-regs-only -mstrict-align -march=armv8-a -std=gnu11 -O2 -g \
+           -DESHINE_VERSION_STR=\"$(VERSION)\" \
            -MMD -MP \
            -Wall -Wextra -Ihypervisor -Icommon
 ASFLAGS := -mgeneral-regs-only -march=armv8-a
 LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
-CSRCS := $(wildcard hypervisor/kernel/*.c) $(wildcard hypervisor/drivers/*.c) \
+# Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
+EL2_DIR := build/$(BOARD)
+EL2_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS)
+DRIVERS := $(filter-out hypervisor/drivers/pl011.c hypervisor/drivers/uart8250.c,\
+                       $(wildcard hypervisor/drivers/*.c)) $(UART_SRC)
+CSRCS := $(wildcard hypervisor/kernel/*.c) $(DRIVERS) \
          $(wildcard hypervisor/arch/arm64/mm/*.c)
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
-OBJS  := $(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o
+OBJS := $(addprefix $(EL2_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o)
 
 TARGET := eshine.elf
 
@@ -39,22 +55,34 @@ all: $(TARGET) rtos.bin guest2.bin
 # 在 all: 之后——首目标=默认 goal,规则先于 all 会劫持 make 裸跑
 # (实测:elog_be.o 从未编译、main.o 陈旧、elf 不重链而 make 静默
 # "已是最新";站 49 战雷第一枚)。
-common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(EL2_DIR)/common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.h
+	@mkdir -p $(@D)
+	$(CC) $(EL2_CFLAGS) -c -o $@ $<
 common/elog_core_rt.o: common/eshine_log_core.c common/eshine_log.h
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
 
-$(TARGET): $(OBJS) linker.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
+# Keep the public entry point valid even when switching back to an older ELF.
+.PHONY: FORCE
+FORCE:
+$(TARGET): $(EL2_DIR)/$(TARGET) FORCE
+	@cmp -s $< $@ || { cp $< $@.$$$$ && mv -f $@.$$$$ $@; }
 
-%.o: %.c
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(EL2_DIR)/$(TARGET): $(OBJS) linker.ld
+	$(CC) $(EL2_CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
+
+$(EL2_DIR)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(EL2_CFLAGS) -c -o $@ $<
+
+$(EL2_DIR)/%.o: %.S
+	@mkdir -p $(@D)
+	$(CC) $(ASFLAGS) $(BOARD_CFLAGS) -Ihypervisor -MMD -MP -c -o $@ $<
 
 %.o: %.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
 
 # VERSION 是注入宏的来源,必须作为先决条件(否则改版本不触发重编,门禁会抓)
-$(OBJS): VERSION
+$(OBJS): VERSION Makefile
 
 # 第十一站:设备树。blob 由 dts 编译(dtc;无 dtc 时用随仓提交的 .dtb),
 # incbin 在汇编期展开,-MMD 抓不到 -> dtb.o 显式依赖 blob
@@ -69,7 +97,7 @@ tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb: tools/dtb/eshine-vm.dts tool
 	    echo "WARNING: dtc missing; using committed dtb (may be stale)" >&2; \
 	    touch tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb; \
 	fi
-hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
+$(EL2_DIR)/hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
 
 # make run 与 make verify 同构:同一构建产物(含 guest 双镜像),
 # run 走 run_qemu.sh 交互,verify 走 80 步门禁——两者验的是同一个 elf。
@@ -166,8 +194,10 @@ rtos.elf: $(RTOBJS) rtos/linker.ld
 rtos.bin: rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 
+$(GOBJS) $(RTOBJS): Makefile
+
 clean:
-	rm -f $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest1.elf guest2.elf guest1.bin guest2.bin \
+	rm -f $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest1.elf guest2.elf guest1.bin guest2.bin \
 	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio
 
 # 站59:EL0 生态件 demo 链接(cJSON/zlib 静态链;先跑 tools/build-musl.sh

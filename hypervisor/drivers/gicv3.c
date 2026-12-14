@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 /* GICv3 驱动:物理面。偏移按 IHI0069;PPI 配置在 SGI 帧。 */
 #include "drivers/include/gicv3.h"
+#include "kernel/include/panic.h"
 
 static inline void wr32(u64 addr, u32 v)  { *(volatile u32 *)addr = v; }
 static inline u32  rd32(u64 addr)          { return *(volatile u32 *)addr; }
@@ -10,6 +11,8 @@ static inline u32  rd32(u64 addr)          { return *(volatile u32 *)addr; }
 #define GICD_CTLR_EN_GRP1NS  (1u << 1)   /* DS=1 时仅 bit0/1 可写 = 两个组分发开关 */
 #define GICR_TYPER          0x008
 #define GICR_WAKER          0x014
+#define GICR_PROCESSOR_SLEEP (1u << 1)
+#define GICR_CHILDREN_ASLEEP (1u << 2)
 #define GICR_IGROUPR0       0x080        /* SGI 帧偏移为 GICD 家族镜像(IHI0069 表 8-2) */
 #define GICR_ISENABLER0     0x100
 #define GICR_ICENABLER0     0x180
@@ -56,12 +59,46 @@ u32 gic_vif_lrs(void)
     return (u32)(vtr & 0x1FUL) + 1u;
 }
 
+/* GICR_TYPER[63:32] is the affinity, not a logical CPU number. Both
+ * supported topologies have Aff3 == 0 and fixed 128 KiB GICv3 frames. */
+u64 gicr_for_cpu(u32 cpu)
+{
+    for (u32 i = 0; i < PLAT_GICR_FRAMES; i++) {
+        u64 rd = GICR_RD_BASE + i * GICR_STRIDE;
+        u64 typer = *(volatile u64 *)(rd + GICR_TYPER);
+
+        if ((typer >> 32) == PLAT_CPU_MPIDR(cpu))
+            return rd;
+        if (typer & (1UL << 4))  /* Last */
+            break;
+    }
+    panic("Missing GIC redistributor for host CPU");
+}
+
+static void gicr_wake(u64 rd)
+{
+    u64 start, hz;
+    u64 waker = rd + GICR_WAKER;
+
+    wr32(waker, rd32(waker) & ~GICR_PROCESSOR_SLEEP);
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
+    while (rd32(waker) & GICR_CHILDREN_ASLEEP) {
+        u64 now;
+
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+        if (now - start >= hz)
+            panic("GIC redistributor wake timed out");
+    }
+}
+
 void gicv3_init(void)
 {
-    (void)rd32(GICR_RD_BASE + GICR_TYPER);          /* CPU0 redistributor 在位探测 */
+    u64 rd = gicr_for_cpu(0);
+
     wr32(GICD_BASE + GICD_CTLR, 0);                 /* 配置期先关 */
-    wr32(GICR_RD_BASE + GICR_WAKER, 0);             /* ProcessorSleep=0 */
-    ppi_configure(GICR_SGI_BASE,
+    gicr_wake(rd);
+    ppi_configure(rd + GICR_SGI_OFFSET,
                   (1u << GIC_PPI_HPTIMER) | (1u << GIC_PPI_VTIMER));
 
     /* CPU interface:sysreg 直访 + 全优先级放行 + EOImode=1(EOIR 只降优先级) */
@@ -216,15 +253,9 @@ void gicv3_eoi_drop(u64 intid)
 
 void gicv3_secondary_init(u32 cpu)
 {
-    /* 站十八D:次核自配;站十九D 参数化(CPU1/CPU2)——GICD 共享
-     * 不动(CPU0 已开,重复写会闪断 CPU0 的中断面);本核重分发帧
-     * (RD+SGI 各 64KB,CPU n @ 0x080A0000+n*0x20000);只配 PPI27
-     * (vm2 vtimer 生命线;PPI26 不配=专泵无量子);CPU interface/
-     * 虚拟面 per-CPU 硬件同款。 */
-    u64 rd = GICR_RD_BASE + (u64)cpu * GICR_STRIDE;
+    u64 rd = gicr_for_cpu(cpu);
 
-    (void)rd32(rd + GICR_TYPER);              /* 在位探测(与 CPU0 同款) */
-    wr32(rd + GICR_WAKER, 0);                 /* ProcessorSleep=0 */
+    gicr_wake(rd);
     /* 站19D 收口:26+27 双配——27 = 本核睡客 vtimer 生命线,26 = 每拍
      * 到期扫描的驱动源(睡客蒸发后的再发现兜底,见 smp.c 注);26 的
      * 量子职能在专泵退役,兜底职能不退。 */

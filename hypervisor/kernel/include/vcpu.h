@@ -104,8 +104,8 @@ void trap_resume(struct vcpu *v) __attribute__((noreturn));
 void vcpu_return_host(struct vcpu *v) __attribute__((noreturn));
 
 /* 站十八D per-CPU(0/1);站19D 扩至三核(0/1/2)。cur_vcpus[] 按
- * mpidr.aff0 索引;旧名 cur_vcpu 保留为宏,存量 C 引用零改动。
- * asm 桩直用数组符号(MPIDR 索引),见 vcpu_entry.S/irq_entry.S。 */
+ * TPIDR_EL2 索引;旧名 cur_vcpu 保留为宏,存量 C 引用零改动。
+ * asm 桩直用数组符号(TPIDR_EL2 索引),见 vcpu_entry.S/irq_entry.S。 */
 extern struct vcpu *cur_vcpus[4];         /* 站19D 三核+站20 四核 */
 extern u64 excp_stacks[4][512];
 
@@ -113,8 +113,8 @@ static inline u32 cpu_id(void)
 {
     u64 m;
 
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(m));
-    return (u32)(m & 0xffUL);
+    __asm__ volatile("mrs %0, tpidr_el2" : "=r"(m));
+    return (u32)m;
 }
 
 #define cur_vcpu (cur_vcpus[cpu_id()])

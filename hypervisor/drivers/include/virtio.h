@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "kernel/include/types.h"
+#include "platform/platform.h"
 
 struct eshine_vm;                          /* 前向声明(vm.h 反向含本头) */
 
@@ -15,7 +16,7 @@ struct eshine_vm;                          /* 前向声明(vm.h 反向含本头)
  * LR3)。自制 vblk 协议退役,本设备**承接同一静态磁盘**——迁移即
  * 结构连续。Status.DRIVER_OK 兼任中断使能位(virtio-mmio 无 IMSC)。 */
 
-#define VIRTIO_BASE       0x0A000000UL     /* 窗口(承接 vblk 槽位) */
+#define VIRTIO_BASE       PLAT_GUEST_VIRTIO_BLK_IPA /* 窗口(承接 vblk 槽位) */
 #define VIRTIO_SECTORS    128UL            /* 128 扇区 x 512B = 64KB/VM */
 #define VIRTIO_QUEUE_MAX  8UL              /* QueueNumMax:深度 8(2 的幂) */
 
@@ -67,7 +68,7 @@ bool virtio_irq_ready(const struct eshine_vm *vm);
 
 /* Legacy virtio-net on the VM0–VM2 private link. Public contract:
  * OASIS VirtIO 1.1 legacy MMIO and network device sections. */
-#define VIRTIO_NET_BASE   0x0A001000UL   /* 第二窗口(blk 后次页,净设备独立 4K) */
+#define VIRTIO_NET_BASE   PLAT_GUEST_VIRTIO_NET_IPA /* 第二窗口(blk 后次页,净设备独立 4K) */
 #define VIRTIO_NET_F_MAC  (1UL << 5)     /* 特性位 5:配置区 MAC(OASIS §5.1.3) */
 #define VIRTIO_NET_QUEUE_MAX 32UL          /* Allows a full Linux TX chain. */
 #define VIRTIO_NET_QUEUES 2UL            /* q0 rx(收缓冲)/q1 tx;ctrl 队不供(零特性诚形) */

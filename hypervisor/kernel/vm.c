@@ -19,6 +19,24 @@ static struct eshine_vm vm_table[ESHINE_MAX_VMS];
  * (站47 几何),xvmacl 运行时开关(条目级 stage-2 改表+TLBI);
  * DEAD/INIT 下次 vm_create 按新旗建表。 */
 static u8 xvm_acl[ESHINE_MAX_VMS] = { 1, 1, 0 };
+static const struct mem_region xvm_window = {
+    .ipa = PLAT_XVM_SHM_IPA,
+    .pa = PLAT_XVM_SHM_PA,
+    .size = PLAT_XVM_SHM_SIZE,
+    .attr = S2_ATTR_NORMAL,
+};
+
+_Static_assert(PLAT_XVM_SHM_SIZE == 0x200000UL &&
+               ((PLAT_XVM_SHM_PA | PLAT_XVM_SHM_IPA) & 0x1fffffUL) == 0,
+               "XVM requires one aligned stage-2 block");
+_Static_assert(PLAT_XVM_SHM_IPA >= PLAT_GUEST_RAM_IPA + PLAT_VM0_RAM_SIZE &&
+               PLAT_XVM_SHM_IPA >= PLAT_GUEST_RAM_IPA + PLAT_VM1_RAM_SIZE &&
+               PLAT_XVM_SHM_IPA <= PLAT_GUEST_RAM_IPA_END - PLAT_XVM_SHM_SIZE,
+               "XVM must fit above both guests' private RAM");
+_Static_assert(PLAT_XVM_SHM_PA >= PLAT_VM0_RAM_PA + PLAT_VM0_RAM_SIZE &&
+               PLAT_XVM_SHM_PA >= PLAT_VM1_RAM_PA + PLAT_VM1_RAM_SIZE &&
+               PLAT_XVM_SHM_PA <= PLAT_VM2_RAM_PA - PLAT_XVM_SHM_SIZE,
+               "XVM must fit between private RAM slots");
 
 /* Admission and retirement use the same per-slot lock. No guest,
  * device cleanup or console output runs inside the critical section. */
@@ -92,8 +110,8 @@ void vm_preempt_tick(u32 id)
  * VM1 0x51000000/16MB,VM2(Linux)0x58000000/128MB(恰占满 QEMU 512MB 顶,
  * 与 0/1 槽有安全距离);同 IPA 0x40000000 不同 PA,隔离由映射层保证
  * (物理事实,非约定)。入口与 x0(DTB 指针,Linux 入口协议)随槽几何化。 */
-#define VM_RAM_IPA    0x40000000UL
-#define VM_UART_IPA   0x09000000UL
+#define VM_RAM_IPA    PLAT_GUEST_RAM_IPA
+#define VM_UART_IPA   PLAT_GUEST_UART_IPA
 #define VM_UART_SIZE  0x1000UL
 #define VM_DTB_BUDGET 0x10000UL        /* 64KB 预算 */
 
@@ -110,11 +128,11 @@ struct vm_geometry {
 };
 
 static const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
-    [0] = { PLAT_VM0_RAM_PA, PLAT_VM0_RAM_SIZE, 0x40000000UL, 2, 0xF00000UL,
+    [0] = { PLAT_VM0_RAM_PA, PLAT_VM0_RAM_SIZE, PLAT_GUEST_RAM_IPA, 2, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [1] = { PLAT_VM1_RAM_PA, PLAT_VM1_RAM_SIZE, 0x40000000UL, 1, 0xF00000UL,
+    [1] = { PLAT_VM1_RAM_PA, PLAT_VM1_RAM_SIZE, PLAT_GUEST_RAM_IPA, 1, 0xF00000UL,
             eshine_dtb, eshine_dtb_end },
-    [2] = { PLAT_VM2_RAM_PA, PLAT_VM2_RAM_SIZE, 0x40080000UL, 2, 0x7F00000UL,
+    [2] = { PLAT_VM2_RAM_PA, PLAT_VM2_RAM_SIZE, PLAT_GUEST_RAM_IPA + 0x80000UL, 2, 0x7F00000UL,
             eshine_linux_dtb, eshine_linux_dtb_end },
 };
 
@@ -216,18 +234,10 @@ static int create_reserved(u32 id)
     vm->mem[0].pa   = vm_geo[id].ram_pa;
     vm->mem[0].size = vm_geo[id].ram_size;
     vm->mem[0].attr = S2_ATTR_NORMAL;
-    if ((id == 0 || id == 1) && xvm_acl[id]) {
-        /* 站47:跨 VM 服务窗(safeshm)——2MB 双映 vm0/vm1
-         * 站54:ACL 门(fail-closed 授权表:默认 vm0/vm1 授权;
-         * xvmacl 命令运行时开关,条目级 stage-2 改表+TLBI)
-         * @IPA 0x41200000(块 9)→PA 0x52000000(三客 RAM 之外
-         * 空档,spec §3 定谳);配置权唯一属宿主=安全面所在。
-         * 固定共享物理窗的跨 VM 映射;零拷贝共享。 */
-        vm->mem[1].ipa  = 0x41200000UL;
-        vm->mem[1].pa   = 0x52000000UL;
-        vm->mem[1].size = 0x200000UL;
-        vm->mem[1].attr = S2_ATTR_NORMAL;
-        vm->n_mem = 2;
+    if (id == 0 || id == 1) {
+        vm->mem[1] = xvm_window;
+        if (xvm_acl[id])
+            vm->n_mem = 2;
     }
     vm->devices[0].ipa  = VM_UART_IPA;
     vm->devices[0].pa   = 0;                /* 仿真设备无 PA:不映射,只有窗口 */
@@ -271,12 +281,12 @@ static int create_reserved(u32 id)
 
     /* vGIC 窗口(第十二站):镜像 QEMU virt 真布局,树里 intc 节点据此描述。
      * 站58 起 MAX_DEV=5:vuart/virtio/vgicd/vgicr/vnet。 */
-    vm->devices[2].ipa  = 0x08000000UL;
+    vm->devices[2].ipa  = PLAT_GUEST_GICD_IPA;
     vm->devices[2].pa   = 0;
     vm->devices[2].size = 0x10000UL;
     vm->devices[2].attr = S2_ATTR_EMULATED;
     vm->devices[2].dev  = VM_DEV_VGICD;
-    vm->devices[3].ipa  = 0x080A0000UL;
+    vm->devices[3].ipa  = PLAT_GUEST_GICR_IPA;
     vm->devices[3].pa   = 0;
     vm->devices[3].size = (vm_geo[id].n_vcpu > 1) ? 0x40000UL
                                     : 0x20000UL;
@@ -550,20 +560,15 @@ struct vcpu *vm_vtimer_runnable_owner(u32 cpu)
     return v;
 }
 
-/* 静态翻译(第九站建/第十站 virtio 数据面):IPA 落 mem[] 区且全尺寸含 → PA,
- * 否则 0(调用方按设备错处理,默认拒绝不杀 guest)。
- * EL2 恒等映射,PA 即宿主可直接访存的地址。 */
-u64 vm_ipa_to_pa(struct eshine_vm *vm, u64 ipa, u64 size)
+/* Device DMA is confined to private RAM. The CPU-only XVM mapping
+ * may be revoked while a device request is in flight. */
+u64 vm_ipa_to_pa(const struct eshine_vm *vm, u64 ipa, u64 size)
 {
-    u32 i;
+    const struct mem_region *ram = &vm->mem[0];
 
-    for (i = 0; i < vm->n_mem; i++) {
-        const struct mem_region *r = &vm->mem[i];
-
-        if (ipa >= r->ipa && ipa + size <= r->ipa + r->size)
-            return r->pa + (ipa - r->ipa);
-    }
-    return 0UL;
+    if (ipa < ram->ipa || size > ram->size || ipa - ram->ipa > ram->size - size)
+        return 0;
+    return ram->pa + (ipa - ram->ipa);
 }
 
 /* 每拍到期扫描(第七站,多等待者):物理 CNTV 恒为"当前客"的,别家
@@ -1280,10 +1285,14 @@ int vm_xvm_acl(u32 id, u32 on)
     }
     had = xvm_acl[id];
     now = on ? 1 : 0;
+    if (had != now && vm->state != VM_INIT && vm->state != VM_DEAD) {
+        if (stage2_window_toggle(&vm->space, &vm->mem[1], now) < 0) {
+            vm_slot_unlock(id, flags);
+            return -1;
+        }
+        vm->n_mem = now ? 2 : 1;
+    }
     xvm_acl[id] = (u8)now;
-    if (had != now && vm->state != VM_INIT && vm->state != VM_DEAD)
-        stage2_window_toggle(&vm->space, 0x41200000UL,
-                             0x52000000UL, S2_ATTR_NORMAL, now);
     vm_slot_unlock(id, flags);
     return 0;
 }
@@ -1414,7 +1423,7 @@ void vm_rx_dump(void)
         /* 站20 [41] 收口取证:CPU0 重分发帧 PPI 物理面(挂起/活动/使能/
          * 优先级——ICC_* 系统寄存器在 EL2(non-VHE) 读到的是虚面,
          * 物理真相只有 MMIO)。26=bit26,27=bit27。 */
-        u64 sgi = PLAT_GICR_SGI_BASE;
+        u64 sgi = gicr_for_cpu(0) + GICR_SGI_OFFSET;
 #define RD32(a) (*(volatile u32 *)(a))
 
         {

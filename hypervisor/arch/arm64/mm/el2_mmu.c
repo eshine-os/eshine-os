@@ -15,8 +15,16 @@ extern char __image_end[];
 #define EL2_IMG_L3_BLOCKS 4U
 #define EL2_BLOCK_SIZE    0x200000UL
 #define EL2_PAGE_SIZE     0x1000UL
+#define EL2_L1_SIZE       (512UL * EL2_BLOCK_SIZE)
 #define EL2_RAM_BASE      PLAT_RAM_BASE
 #define EL2_RAM_BLOCKS    ((u32)(PLAT_RAM_SIZE / EL2_BLOCK_SIZE))
+
+#define EL2_L1_IDX(addr)    ((u32)((addr) >> 30))
+#define EL2_L2_IDX(addr)    ((u32)(((addr) >> 21) & 0x1FFUL))
+#define EL2_BLK_ALIGN(addr) ((addr) & ~(EL2_BLOCK_SIZE - 1UL))
+
+#define EL2_DEV_L1_IDX      EL2_L1_IDX(PLAT_GICD_BASE)
+#define EL2_RAM_L1_IDX      EL2_L1_IDX(EL2_RAM_BASE)
 
 #define EL2_DESC_TABLE(pa)        (((pa) & 0x0000FFFFFFFFF000UL) | 0x3UL)
 #define EL2_DESC_BLOCK(pa, attrs) (((pa) & 0x0000FFFFFFE00000UL) | (attrs) | 0x1UL)
@@ -27,23 +35,21 @@ static u64 el2_l2_dev[512] __attribute__((aligned(4096)));
 static u64 el2_l2_ram[512] __attribute__((aligned(4096)));
 static u64 el2_l3_img[EL2_IMG_L3_BLOCKS][512] __attribute__((aligned(4096)));
 
-/* L1 slots 0 and 1 contain devices and RAM, respectively. */
-#define EL2_L1_SIZE (512UL * EL2_BLOCK_SIZE)
-#define EL2_DEVICE_BLOCK(addr) ((addr) < EL2_L1_SIZE && \
-                                ((addr) & (EL2_BLOCK_SIZE - 1UL)) == 0)
-
-_Static_assert(EL2_RAM_BASE == EL2_L1_SIZE && PLAT_RAM_SIZE &&
-               PLAT_RAM_SIZE <= EL2_L1_SIZE &&
-               (PLAT_RAM_SIZE & (EL2_BLOCK_SIZE - 1UL)) == 0,
-               "EL2 RAM must fit in L1 slot 1");
-_Static_assert(EL2_DEVICE_BLOCK(PLAT_GICD_BASE) &&
-               EL2_DEVICE_BLOCK(PLAT_UART_BASE) &&
-               EL2_DEVICE_BLOCK(PLAT_VIRTIO_MMIO_BASE),
-               "EL2 device blocks must fit in L1 slot 0");
-_Static_assert(PLAT_GICR_RD_BASE >= PLAT_GICD_BASE &&
-               PLAT_GICR_RD_BASE + 4UL * PLAT_GICR_STRIDE <=
-               PLAT_GICD_BASE + EL2_BLOCK_SIZE,
-               "EL2 GIC redistributors must fit in the GIC device block");
+_Static_assert(EL2_RAM_L1_IDX < 512U && EL2_DEV_L1_IDX < 512U &&
+               EL2_DEV_L1_IDX != EL2_RAM_L1_IDX,
+               "EL2 device and RAM L1 slots must be distinct and within 39-bit VA");
+_Static_assert((EL2_RAM_BASE & (EL2_L1_SIZE - 1UL)) == 0UL &&
+               PLAT_RAM_SIZE != 0UL && PLAT_RAM_SIZE <= EL2_L1_SIZE &&
+               (PLAT_RAM_SIZE & (EL2_BLOCK_SIZE - 1UL)) == 0UL,
+               "EL2 RAM must be 1GB-aligned, 2MB-multiple, and fit in one L1 slot");
+_Static_assert(EL2_L1_IDX(PLAT_UART_BASE) == EL2_DEV_L1_IDX &&
+               (PLAT_VIRTIO_MMIO_BASE == 0UL ||
+                EL2_L1_IDX(PLAT_VIRTIO_MMIO_BASE) == EL2_DEV_L1_IDX),
+               "EL2 device windows must share the board device L1 slot");
+_Static_assert(PLAT_GICR_RD_BASE >= EL2_BLK_ALIGN(PLAT_GICD_BASE) &&
+               PLAT_GICR_RD_BASE + PLAT_GICR_FRAMES * PLAT_GICR_STRIDE <=
+               EL2_BLK_ALIGN(PLAT_GICD_BASE) + EL2_BLOCK_SIZE,
+               "EL2 GIC redistributors must fit in the GIC 2MB device block");
 
 static volatile u32 el2_mmu_built;
 static volatile u64 el2_mmu_cpu_on[4];
@@ -62,13 +68,16 @@ static void el2_mmu_build_tables(void)
                      EL2_S1_AF | EL2_S1_XN;
     u32 l3_used = 0;
 
-    /* Device windows in 0..1GB from board platform descriptor */
+    /* Device windows in the board's device L1 slot (2MB-aligned blocks). */
     static const u64 dev_windows[] = {
         PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE,
     };
     for (u32 i = 0; i < (u32)(sizeof(dev_windows) / sizeof(dev_windows[0])); i++) {
         u64 base = dev_windows[i];
-        el2_l2_dev[base >> 21] = EL2_DESC_BLOCK(base, dev_attrs);
+        if (base == 0UL)
+            continue;
+        el2_l2_dev[EL2_L2_IDX(base)] =
+            EL2_DESC_BLOCK(EL2_BLK_ALIGN(base), dev_attrs);
     }
 
     for (u32 i = 0; i < EL2_RAM_BLOCKS; i++) {
@@ -99,8 +108,8 @@ static void el2_mmu_build_tables(void)
         }
     }
 
-    el2_l1[0] = EL2_DESC_TABLE((u64)el2_l2_dev);
-    el2_l1[1] = EL2_DESC_TABLE((u64)el2_l2_ram);
+    el2_l1[EL2_DEV_L1_IDX] = EL2_DESC_TABLE((u64)el2_l2_dev);
+    el2_l1[EL2_RAM_L1_IDX] = EL2_DESC_TABLE((u64)el2_l2_ram);
     el2_mmu_built = 1U;
 }
 

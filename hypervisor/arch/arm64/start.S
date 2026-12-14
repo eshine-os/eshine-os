@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "platform/platform.h"
 .section .text.boot
 .global _start
 
@@ -14,8 +15,10 @@ _start:
      * 的 boot(bss 再清/栈互踩)。实测 QEMU virt 次核上电即 PSCI
      * off,此门是防御性收敛。 */
     mrs     x0, mpidr_el1    /* EL2 可读同值;mpidr_el2 名字 armv8-a GAS 不认 */
-    and     x0, x0, #0xff
+    ldr     x1, =0xff00ffffff           /* Aff3:Aff2:Aff1:Aff0 only */
+    and     x0, x0, x1
     cbnz    x0, 1f
+    msr     tpidr_el2, xzr              /* Host logical CPU index */
 
     msr     daifset, #0xf               /* 关全部中断(本周轮询模型) */
 
@@ -58,6 +61,15 @@ secondary_entry:
     cmp     x0, #0x8
     bne     1b                          /* 理论不到:停车 */
     msr     daifset, #0xf
+    sub     x1, x9, #1
+    cmp     x1, #2
+    b.hi    1b                          /* Only contexts 1..3 have stacks */
+    mrs     x1, mpidr_el1
+    ldr     x2, =0xff00ffffff
+    and     x1, x1, x2
+    cmp     x1, x9, lsl #PLAT_CPU_AFF_SHIFT
+    b.ne    1b
+    msr     tpidr_el2, x9
     msr     spsel, #1                   /* 宿主 C 世界驻 SP_EL2(站十四) */
     ldr     x0, =secondary_stack_top
     cmp     x9, #2

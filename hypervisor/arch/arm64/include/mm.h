@@ -38,8 +38,8 @@ struct vm_space {
 };
 
 /* 运行时窗开关，IPA 必须在 RAM 段内且 2MB 对齐。 */
-void stage2_window_toggle(struct vm_space *sp, u64 ipa, u64 pa, u64 attr,
-                          int on);
+int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
+                         int on);
 /* 从配置构建 per-VM 表;配置越界/不对齐返回 -1(调用方礼貌拒绝) */
 int stage2_build(struct vm_space *sp, u64 vmid,
                  const struct mem_region *mem, u32 n_mem,
