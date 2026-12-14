@@ -18,7 +18,7 @@ def _send(ctx, line: str, *, guest: bool = False) -> int:
     return p
 
 
-@gate("rtos.boot", "vm0 boot stream (fdt/pl011/gicv3/virtio/rtos up) + RX wake attach/escape",
+@gate("06.rtos.boot", "vm0 boot stream (fdt/pl011/gicv3/virtio/rtos up) + RX wake attach/escape",
       fixture="vm0boot", suites=("smoke", "green"), isolated=True)
 def gate_rtos_boot(ctx):
     s = ctx.s
@@ -53,8 +53,8 @@ def gate_rtos_boot(ctx):
     s.expect("console -> host (escape)\r\nhypervisor> ", 30.0, start=p_esc)
 
 
-@gate("rtos.core_tasks", "selftest, ps task table + blk wait-source, spawn gate16, sleep+heartbeat",
-      fixture="vm0")
+@gate("07.rtos.core_tasks", "selftest, ps task table + blk wait-source, spawn gate16, sleep+heartbeat",
+      fixture="vm0", weight=4)
 def gate_rtos_core_tasks(ctx):
     s = ctx.s
     p = _send(ctx, "selftest")
@@ -80,7 +80,7 @@ def gate_rtos_core_tasks(ctx):
                              % s.buf[p:end][-200:])
 
 
-@gate("rtos.yield_resume", "HVC#2 yield -> PAUSED -> vmrun resume -> HVC#4 host handback + vmstat",
+@gate("08.rtos.yield_resume", "HVC#2 yield -> PAUSED -> vmrun resume -> HVC#4 host handback + vmstat",
       fixture="vm0", isolated=True)
 def gate_rtos_yield_resume(ctx):
     s = ctx.s
@@ -101,7 +101,7 @@ def gate_rtos_yield_resume(ctx):
         raise AssertionError("vmstat unparseable: %r" % s.buf[p:][-200:])
 
 
-@gate("rtos.sync_sem_queue", "semdemo 8/8, eventdemo AND/OR, queuedemo 16/16 blocking handoff",
+@gate("09.rtos.sync_sem_queue", "semdemo 8/8, eventdemo AND/OR, queuedemo 16/16 blocking handoff",
       fixture="vm0")
 def gate_rtos_sync_sem_queue(ctx):
     s = ctx.s
@@ -129,7 +129,7 @@ def gate_rtos_sync_sem_queue(ctx):
         raise AssertionError("queue 16-msg chain incomplete: %r" % w[-300:])
 
 
-@gate("rtos.mutex", "mutex mid-hold ps (BLOCK/SLEEP), block-wake order, recursion, non-owner denial",
+@gate("10.rtos.mutex", "mutex mid-hold ps (BLOCK/SLEEP), block-wake order, recursion, non-owner denial",
       fixture="vm0")
 def gate_rtos_mutex(ctx):
     s = ctx.s
@@ -162,7 +162,7 @@ def gate_rtos_mutex(ctx):
         raise AssertionError("mutex denial/recursion needles missing: %r" % w[-300:])
 
 
-@gate("rtos.pi", "pidemo: priority inheritance starvation reversal (low 9->6->9, high got lock)",
+@gate("11.rtos.pi", "pidemo: priority inheritance starvation reversal (low 9->6->9, high got lock)",
       fixture="vm0")
 def gate_rtos_pi(ctx):
     p = _send(ctx, "pidemo")
@@ -181,8 +181,8 @@ def gate_rtos_pi(ctx):
                                  % (needle, w[-300:]))
 
 
-@gate("rtos.timeout_pi", "tmodemo: timeout face full arc (PI 14->9->14)",
-      fixture="vm0", timeout_s=180.0)
+@gate("12.rtos.timeout_pi", "tmodemo: timeout face full arc (PI 14->9->14)",
+      fixture="vm0", weight=2, timeout_s=180.0)
 def gate_rtos_timeout_pi(ctx):
     p = _send(ctx, "tmodemo")
     ctx.s.expect("tmo: a done", 135.0, start=p)
@@ -201,7 +201,7 @@ def gate_rtos_timeout_pi(ctx):
                              % w[:200])
 
 
-@gate("rtos.fp_lazy", "fpdual per-task SIMD frames exact + fpstat lazy FP saves << switches",
+@gate("13.rtos.fp_lazy", "fpdual per-task SIMD frames exact + fpstat lazy FP saves << switches",
       fixture="vm0", timeout_s=150.0)
 def gate_rtos_fp_lazy(ctx):
     p = _send(ctx, "fpdual")
@@ -220,7 +220,7 @@ def gate_rtos_fp_lazy(ctx):
                              % (n_sv, n_sw))
 
 
-@gate("rtos.smp_ipi", "smpstat GICR1 en=0x08000001, smpdemo interleave, ipidemo SGI roundtrips",
+@gate("14.rtos.smp_ipi", "smpstat GICR1 en=0x08000001, smpdemo interleave, ipidemo SGI roundtrips",
       fixture="vm0", timeout_s=180.0)
 def gate_rtos_smp_ipi(ctx):
     s = ctx.s
@@ -257,7 +257,7 @@ def gate_rtos_smp_ipi(ctx):
                              % w[:200])
 
 
-@gate("rtos.fp_smp", "fpsmp: per-CPU FP frames both exact",
+@gate("15.rtos.fp_smp", "fpsmp: per-CPU FP frames both exact",
       fixture="vm0", timeout_s=150.0)
 def gate_rtos_fp_smp(ctx):
     p = _send(ctx, "fpsmp")
@@ -265,7 +265,7 @@ def gate_rtos_fp_smp(ctx):
     ctx.s.expect("fpsmp: cpu1 B OK: 250000250000", 120.0, start=p)
 
 
-@gate("rtos.stack_guard", "stkdemo margin + ps stk col, lowdemo lowmargin warn once + magic ok",
+@gate("16.rtos.stack_guard", "stkdemo margin + ps stk col, lowdemo lowmargin warn once + magic ok",
       fixture="vm0")
 def gate_rtos_stack_guard(ctx):
     p = _send(ctx, "stkdemo")
@@ -294,7 +294,7 @@ def gate_rtos_stack_guard(ctx):
     ctx.s.expect("stk: magic ok", 30.0, start=p4)
 
 
-@gate("rtos.swtimer", "swtdemo: oneshot x1 + periodic x3 self-stop + cancel",
+@gate("17.rtos.swtimer", "swtdemo: oneshot x1 + periodic x3 self-stop + cancel",
       fixture="vm0")
 def gate_rtos_swtimer(ctx):
     p = _send(ctx, "swtdemo")
@@ -327,7 +327,7 @@ def gate_rtos_swtimer(ctx):
         raise AssertionError("swtdemo order broken: %r" % w[:300])
 
 
-@gate("rtos.irq_chain", "irqdemo: registry chain, uart slot restored, shell alive",
+@gate("18.rtos.irq_chain", "irqdemo: registry chain, uart slot restored, shell alive",
       fixture="vm0")
 def gate_rtos_irq_chain(ctx):
     p = _send(ctx, "irqdemo")
@@ -341,7 +341,7 @@ def gate_rtos_irq_chain(ctx):
     ctx.s.expect("ps: task table", 30.0, start=p2)
 
 
-@gate("rtos.uaccess_wx", "secprobe: EL0 uaccess bounds, fault recovery and Stage-1 W^X/TLBI",
+@gate("19.rtos.uaccess_wx", "secprobe: EL0 uaccess bounds, fault recovery and Stage-1 W^X/TLBI",
       fixture="vm0")
 def gate_rtos_uaccess_wx(ctx):
     p = _send(ctx, "secprobe")

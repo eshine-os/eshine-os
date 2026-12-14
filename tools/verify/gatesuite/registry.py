@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Julian Chu
 """Gate and scenario registry.
 
-Gates are identified by stable `<subsystem>.<name>` strings (e.g. `host.mmu`,
-`rtos.boot`, `user.signals`, `net.vm0_vm2_udp`) and registered in logical
-subsystem order.
+Gates are identified by stable `<NN>.<subsystem>.<name>` strings (e.g.
+`02.host.mmu`, `06.rtos.boot`, `33.user.signals`, `54.net.vm0_vm2_udp`)
+and registered in sequential subsystem order.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Callable
 
 from .model import Gate, GateContext, ScenarioContext
 
-ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+ID_RE = re.compile(r"^\d{2,}\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 GATE: dict[str, Gate] = {}
 RETIRED: dict[str, str] = {}
@@ -129,9 +129,22 @@ def scenario_gate(gate_id: str, name: str, key: str, *,
 
 def validate() -> list[str]:
     errors: list[str] = []
-    for gid, g in GATE.items():
+    seen_suffix: dict[str, str] = {}
+    for idx, gid in enumerate(ORDER, 1):
+        g = GATE[gid]
         if not ID_RE.match(gid):
-            errors.append("gate %r must match <subsystem>.<name>" % gid)
+            errors.append("gate %r must match <NN>.<subsystem>.<name>" % gid)
+        else:
+            num_s, suffix = gid.split(".", 1)
+            num = int(num_s)
+            if num != idx:
+                errors.append("gate %r has number %d, expected %02d"
+                              % (gid, num, idx))
+            if suffix in seen_suffix:
+                errors.append("duplicate gate suffix %r (%s and %s)"
+                              % (suffix, seen_suffix[suffix], gid))
+            else:
+                seen_suffix[suffix] = gid
         if g.scenario is None:
             continue
         sc = SCENARIOS.get(g.scenario)

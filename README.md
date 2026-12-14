@@ -28,11 +28,11 @@
 
 *EL2 SMP boot → `VM0` RTOS running `/bin/hello` & BusyBox `bsh` → `VM2` Linux 6.6 running the exact same static musl `/bin/hello` → `vmls` shows both `VM_RUNNING`.*
 
-### 2. Hardware Isolation, EL2 MMU & `W^X` Memory Protection (`host.mmu`, `rtos.uaccess_wx`, `dual.stage2_acl`)
+### 2. Hardware Isolation, EL2 MMU & `W^X` Memory Protection (`02.host.mmu`, `19.rtos.uaccess_wx`, `24.dual.stage2_acl`)
 ![eshine-os hardware isolation and W^X demo](https://www.eshine-os.org/assets/demo-security.v2.gif)
 
 *`el2mmu` 4-core L3 `W^X` (`RO+X` code / `RW+XN` data) → `xvmacl 1 off` traps revoked `VM1` to `VM_DEAD` while `VM0` keeps running → `rtos> secprobe` verifies `access_ok`, `.ex_table`, and Stage-1 `W^X`/TLBI.*
-- **Cross-VM Networking (`net.vm0_vm2_udp`):** `vmnet on` links `VM0` RTOS and `VM2` Linux 6.6 over private virtio-net UDP (`AF_INET` round-trip verified across socket close).
+- **Cross-VM Networking (`54.net.vm0_vm2_udp`):** `vmnet on` links `VM0` RTOS and `VM2` Linux 6.6 over private virtio-net UDP (`AF_INET` round-trip verified across socket close).
 
 ## System Architecture
 
@@ -63,7 +63,7 @@
 
 ![eshine-os 180/180 verification matrix and 25.7K LOC breakdown](https://www.eshine-os.org/assets/verification-matrix.v1.png)
 
-*Figure shows the `180/180` historical baseline snapshot (`25.7K LOC`); `27.04-dev` mainline consolidated those 181 numbered gates into **54/54** subsystem-named green gates (**0** quarantined, including `net.vm0_vm2_udp`) across **27.3K LOC**.*
+*Figure shows the `180/180` historical baseline snapshot (`25.7K LOC`); `27.04-dev` mainline consolidated those 181 numbered gates into **54/54** numbered subsystem-named green gates (`<NN>.<subsystem>.<name>`, **0** quarantined, including `54.net.vm0_vm2_udp`) across **27.3K LOC**.*
 
 ## Quick Start
 

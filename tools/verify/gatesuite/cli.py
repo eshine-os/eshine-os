@@ -20,7 +20,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         description="fixture-based gate suite (independent QEMU fixtures)")
     p.add_argument("--suite", choices=SUITES, default="all",
                    help="smoke | green | heavy | all (default all)")
-    p.add_argument("--gates", help="gate IDs or subsystems, e.g. host.mmu,rtos.*,net")
+    p.add_argument("--gates", help="gate IDs, numbers/ranges, or subsystems, e.g. 02.host.mmu,1-5,rtos.*,net")
     p.add_argument("--fixture", action="append", default=None,
                    help="only gates on this fixture (repeatable)")
     p.add_argument("--retries", type=int, default=1,
@@ -68,11 +68,11 @@ def _list(include_retired: bool) -> int:
         note = ("  # quarantined %s" % quarantined[gid].split()[0]
                 if gid in quarantined else
                 ("  # " + g.reason) if g.reason else "")
-        print("[%-22s] %-10s %-18s %s%s"
+        print("[%-25s] %-10s %-18s %s%s"
               % (gid, status, fix, g.name, note))
     if include_retired:
         for gid, reason in sorted(retired.items()):
-            print("[%-22s] retired    %s" % (gid, reason))
+            print("[%-25s] retired    %s" % (gid, reason))
     return 0
 
 

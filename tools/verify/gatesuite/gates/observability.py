@@ -20,7 +20,7 @@ def _line(s, text: str) -> int:
     return p
 
 
-@gate("obs.log_slog", "vm0 slog dual-source, rotation (/var/log/slog.1), klog flush, logdemo & loglevel",
+@gate("43.obs.log_slog", "vm0 slog dual-source, rotation (/var/log/slog.1), klog flush, logdemo & loglevel",
       fixture="vm0", isolated=True, artifacts=("elf", "busybox"), timeout_s=300.0)
 def gate_obs_log_slog(ctx):
     s = ctx.s
@@ -58,7 +58,7 @@ def gate_obs_log_slog(ctx):
     s.expect("elog: dbg", 60.0, start=p4)
 
 
-@gate("obs.svc_governor", "svcdemo: manifest parse, ready gate, waitpid respawn cap, governed chain",
+@gate("44.obs.svc_governor", "svcdemo: manifest parse, ready gate, waitpid respawn cap, governed chain",
       fixture="vm0", timeout_s=240.0)
 def gate_obs_svc_governor(ctx):
     s = ctx.s
@@ -74,8 +74,8 @@ def gate_obs_svc_governor(ctx):
     s.expect("svc: governed", 120.0, start=p)
 
 
-@gate("obs.ham", "ham: entity register -> HEALTHY -> 2-period MISSED -> recover -> slog audit",
-      fixture="vm0", isolated=True, artifacts=("elf", "busybox"), timeout_s=300.0)
+@gate("45.obs.ham", "ham: entity register -> HEALTHY -> 2-period MISSED -> recover -> slog audit",
+      fixture="vm0", isolated=True, artifacts=("elf", "busybox"), weight=4, timeout_s=300.0)
 def gate_obs_ham(ctx):
     s = ctx.s
     p1 = _line(s, "ham add hb1 100")
@@ -100,8 +100,8 @@ def gate_obs_ham(ctx):
     s.expect("ham hb1 missed", 120.0, start=p3)
 
 
-@gate("obs.coredump", "crashdemo -> crashinfo -> ELF coreparse + gcore ELF parse + health crashes 2",
-      fixture="vm0", isolated=True, timeout_s=420.0)
+@gate("46.obs.coredump", "crashdemo -> crashinfo -> ELF coreparse + gcore ELF parse + health crashes 2",
+      fixture="vm0", isolated=True, weight=1, timeout_s=420.0)
 def gate_obs_coredump(ctx):
     s = ctx.s
     p_sig = _line(s, "sigqdemo")
@@ -186,7 +186,7 @@ def gate_obs_coredump(ctx):
     s.expect("xvm seq ", 30.0, start=p_h)
 
 
-@gate("obs.psci_lifecycle", "pscidemo AFFINITY_INFO, vmstat quanta, SYSTEM_RESET reboot, SYSTEM_OFF",
+@gate("47.obs.psci_lifecycle", "pscidemo AFFINITY_INFO, vmstat quanta, SYSTEM_RESET reboot, SYSTEM_OFF",
       fixture="vm0", isolated=True, timeout_s=300.0)
 def gate_obs_psci_lifecycle(ctx):
     s = ctx.s
@@ -212,8 +212,8 @@ def gate_obs_psci_lifecycle(ctx):
     s.expect("VM_DEAD", 60.0, start=p_ls)
 
 
-@gate("obs.vm0_teardown", "rtos exit -> VM_DEAD, revive vm0, stack overflow panic + vmkill 0",
-      fixture="vm0", isolated=True, timeout_s=240.0)
+@gate("48.obs.vm0_teardown", "rtos exit -> VM_DEAD, revive vm0, stack overflow panic + vmkill 0",
+      fixture="vm0", isolated=True, weight=1, timeout_s=240.0)
 def gate_obs_vm0_teardown(ctx):
     s = ctx.s
     p = _line(s, "exit")
@@ -239,7 +239,7 @@ def gate_obs_vm0_teardown(ctx):
     s.expect("killed (host authority)", 45.0, start=p)
 
 
-@gate("obs.af_unix_sock", "sockdemo AF_UNIX round-trip x2 (SOCK_MAX pool reuse) + hello fd co-run",
+@gate("49.obs.af_unix_sock", "sockdemo AF_UNIX round-trip x2 (SOCK_MAX pool reuse) + hello fd co-run",
       fixture="vm0", timeout_s=400.0)
 def gate_obs_af_unix_sock(ctx):
     s = ctx.s
@@ -251,7 +251,7 @@ def gate_obs_af_unix_sock(ctx):
     s.expect("musl: hello from /bin/hello", 120.0, start=p)
 
 
-@gate("obs.third_party", "jsontest cJSON services.json, ztest slog deflate/inflate, dbgdemo stub",
+@gate("50.obs.third_party", "jsontest cJSON services.json, ztest slog deflate/inflate, dbgdemo stub",
       fixture="vm0", timeout_s=400.0)
 def gate_obs_third_party(ctx):
     s = ctx.s
@@ -270,8 +270,8 @@ def gate_obs_third_party(ctx):
     s.expect("dbg: probe mdscr=", 120.0, start=p)
 
 
-@gate("obs.cyclictest", "vm0 cyclictest: wake-latency histogram (1-tick dominant, max <= 30ms)",
-      fixture="vm0", weight=10, timeout_s=400.0)
+@gate("51.obs.cyclictest", "vm0 cyclictest: wake-latency histogram (1-tick dominant, max <= 30ms)",
+      fixture="vm0", weight=3, timeout_s=400.0)
 def gate_obs_cyclictest(ctx):
     s = ctx.s
     p = _line(s, "run /bin/cyclictest")

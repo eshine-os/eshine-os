@@ -30,9 +30,9 @@ def _attach(s, vm_id: int, prompt: str) -> None:
                       wake_retries=6, timeout_s=60.0)
 
 
-@gate("vm2.linux_boot", "VM2 Linux SMP boot, VM1 spin preemption, VM0 hb concurrency, userland & musl",
+@gate("52.vm2.linux_boot", "VM2 Linux SMP boot, VM1 spin preemption, VM0 hb concurrency, userland & musl",
       fixture="host", artifacts=("elf", "linux"), isolated=True,
-      weight=55, timeout_s=480.0)
+      weight=30, timeout_s=480.0)
 def gate_vm2_linux_boot(ctx):
     s = ctx.s
     recipes.vm0_ready(s, ctx.env, attach=False)
@@ -154,9 +154,9 @@ def gate_vm2_linux_boot(ctx):
     s.expect("musl: fmt proof 6*7=42", 30.0, start=p_hello)
 
 
-@gate("vm2.multi_world", "VM0+VM1+VM2 md5sum parity, ctrl-^ hotkeys, gdump ARMd, vmkill 2 authority",
+@gate("53.vm2.multi_world", "VM0+VM1+VM2 md5sum parity, ctrl-^ hotkeys, gdump ARMd, vmkill 2 authority",
       fixture="multi", artifacts=("elf", "linux", "busybox"), isolated=True,
-      weight=5, timeout_s=450.0)
+      weight=1, timeout_s=450.0)
 def gate_vm2_multi_world(ctx):
     s = ctx.s
     motd_md5 = b"f6f062e1b6748d300d9e6550b7e3ba53"
@@ -221,9 +221,9 @@ def gate_vm2_multi_world(ctx):
     serial.token_echo(s, "ESHINEOK%d" % (os.getpid() + 3))
 
 
-@gate("net.vm0_vm2_udp", "vmnet private link, VM2 eth0/MAC probe, VM0<->VM2 AF_INET UDP twice across close",
+@gate("54.net.vm0_vm2_udp", "vmnet private link, VM2 eth0/MAC probe, VM0<->VM2 AF_INET UDP twice across close",
       fixture="host", artifacts=("elf", "linux"), isolated=True,
-      weight=55, timeout_s=240.0)
+      weight=21, timeout_s=240.0)
 def gate_net_vm0_vm2_udp(ctx):
     s = ctx.s
     token = secrets.token_hex(5)

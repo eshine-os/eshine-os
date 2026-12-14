@@ -5,6 +5,6 @@
 
 This package runs each gate against its own fixture (a fresh QEMU session,
 a shared-boot batch, or a static host check), with explicitly named scenario
-fixtures for inherently stateful families. Gates use stable subsystem-prefixed
-string identifiers (<subsystem>.<name>).
+fixtures for inherently stateful families. Gates use stable numbered
+subsystem-prefixed identifiers (<NN>.<subsystem>.<name>).
 """
