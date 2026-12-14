@@ -325,15 +325,16 @@ void guest_main(void)
     rt_ticks = 0;
     /* 站二十八:壳=EL0 用户任务(内核栈+用户栈双就绪,vec.S 锻
      * EL0t 首帧;心跳维持内核任务——demo 期过渡态见 spec §4) */
-    shell_task = rt_task_create_el0("shell", rt_shell_task, NULL, 5,
-                                    rt_shell_ustack + sizeof(rt_shell_ustack));
+    /* PM owns first dispatch. Keep the shell off the ready queue until
+     * descriptors 0..2 are bound, before init can open any files. */
+    shell_task = rt_task_prepare_el0("shell", rt_shell_task, NULL, 5,
+                                     rt_shell_ustack + sizeof(rt_shell_ustack));
+    if (!shell_task)
+        rt_panic("boot: shell allocation failed", 0);
     /* 站29:进程 1=壳——per-process PGD/ASID 建立+.user 镜像/栈 VMA
      * 申报+eager 预映(首指令前无缺页悬念;ttbr 已入任务帧)。 */
     rt_proc_boot_shell(shell_task);
     rt_task_create("heartbeat", heartbeat_task, NULL, 10);
-    /* 站31:开机链(PM 固定启动序列,动态协商留待后续)——tty->
-     * ramfs->pm。spawn 序=同优先级 FIFO 序:壳先跑打横幅后阻塞,
-     * 服务器逐个起立挂名,PM 的 stdio open 一次即中。 */
     rt_xvm_boot();                 /* 站47:跨 VM 服务生产者(常驻,静默) */
     rt_cpart_init();               /* 站45:分区 0=system(100%)
                                  * 先于 srv boot=服务器入 system 组 */

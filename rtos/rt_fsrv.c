@@ -688,7 +688,7 @@ static void srv_pm(void *arg)
     int i;
 
     if (!p)
-        return;
+        rt_panic("pm: missing shell process", 0);
     for (i = 0; i < 3; i++) {           /* stdio 0/1/2 三元组 */
         int tries = 0;
         int fd = -2;
@@ -699,12 +699,11 @@ static void srv_pm(void *arg)
                 break;
             rt_sleep_ticks(1);         /* 挂名未就:下一拍再试 */
         }
-        if (fd != i) {
-            rt_puts("srv: pm stdio bind failed\n");
-            return;
-        }
+        if (fd != i)
+            rt_panic("pm: stdio bind failed", (u32)i);
     }
     rt_puts_u64("srv: pm bound stdio, ramfs files=", (u64)rf_nnode, "\n");
+    rt_ready_push(shell);
 }
 
 /* ---- fd 层(内核语境客户端;调用者=EL0 syscall 包装或 PM) ---- */
@@ -1459,7 +1458,7 @@ void rt_srv_boot(rt_task_t *shell)
     if (!rt_task_create("ramfs", srv_ramfs, NULL, 8))
         rt_puts("srv: ramfs spawn failed\n");
     if (!rt_task_create("pm", srv_pm, shell, 8))
-        rt_puts("srv: pm spawn failed\n");
+        rt_panic("boot: pm spawn failed", 0);
     rt_pipe_boot();                  /* 站37:pipesrv(stdio 绑定后起,
                                       * 与 tty/ramfs 无交互序) */
     rt_blk_srv_boot();               /* 站39:blksrv(IRQ 登记+第四服
