@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站五十九:zlib 消费者 demo(slog 压缩落盘):deflate /var/log/slog
  * → /tmp/slog.z(落盘)→ 读回 inflate → 逐字节校验。缺 slog(未

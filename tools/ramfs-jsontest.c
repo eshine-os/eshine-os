@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站五十九:cJSON 消费者 demo(生态件门禁件)。解析治理面真清单
  * /etc/services.json(站 51 自研最小 JSON 的生产数据),cJSON 全功能

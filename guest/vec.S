@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* EL1 向量表:两组当前 EL 的 IRQ 槽共用平衡桩(guest 常驻 EL1h);
  * HVC/WFI/级联页表错皆陷 EL2,不落 guest 表。同步异常落到此表即停机。 */

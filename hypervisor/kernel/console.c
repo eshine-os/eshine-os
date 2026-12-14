@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/console.h"
 #include "drivers/include/uart.h"

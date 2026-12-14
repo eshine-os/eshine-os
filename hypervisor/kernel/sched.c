@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* 调度状态面:抢占标志 + RX 所有权 + 抢占计数。
  * pump 本体在 vm.c(它持有 vm_table 与善后路径);配额 slice_left 内聚在

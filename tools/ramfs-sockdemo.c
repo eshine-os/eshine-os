@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站五十七:AF_UNIX sock demo(musl 真号直连=socket/bind/listen/
  * connect/accept/sendto/recvfrom/shutdown 八门零 patch 判据)。

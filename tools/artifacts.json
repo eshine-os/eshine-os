@@ -1,5 +1,5 @@
 {
-  "_comment": "SPDX-License-Identifier: Apache-2.0; Copyright (c) 2026 Julian Chu. External artifact pins for scripts/bootstrap.sh. In-repo 3rd tarballs are pinned in 3rd/manifest.yaml.",
+  "_comment": "External artifact pins for scripts/bootstrap.sh. In-repo 3rd tarballs are pinned in 3rd/manifest.yaml.",
   "linux": {
     "version": "6.6",
     "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz",

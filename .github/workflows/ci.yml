@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 #
 # Fixture-based CI. Gates run independently (a fresh QEMU per gate, or a
@@ -63,7 +63,9 @@ jobs:
             tools/*.py scripts/*.py
       - name: gate registry & ledger tests
         run: python3 -m unittest discover -s tools/verify/tests -v
-      - name: SBOM integrity
+      - name: REUSE license compliance
+        uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5 (runs reuse 6.x)
+      - name: SBOM & REUSE integrity
         run: python3 tools/sbom-check.py
 
   artifacts:

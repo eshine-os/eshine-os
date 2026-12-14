@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站三十四:构建面判据脚手架——bitbake eshine-rtos(sstate 快路径,
 # 首建全量)+回显 DEPLOY 路径。verify [93] 以此取部署物起 QEMU:
@@ -17,6 +17,29 @@ if [ ! -d "$Poky/bitbake" ] || [ ! -f "$BUILD/conf/local.conf" ]; then
     echo "setup first: $REPO/scripts/setup-yocto.sh" >&2
     exit 2
 fi
+
+# Verify effective INCOMPATIBLE_LICENSE guardrail in reused local.conf
+python3 - "$BUILD/conf/local.conf" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+txt = open(path, encoding="utf-8").read()
+vals = []
+for ln in txt.splitlines():
+    s = ln.strip()
+    if not s or s.startswith("#"):
+        continue
+    m = re.match(r'^INCOMPATIBLE_LICENSE\s*[?:+]?=\s*"([^"]*)"', s)
+    if m:
+        vals.extend(m.group(1).split())
+missing = [p for p in ("GPL-3.0*", "LGPL-3.0*", "AGPL-3.0*") if p not in vals]
+if missing:
+    sys.stderr.write(
+        "ERROR: %s missing INCOMPATIBLE_LICENSE families: %s "
+        "(re-run scripts/setup-yocto.sh or update local.conf)\n"
+        % (path, ", ".join(missing))
+    )
+    sys.exit(2)
+PYEOF
 
 # 站37 自愈定谳:归档=gitignore 工件,站34 后无人重生则 bitbake
 # 恒吃陈旧归档——[99] 曾以站34 部署物混过三轮绿灯(陈旧归档也有

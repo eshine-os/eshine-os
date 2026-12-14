@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 #include "miniuart.h"    /* 站50:puts_uart 声明前置(gic.h 静态

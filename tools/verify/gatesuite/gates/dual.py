@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """Dual-VM (VM0 RTOS + VM1 bare-metal) scheduling, virtio, fault & Stage-2 ACL gates."""
 

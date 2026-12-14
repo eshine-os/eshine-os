@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* EL1 入口:装好自己的向量表(HVC/WFI/页表错仍陷 EL2;IRQ 到 guest 槽)
  * 与 guest/start.S 同构(第十六站:rtos 客与裸机客同一启动协议) */

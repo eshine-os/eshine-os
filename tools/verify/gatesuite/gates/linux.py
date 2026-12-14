@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """VM2 Linux 6.6 boot, multi-world concurrency/hotkeys, and cross-VM networking gates."""
 

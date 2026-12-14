@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 第十五站:busybox initramfs 构建配方(可复现)。busybox 与内核 Image
 # 同为外部工件(GPL-2.0 隔离,仓内零字节);产物放仓外 $LINUX_DIR。

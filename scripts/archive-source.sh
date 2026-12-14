@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站三十四:源归档——git archive HEAD 导出提交树 tar。
 # 构建吃提交树非工作树=可复现纪律;

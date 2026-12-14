@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站三十四:yocto 环境装配——poky 净克隆(scarthgap LTS)+仓外
 # build 目录生成 bblayers/local conf(机器外部工件纪律,与
@@ -47,6 +47,8 @@ DL_DIR = "$BUILD/downloads"
 SSTATE_DIR = "$BUILD/sstate"
 TMPDIR = "$BUILD/tmp"
 BB_NUMBER_THREADS = "8"
+# Exclude GPLv3/LGPLv3/AGPLv3 recipes (avoids GPLv3 Installation Information obligations; product compliance evaluated separately)
+INCOMPATIBLE_LICENSE = "GPL-3.0* LGPL-3.0* AGPL-3.0*"
 EOF
 
 # 3) 源归档(构建吃提交树)

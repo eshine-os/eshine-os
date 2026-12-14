@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 CROSS   ?= aarch64-linux-gnu-
 CC      := $(CROSS)gcc
@@ -145,12 +145,13 @@ RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
 # EL0 demo 件虽随仓提交,重建由 `make demos` 显式触发;它们不得成为
 # 默认构建的传递先决条件(否则干净 checkout 会为打包 ramfs 去拉
 # cjson/zlib/musl)。改了 demo 源码须 `make demos` 再 `make` 重打包。
+RAMFS_ALLOWLIST ?=
 RAMFS_DEMO_BINS := tools/ramfs/bin/jsontest tools/ramfs/bin/ztest \
                    tools/ramfs/bin/cyclictest tools/ramfs/bin/coreparse
 RAMFS_INPUTS := $(filter-out $(RAMFS_DEMO_BINS),\
                   $(shell find tools/ramfs -type f 2>/dev/null))
-rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS)
-	python3 tools/gen_ramfs.py tools/ramfs rtos/ramfs.cpio
+rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS) $(RAMFS_ALLOWLIST)
+	python3 tools/gen_ramfs.py $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs rtos/ramfs.cpio
 
 rtos/start.o: rtos/start.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
@@ -178,6 +179,12 @@ CJSONDIR ?= $(if $(ESHINE_CJSON_DIR),$(ESHINE_CJSON_DIR),\
              $(if $(CJSON_BUILD_DIR),$(CJSON_BUILD_DIR),$(ESHINE_WORK)/cjson-build))
 ZLIBDIR ?= $(if $(ESHINE_ZLIB_DIR),$(ESHINE_ZLIB_DIR),\
             $(if $(ZLIB_BUILD_DIR),$(ZLIB_BUILD_DIR),$(ESHINE_WORK)/zlib-build))
+LINK_MAP ?= 0
+ifeq ($(LINK_MAP),1)
+MAPFLAG = -Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map
+else
+MAPFLAG =
+endif
 EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
@@ -188,19 +195,24 @@ demos: $(RAMFS_DEMO_BINS)
 	@rm -f rtos/ramfs.cpio    # force repack with the freshly built demos
 
 tools/ramfs/bin/jsontest: tools/ramfs-jsontest.c $(CJSONDIR)/libcjson.a
-	$(CROSS)gcc $(EL0FLAGS) -I$(CJSONDIR)/cJSON-1.7.18 -o $@ $< $(CJSONDIR)/libcjson.a -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(CJSONDIR)/cJSON-1.7.18 -o $@ $< $(CJSONDIR)/libcjson.a -lc
 tools/ramfs/bin/ztest: tools/ramfs-ztest.c $(ZLIBDIR)/libz.a
-	$(CROSS)gcc $(EL0FLAGS) -I$(ZLIBDIR)/zlib-1.3.1 -o $@ $< $(ZLIBDIR)/libz.a -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(ZLIBDIR)/zlib-1.3.1 -o $@ $< $(ZLIBDIR)/libz.a -lc
 tools/ramfs/bin/cyclictest: tools/ramfs-cyclictest.c
-	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
 tools/ramfs/bin/coreparse: tools/ramfs-coreparse.c     # 站64:ELF core 离线解析件
-	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
 
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
 
 tools/ramfs/bin/udpdemo: tools/ramfs-udpdemo.c tools/build-musl-link.lds
-	$(CROSS)gcc $(EL0FLAGS) -Wall -Wextra -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -Wall -Wextra -o $@ $< -lc
 
 $(RAMFS_DEMO_BINS): tools/build-musl-link.lds
 

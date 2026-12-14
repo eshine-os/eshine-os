@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 name: Question / Discussion (问题咨询与技术交流)
 description: Ask anything about EL2 hypervisor, VM0 RTOS, QEMU setup, or architecture (EN / 中文).

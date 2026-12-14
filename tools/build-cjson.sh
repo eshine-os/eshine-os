@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站五十九:cJSON(1.7.18,上游 MIT)交叉构建配方——从零可复现。
 # 产物:$ESHINE_CJSON_DIR/libcjson.a(静态库,musl 窗口语境;demo 消费

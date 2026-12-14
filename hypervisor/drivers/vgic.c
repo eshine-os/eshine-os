@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* vGIC distributor/redistributor 仿真(第十二站)。实现哲学:每寄存器
  * 按"真语义需要多真"分层——使能/探测/唤醒路径真语义(泵注入按它

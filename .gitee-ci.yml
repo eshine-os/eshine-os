@@ -1,10 +1,11 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 #
 # Gitee Go pipeline (pipeline-as-code). Gitee Go must be enabled once in
 # the repository settings (服务 -> Gitee Go); until then this file has no
-# effect. Same battery as GitHub Actions: build + external artifacts +
-# all active non-heavy gates (scripts/ci-gates.sh, --suite green).
+# effect. Same battery as GitHub Actions: static checks (REUSE 3.3 +
+# SBOM + host independence) + build + external artifacts + all active
+# non-heavy gates (scripts/ci-gates.sh, --suite green).
 # Subsystem-named gates are stable; heavy Yocto/image gates run
 # locally/release only.
 version: '1.0'
@@ -22,17 +23,21 @@ triggers:
         - master
 stages:
   - name: gates
-    displayName: build + green gate suite
+    displayName: static compliance + build + green gate suite
     strategy: naturally
     trigger: auto
     executor: []
     steps:
       - step: build@gcc
         name: build_and_gate
-        displayName: cross build + independent gate suite
+        displayName: static checks + cross build + independent gate suite
         gccVersion: '9.4'
         commands:
           - set -e
           - apt-get update
-          - apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm device-tree-compiler python3 make gdb-multiarch bc bison flex libssl-dev libelf-dev cpio xz-utils bzip2 wget curl git
+          - apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm device-tree-compiler python3 python3-pip make gdb-multiarch bc bison flex libssl-dev libelf-dev cpio xz-utils bzip2 wget curl git
+          - python3 -m pip install --no-cache-dir reuse==6.3.0
+          - python3 -m reuse lint
+          - python3 tools/sbom-check.py
+          - bash scripts/check-host-independence.sh
           - CI_SUITE=green CI_RETRIES=3 bash scripts/ci-gates.sh all

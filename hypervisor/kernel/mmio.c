@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* MMIO 分发:stage-2 未映射区访存陷阱 -> 仿真设备模型。
  * HPFAR_EL2 是 stage-2 fault 的 IPA 权威来源(FAR_EL2 对 S2 fault 无效,

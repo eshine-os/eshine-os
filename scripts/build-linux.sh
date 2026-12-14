@@ -1,10 +1,10 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0 */
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-# 第十四站:Linux guest 内核构建配方(可复现)。内核是可从源构建的
-# 工件,不入仓(全仓 Apache-2.0,Linux 内核 GPL-2.0,二进制入库=许可
-# 污染)——本脚本把源码与产物放在 $ESHINE_WORK/linux(可覆盖
-# ESHINE_LINUX_DIR)。verify 门禁先验 Image 存在,缺则指引回本脚本。
+# 第十四站:Linux guest 内核构建配方(可复现)。上游 Linux 内核源码与
+# 产物(GPL-2.0)体量大且保持仓外隔离,不入仓——本脚本把源码与产物放在
+# $ESHINE_WORK/linux(可覆盖 ESHINE_LINUX_DIR)。verify 门禁先验 Image
+# 存在,缺则指引回本脚本。
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"

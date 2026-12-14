@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* EL2 IRQ 入口:帧建在 SP_EL2 栈上(异常入 EL2 硬件强制 SPSel=1),
  * 对称恢复 —— 非 eret 弃帧路径,无栈泄漏(stop 3 教训的镜像面)。

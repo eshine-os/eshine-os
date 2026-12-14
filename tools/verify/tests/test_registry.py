@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """Registry, selection, weighted sharding, and ledger invariants (no QEMU)."""
 
@@ -95,7 +95,7 @@ class RegistryTest(unittest.TestCase):
         for comp in ("musl", "busybox", "cJSON", "zlib"):
             self.assertIn(comp, ledger)
         for tb in ("musl-1.2.5.tar.gz", "cjson-1.7.18.tar.gz",
-                   "zlib-1.3.1.tar.gz"):
+                   "zlib-1.3.1-core.tar.gz"):
             self.assertTrue(
                 os.path.exists(os.path.join(artifacts.REPO, "3rd", tb)),
                 "missing 3rd tarball %s" % tb)
