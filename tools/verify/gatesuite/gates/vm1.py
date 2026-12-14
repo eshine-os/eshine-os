@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """VM1 bare-metal and dual-VM gates 45..61.
 

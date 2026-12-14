@@ -1,9 +1,9 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 Julian Chu -->
 # 3rd 台账(第三方组件清单)
 
 > 站五十九起步(批次 C 第三站)。纪律:每入一组件先记台账(名/版/许可/
-> 形态/源/用途),append-only;许可政策=本仓 Apache-2.0,**GPL 仓外隔离**
+> 形态/源/用途),append-only;许可政策=本仓内核 GPL-2.0-only / 工具与示例 BSD-2-Clause(详见 [LICENSING.md](../LICENSING.md)),**大型外部 GPL 上游组件(BusyBox/Linux)坚持仓外隔离**
 > (源与产物皆不入仓);台账=站 62 SBOM 的前置事实源(§62 前置)。
 
 | 组件 | 版本 | 许可 | 形态 | 源 | 用途 |
@@ -22,4 +22,4 @@
 4. 台账只增不减(append-only);升级=新行+旧行标 superseded。
 5. tools/dtb/*.dts 由 QEMU 8.2.2 `-M virt,dumpdtb` 产物反编译裁剪派生
    (QEMU 为 GPL-2.0+),属硬件描述数据;派生依据已在 dts 头注标明,
-   文件本体以 Apache-2.0 头发布。
+   文件本体以 GPL-2.0-only 头发布(编译嵌入 EL2 hypervisor)。

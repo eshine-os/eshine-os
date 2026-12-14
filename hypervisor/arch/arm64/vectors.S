@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* 16 槽向量表:current-EL sync/irq + lower-EL sync/irq 先实,余 panic 占位(spec §3) */
 .macro VENTRY target

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """站六十二:SBOM 台账完整性校验(门 [179] 消费者)。
 
@@ -9,7 +9,7 @@
   3. in-repo 工件 sha256 与台账钉死值一致(哈希实算);
   4. GPL 组件全部 in-repo: false(仓外隔离政策);
   5. NOTICE 列全组件名(聚合对照);
-  6. LICENSE = Apache-2.0(本体许可)。
+  6. LICENSE = GPL-2.0-only 且 REUSE 3.3 关键文件齐全。
 
 用法:python3 tools/sbom-check.py   # 0=全绿;非 0=首红项
 """
@@ -99,15 +99,28 @@ def main():
 
     with open(os.path.join(REPO, "LICENSE"), encoding="utf-8") as f:
         lic = f.read()
-    if "Apache License" not in lic or "Version 2.0" not in lic:
-        print("FAIL: LICENSE not Apache-2.0")
+    if "GNU GENERAL PUBLIC LICENSE" not in lic or "Version 2, June 1991" not in lic:
+        print("FAIL: LICENSE not GPL-2.0-only")
         return 1
+
+    reuse_required = (
+        "LICENSING.md",
+        "REUSE.toml",
+        "LICENSES/GPL-2.0-only.txt",
+        "LICENSES/BSD-2-Clause.txt",
+        "LICENSES/MIT.txt",
+        "LICENSES/Zlib.txt",
+    )
+    for rel in reuse_required:
+        if not os.path.isfile(os.path.join(REPO, rel)):
+            print("FAIL: missing REUSE compliance file: %s" % rel)
+            return 1
 
     inrepo = [c["name"] for c in comps if c["in-repo"] == "true"]
     print("sbom: %d components, %d in-repo (sha256 ok), %d out-repo "
           "(GPL isolated)" % (len(comps), len(inrepo),
                               len(comps) - len(inrepo)))
-    print("sbom: NOTICE aggregated, LICENSE Apache-2.0 — ALL GREEN")
+    print("sbom: NOTICE aggregated, LICENSE GPL-2.0-only + REUSE layout — ALL GREEN")
     return 0
 
 

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /*
  * eshine-os 最小诚实设备树(第十一站:DTB 注入)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* vCPU 出入口。偏移契约见 vcpu.h:gprs[31]@0 sp@248 pc@256 pstate@264
  * host_ctx@272(x19..x28@272-344,sp@352,lr@360) sp_el0@416。 */

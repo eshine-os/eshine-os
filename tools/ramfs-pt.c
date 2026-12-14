@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站35 pthread demo:4 线程互斥累加+joint 自证。mutex 争用路径即
  * futex WAIT/WAKE 的真线程对;join=detach_state futex+CLEARTID。 */

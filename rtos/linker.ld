@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* eshine-rtos:IPA 0x40000000(宿主 PA 0x50000000,VM0 槽)。
  * .stack 为引导任务(idle)栈;各任务栈为 rt_task.c 内静态阵列。 */

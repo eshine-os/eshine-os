@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* per-VM stage-2 构建器。4KB 粒度, T0SZ=32, SL0=1(L1 起), PS=40。
  * EL2 MMU 未开 ⇒ 所有地址即物理地址,表地址可直接取指针值。 */

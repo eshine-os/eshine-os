@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """Host boot and host-shell gates 1..8 (fresh host fixture each)."""
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # Central host-independent environment. Source from bash/sh scripts:
 #   . "$(dirname "$0")/env.sh"

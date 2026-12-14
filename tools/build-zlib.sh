@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站五十九:zlib(1.3.1,上游 Zlib 许可)交叉构建配方——从零可复现。
 # 产物:$ESHINE_ZLIB_DIR/libz.a(静态库,demo 消费者=tools/ramfs-ztest.c

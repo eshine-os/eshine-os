@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """站 31:构建期打包 rootfs——tools/ramfs 目录树 -> cpio(newc) 归档。
 

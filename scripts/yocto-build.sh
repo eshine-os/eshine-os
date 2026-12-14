@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站三十四:构建面判据脚手架——bitbake eshine-rtos(sstate 快路径,
 # 首建全量)+回显 DEPLOY 路径。verify [93] 以此取部署物起 QEMU:

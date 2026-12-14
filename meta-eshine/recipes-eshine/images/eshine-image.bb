@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 
 # 站六十一:eshine-os 镜像聚合(终装)——deploy-only:聚合 eshine-rtos
@@ -11,8 +11,8 @@ DESCRIPTION = "Aggregates eshine-rtos deployed artifacts (eshine.elf \
 hypervisor, rtos.bin VM0, guest2.bin bare-metal guest, ramfs.cpio) into \
 an image directory with a generated run.sh boot entry and manifest.json \
 artifact ledger. Boot params come from the machine definition."
-LICENSE = "Apache-2.0"
-LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b10"
+LICENSE = "BSD-2-Clause"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/BSD-2-Clause;md5=cb641bc04cda31daea161b1bc15da69f"
 
 PV = "27.04"
 

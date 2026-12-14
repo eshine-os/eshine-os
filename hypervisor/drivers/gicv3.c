@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* GICv3 驱动:物理面。偏移按 IHI0069;PPI 配置在 SGI 帧。 */
 #include "drivers/include/gicv3.h"

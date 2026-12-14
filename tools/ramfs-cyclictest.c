@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站六十:cyclictest 形延迟基线 demo(EL0 消费者)。周期唤起任务
  * 实测唤醒-运行延迟:每拍 clock_gettime→nanosleep(10ms=1 tick)→

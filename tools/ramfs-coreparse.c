@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站六十四:ELF core 离线解析件(binfmt_elf 形的 EL0 消费面)。
  * argv[1]=core 文件路径;解析 Ehdr(ET_CORE/EM_AARCH64)+Phdr

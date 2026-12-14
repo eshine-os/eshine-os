@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* vuart:per-VM 仿真串口(DR/FR 子集 + RX 环 + TX 行缓冲前缀) */
 #include "drivers/include/vuart.h"

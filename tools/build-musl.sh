@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # 站三十三:musl(1.2.5,上游 MIT,零 patch)交叉构建配方——从零可复现。
 # 产物:tools/ramfs/bin/hello(静态 ELF,双 PT_LOAD @0x40C00000=

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* 站40 init+inittab 形态的 sysinit 活证:建 /tmp/init40 写标记
  * (fdcreate 554/fdwrite 553/真号 close 57)。musl syscall() 直连

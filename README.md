@@ -1,13 +1,15 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 Julian Chu -->
 
 # eshine-os
 
-**[Website](https://www.eshine-os.org/)** · **[中文官网](https://www.eshine-os.org/zh/)** · **[Discussions](https://github.com/eshine-os/eshine-os/discussions)** · **[Contributing](CONTRIBUTING.md)** · **[License](LICENSE)** · **[SBOM](3rd/LEDGER.md)**
+**[Website](https://www.eshine-os.org/)** · **[中文官网](https://www.eshine-os.org/zh/)** · **[Discussions](https://github.com/eshine-os/eshine-os/discussions)** · **[Contributing](CONTRIBUTING.md)** · **[License](LICENSE)** · **[Licensing](LICENSING.md)** · **[SBOM](3rd/LEDGER.md)**
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 [![Gates: 181/181 Green](https://img.shields.io/badge/Gates-181%2F181%20Green%20(0%20Quarantined)-1D6838.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+<!-- REUSE-IgnoreStart -->
+[![License: GPL-2.0-only / BSD-2-Clause](https://img.shields.io/badge/License-GPL--2.0--only%20%2F%20BSD--2--Clause-blue.svg)](LICENSING.md)
+<!-- REUSE-IgnoreEnd -->
 [![Release](https://img.shields.io/badge/Release-v26.10-d9705f.svg)](https://github.com/eshine-os/eshine-os/releases/tag/v26.10)
 [![Arch](https://img.shields.io/badge/Target-ARM64%20EL2-2b2b2b.svg)](#system-architecture)
 
@@ -17,7 +19,9 @@
 
 | **181 / 181 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **27.0K LOC** |
 |---|---|---|---|
-| 0 quarantined (`+4` heavy release gates) | 4-core `W^X` (`RO+X` / `RW+XN`), `.ex_table`, `xvmacl` | Private `vmnet` UDP + identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · 100% SPDX Apache-2.0 |
+<!-- REUSE-IgnoreStart -->
+| 0 quarantined (`+4` heavy release gates) | 4-core `W^X` (`RO+X` / `RW+XN`), `.ex_table`, `xvmacl` | Private `vmnet` UDP + identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · REUSE 3.3 (`GPL-2.0-only` / `BSD-2-Clause`) |
+<!-- REUSE-IgnoreEnd -->
 
 ## Live QEMU Demos
 
@@ -103,4 +107,6 @@ Questions, architecture discussions, bug reports, and pull requests (English or 
 
 - **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,337 LOC) · [rtos/](rtos/) (VM0 · 17,593 LOC) · [guest/](guest/) (ABI & VM1 · 1,139 LOC) · [common/](common/) (shared log · 617 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
 - **AI-Pair Engineering:** Initiated by **Julian Chu**; built with cross-family T3 reviews (`Gemini 4 Neon` ↔ `Codex / GPT-6.2`) alongside `Claude Code`, `GLM-5.3`, and `DeepSeek V4.1` — where replayable QEMU gates judge truth and CI enforces real `Model:` attribution ([check-commit-msg.py](scripts/check-commit-msg.py), [ci.yml](.github/workflows/ci.yml)).
-- **Releases & Mirrors:** `27.04-dev` mainline · **`v26.10`** (`2026-10-21`, [VERSION](VERSION)) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee](https://gitee.com/eshine-os/eshine-os) · **Apache-2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md)).
+<!-- REUSE-IgnoreStart -->
+- **Releases & Mirrors:** `27.04-dev` mainline · **`v26.10`** (`2026-10-21`, [VERSION](VERSION)) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee](https://gitee.com/eshine-os/eshine-os) · **GPL-2.0-only / BSD-2-Clause** ([LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md); historical `v26.10` remains `Apache-2.0`).
+<!-- REUSE-IgnoreEnd -->

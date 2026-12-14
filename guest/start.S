@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /* EL1 入口:装好自己的向量表(HVC/WFI/页表错仍陷 EL2;IRQ 到 guest 槽) */
 .section .text.boot

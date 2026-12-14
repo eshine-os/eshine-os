@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 /*
  * eshine_log_core.c — eshine 统一日志核心(双树共享,方案 A)

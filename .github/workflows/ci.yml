@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 #
 # Fixture-based CI. Gates run independently (a fresh QEMU per gate, or a
@@ -58,6 +58,8 @@ jobs:
           python3 scripts/check-commit-msg.py $extra_flags --range "$base..HEAD"
       - name: host independence
         run: scripts/check-host-independence.sh
+      - name: REUSE license compliance
+        uses: fsfe/reuse-action@v5
 
   artifacts:
     # Guest artifacts (Linux Image, 8MiB initramfs, musl busybox) are

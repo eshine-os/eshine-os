@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 
 # 站三十四:eshine-rtos 部署配方——从源归档构建到三镜像部署。
@@ -11,8 +11,13 @@ DESCRIPTION = "From-scratch clean-room ARM64 Type-1 hypervisor with a \
 microkernel-style RTOS guest (EL0 userland: shell, per-process address \
 spaces, three-phase IPC, resource servers, musl userland). Deploy-only \
 recipe: eshine.elf (EL2 hypervisor) + rtos.bin (VM0) + guest2.bin (bare-metal guest)."
-LICENSE = "Apache-2.0"
-LIC_FILES_CHKSUM = "file://LICENSE;md5=c4f0a156f847eac5ee2c220cb016e034"
+LICENSE = "GPL-2.0-only & BSD-2-Clause & MIT & Zlib"
+LIC_FILES_CHKSUM = " \
+    file://LICENSES/GPL-2.0-only.txt;md5=3d26203303a722dedc6bf909d95ba815 \
+    file://LICENSES/BSD-2-Clause.txt;md5=d0f280d1058e77e66264a9b9e10e6c89 \
+    file://LICENSES/MIT.txt;md5=3912d958d00bac4a6b550f75d7c806bb \
+    file://LICENSES/Zlib.txt;md5=f280d30a16e2d9de7ef0e99da64c78fd \
+"
 
 SECTION = "base"
 PV = "27.04"

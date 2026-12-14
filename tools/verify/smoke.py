@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """smoke.py — 站级冒烟驱动(批验收纪律 2026-11-02:门禁写而不跑,
 冒烟电池自证当场抓雷)。

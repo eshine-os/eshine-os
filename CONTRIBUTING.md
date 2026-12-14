@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 Julian Chu -->
 
 # Contributing to eshine-os
@@ -36,13 +36,15 @@ make verify-fast      # Build + run smoke gates (1..18)
 
 1. **Keep commits clean and verifiable:**
    - Subject line: `<subsystem>: concise summary` (ASCII, <= 72 bytes, no trailing period), e.g. `hypervisor: validate gdump length bound`.
-   - Include a standard DCO sign-off on the last line:
+   - Include a standard [DCO 1.1](https://developercertificate.org/) sign-off on the last line:
      ```text
      Signed-off-by: Your Name <you@domain.com>
      ```
    - Human contributors do **not** need a `Model:` trailer (CI runs `scripts/check-commit-msg.py --external-pr` on pull requests).
 2. **SPDX & Clean-Room Licensing:**
-   - Every new file must include `SPDX-License-Identifier: Apache-2.0` and `Copyright (c) <year> <author>`.
+<!-- REUSE-IgnoreStart -->
+   - Every new file must follow the layered license policy in [LICENSING.md](LICENSING.md) with `SPDX-License-Identifier:` (`GPL-2.0-only` for `hypervisor/` & `rtos/`, `GPL-2.0-only OR BSD-2-Clause` for `common/` & `guest/*.h`, `BSD-2-Clause` for tools/scripts/examples) and `Copyright (c) <year> <author>`.
+<!-- REUSE-IgnoreEnd -->
    - Cite only public hardware and protocol specifications (ARM ARM, GICv3, OASIS VirtIO, POSIX, Linux ABI).
 3. **Host Independence & Verification:**
    - Keep external artifacts under `.work/` (`ESHINE_WORK`); never hardcode `/home/...` or `$HOME/...` paths in build/CI scripts.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 #
 # 站六十三:发布镜像 tar——站 61 部署四件 + run 入口 + 工件账 + 合规面
@@ -34,7 +34,8 @@ rm -rf "$IMG"
 install -d "$IMG/boot"
 install -m 0644 eshine.elf rtos.bin guest2.bin "$IMG/boot/"
 install -m 0644 rtos/ramfs.cpio "$IMG/boot/eshine-ramfs.cpio"
-install -m 0644 LICENSE NOTICE "$IMG/"
+install -m 0644 LICENSE LICENSING.md NOTICE "$IMG/"
+cp -r LICENSES "$IMG/LICENSES"
 
 # 工件账:版本+四件 sha256(站 61 manifest.json 同形,发布面)
 {

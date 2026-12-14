@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 """VM0 RTOS core gates (fresh VM0 fixture; mutex is a scenario)."""
 
