@@ -181,7 +181,11 @@ CJSONDIR ?= $(if $(ESHINE_CJSON_DIR),$(ESHINE_CJSON_DIR),\
 ZLIBDIR ?= $(if $(ESHINE_ZLIB_DIR),$(ESHINE_ZLIB_DIR),\
             $(if $(ZLIB_BUILD_DIR),$(ZLIB_BUILD_DIR),$(ESHINE_WORK)/zlib-build))
 LINK_MAP ?= 0
-MAPFLAG = $(if $(filter 1,$(LINK_MAP)),-Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map)
+ifeq ($(LINK_MAP),1)
+MAPFLAG = -Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map
+else
+MAPFLAG =
+endif
 EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
