@@ -341,12 +341,38 @@ def gate_rtos_irq_chain(ctx):
     ctx.s.expect("ps: task table", 30.0, start=p2)
 
 
+def _check_wx_fault(output: bytes, name: bytes, ec: int) -> None:
+    # Match the child that actually faulted, including the RX/RW target VA.
+    target = re.search(rb"secprobe: target " + name + rb" va=(\d+)\r?\n", output)
+    assert target, "missing W^X target: %r" % name
+    va = int(target[1])
+    block = output[target.end():].partition(b"secprobe: target ")[0]
+    fault = re.search(
+        rb"EL0 fault: pid=(\d+)\r?\nEL0 fault: esr=0x([0-9a-f]+)\r?\n"
+        rb"EL0 fault: elr=0x([0-9a-f]+)\r?\nEL0 fault: far=0x([0-9a-f]+)\r?\n", block)
+    assert fault, "missing EL0 fault: %r" % block
+    assert b"secprobe: reaped pid=" + fault[1] + b" status=139" in block[fault.end():]
+    esr, elr, far = (int(value, 16) for value in fault.groups()[1:])
+    assert ((esr >> 26) & 0x3f) == ec and (esr & 0x3f) == 0x0f, hex(esr)
+    assert not (esr & (1 << 10)) and far == va, (hex(esr), hex(far), hex(va))
+    if ec == 0x24:
+        assert esr & (1 << 6), "expected a write fault"
+    else:
+        assert elr == va, "instruction abort at unexpected PC: %#x" % elr
+
+
 @gate("19.rtos.uaccess_wx", "secprobe: EL0 uaccess bounds, fault recovery and Stage-1 W^X/TLBI",
       fixture="vm0")
 def gate_rtos_uaccess_wx(ctx):
     p = _send(ctx, "secprobe")
-    for proof in ("range checks ok", "uaccess fixup ok", "stage-1 W^X and TLBI ok"):
-        ctx.s.expect("secprobe: " + proof, 30.0, start=p)
+    ctx.s.expect("secprobe: target exec-from-RW", 30.0, start=p)
+    target = ctx.s.buf.index(b"secprobe: target exec-from-RW", p)
+    ctx.s.expect("rtos> ", 30.0, start=target)
+    output = ctx.s.buf[p:]
+    for proof in (b"range checks ok", b"uaccess fixup ok", b"stage-1 W^X and TLBI ok"):
+        assert b"secprobe: " + proof in output, proof
+    _check_wx_fault(output, b"write-to-RX", 0x24)
+    _check_wx_fault(output, b"exec-from-RW", 0x20)
     p2 = _send(ctx, "ps")
     ctx.s.expect("ps: task table", 30.0, start=p2)
     ctx.s.expect("rtos> ", 30.0, start=p2)

@@ -256,6 +256,55 @@ static void cmd_mmapdemo(void)
     sys_puts("mmapdemo: unmapped\n");
 }
 
+/* Prove that the generated RET works on RX before testing either fault.
+ * mprotect(RX) also performs the D/I cache synchronization in EL1. */
+static void secprobe_fault(int write_rx)
+{
+    const long rw = UX_PROT_READ | UX_PROT_WRITE;
+    const long rx = UX_PROT_READ | UX_PROT_EXEC;
+    const char *name = write_rx ? "write-to-RX" : "exec-from-RW";
+    long status = 0;
+    long child = sys0(ES_NR_fork);
+
+    if (child == (long)RT_FORK_MAGIC) {
+        long va = sys3(ES_NR_mmap, 0, 4096, rw);
+        void (*fn)(void) = (void (*)(void))va;
+
+        if (va <= 0)
+            goto failed;
+        *(volatile u32 *)va = 0xd65f03c0u; /* ret */
+        if (sys3(UX_NR_MPROTECT, va, 4096, rx) ||
+            sys3(ES_NR_demo, RT_U_SECPROBE, va, rx))
+            goto failed;
+        fn();
+        if (!write_rx && (sys3(UX_NR_MPROTECT, va, 4096, rw) ||
+                          sys3(ES_NR_demo, RT_U_SECPROBE, va, rw)))
+            goto failed;
+
+        sys_puts("secprobe: target ");
+        sys_puts(name);
+        sys_puts(" va=");
+        sys_put_dec((u64)va);
+        sys_puts("\n");
+        if (write_rx)
+            *(volatile u8 *)va = 0x5au;
+        else
+            fn();
+failed:
+        sys1(ES_NR_exit, 1);
+        return;
+    }
+
+    if (child <= 0 || sys3(ES_NR_wait4, child, (long)&status, 0) != child ||
+        status != 139) {
+        sys_puts("secprobe: unexpected child result\n");
+        return;
+    }
+    sys_puts("secprobe: reaped pid=");
+    sys_put_dec((u64)child);
+    sys_puts(" status=139\n");
+}
+
 static void cmd_secprobe(void)
 {
     static const long forbidden[] = {0x40000000L, 0x40400000L, 0x40E00000L,
@@ -300,6 +349,9 @@ static void cmd_secprobe(void)
         sys3(ES_NR_wait4, child, (long)&status, 0);
     sys_puts(status == 0 ? "secprobe: stage-1 W^X and TLBI ok\n" :
                           "secprobe: stage-1 W^X or TLBI failed\n");
+
+    secprobe_fault(1);
+    secprobe_fault(0);
 }
 
 /* exec 二相演示体:帧改写后的新入口(x0=arg 落点自证);不经

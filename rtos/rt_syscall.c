@@ -2760,8 +2760,9 @@ void rt_el0_fault(u64 *frame)
         if (fsc >= 0x04 && fsc <= 0x07 && rt_pfault(far, esr) == 0)
             return;
     }
-    rt_puts_hex("EL0 fault: esr=0x", esr,
-                " (wild: no VMA covers)\n");
+    if (rt_cur->proc)
+        rt_puts_u64("EL0 fault: pid=", (u64)rt_cur->proc->pid, "\n");
+    rt_puts_hex("EL0 fault: esr=0x", esr, "\n");
     rt_puts_hex("EL0 fault: elr=0x", frame[0], "\n");
     rt_puts_hex("EL0 fault: far=0x", far, "\n");
     /* 站46:站29"野访终态面留边"翻案——死者本人 exit 链+取证
