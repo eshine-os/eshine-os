@@ -47,7 +47,7 @@ DL_DIR = "$BUILD/downloads"
 SSTATE_DIR = "$BUILD/sstate"
 TMPDIR = "$BUILD/tmp"
 BB_NUMBER_THREADS = "8"
-# Automotive GPLv3 exclusion guardrail (UNECE R155 / ISO/SAE 21434 Secure Boot)
+# Exclude GPLv3/LGPLv3/AGPLv3 recipes (avoids GPLv3 Installation Information obligations; product compliance evaluated separately)
 INCOMPATIBLE_LICENSE = "GPL-3.0* LGPL-3.0* AGPL-3.0*"
 EOF
 

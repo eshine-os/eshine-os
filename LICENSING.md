@@ -10,34 +10,36 @@
 <!-- REUSE-IgnoreStart -->
 | Scope | SPDX License Identifier | Notes |
 |---|---|---|
-| `hypervisor/`, `rtos/`, `linker.ld`, `tools/dtb/*` | `GPL-2.0-only` | EL2 Type-1 Hypervisor, VM0 SMP RTOS kernel, kernel linker scripts, and embedded QEMU-derived DTBs |
-| `common/`, `guest/*.h` (`fdt.h`, `gic.h`, `hvc.h`, `miniuart.h`, `timer.h`, `virtio.h`) | `GPL-2.0-only OR BSD-2-Clause` | Dual-licensed shared ABI headers and common log core (`common/`) for clean inclusion by both GPL-2.0-only kernels and BSD-2-Clause / proprietary userland or guests |
+| `hypervisor/`, `rtos/`, `linker.ld`, `tools/dtb/*` | `GPL-2.0-only` | EL2 Type-1 Hypervisor, VM0 SMP RTOS kernel (including `rtos/rt_shell.c`), kernel linker scripts, and embedded QEMU-derived DTBs |
+| `common/`, `guest/*.h` (`fdt.h`, `gic.h`, `hvc.h`, `miniuart.h`, `timer.h`, `virtio.h`) | `GPL-2.0-only OR BSD-2-Clause` | Dual-licensed shared ABI headers and common log core (`common/`) for inclusion by GPL-2.0-only kernels and BSD-2-Clause or independent userland/guests |
 | `guest/main.c`, `guest/start.S`, `guest/vec.S`, `guest/linker.ld`, `scripts/`, `tools/`, `meta-eshine/`, `docker/`, documentation & CI configs | `BSD-2-Clause` | Bare-metal guest examples, EL0 userland demo sources, build/CI/verification tooling, Yocto metadata, and repository documentation |
-| `tools/ramfs/bin/*` | `BSD-2-Clause AND MIT` (and `AND Zlib` for `ztest`) | Prebuilt static EL0 demo binaries linking `musl` (`MIT`), `cJSON` (`MIT`), or `zlib` (`Zlib`) |
-| `3rd/*.tar.gz` & out-of-repo upstream guests | Upstream license (`MIT`, `Zlib`, `GPL-2.0`) | Tracked in `3rd/LEDGER.md` and `3rd/manifest.yaml`; large GPL guests (Linux 6.6, BusyBox 1.36.1) remain out-of-repo |
+| `tools/ramfs/bin/*` | `BSD-2-Clause AND MIT` (and `AND Zlib` for `ztest`) | Prebuilt static EL0 demo binaries linking `musl` (`MIT`, including `Arm Limited` 2012–2020 `aarch64` routines), `cJSON` (`MIT`), or `zlib` (`Zlib`); see `NOTICE` for GCC 13.3.0 Runtime (`GCC-exception-3.1`) conditions |
+| `3rd/*.tar.gz`, `3rd/notices/*`, & out-of-repo upstream guests | Upstream license (`MIT`, `Zlib`, `GPL-2.0`) | Tracked in `3rd/LEDGER.md` and `3rd/manifest.yaml`; `zlib-1.3.1-core.tar.gz` is deterministically pruned to pure-Zlib core files; large GPL guests (Linux 6.6, BusyBox 1.36.1) remain out-of-repo and excluded from release archives by default |
 <!-- REUSE-IgnoreEnd -->
 
 ## 2. Privilege & Virtualization Isolation Boundaries
 
-To provide legal clarity for automotive, industrial, and commercial adopters:
+The statements below set out the project maintainer's licensing position and rely on genuine code independence rather than execution privilege level alone:
 
-1. **Kernel Boundary (`EL2` & `EL1` VM0)**: `GPL-2.0-only` covers modifications and derivative works of the EL2 Hypervisor (`hypervisor/`), the VM0 RTOS kernel (`rtos/`), and the embedded DTBs (`tools/dtb/`).
-2. **EL0 Userland & Independent Stage-2 Guests**:
-   - Proprietary `EL0` userland applications running on `VM0` via standard system calls and the `BSD-2-Clause` side of the shared ABI headers (`common/`, `guest/*.h`) are independent user-space programs, not derivative works of the kernel.
-   - Independent guest operating systems and workloads running in hardware Stage-2 isolated virtual machines (such as `VM1` or `VM2` Linux) communicating solely via standard `HVC` hypercalls and `virtio` interfaces are separate works and may be distributed under their own proprietary or open-source licenses.
+1. **Kernel & Built-in Shell (`EL2`, `EL1` VM0, `rtos/rt_shell.c`)**: `GPL-2.0-only` governs modifications and derivative works of `hypervisor/`, `rtos/`, `linker.ld`, and `tools/dtb/`. In particular, `rtos/rt_shell.c` is licensed under `GPL-2.0-only` even though its `.user` / `.user.data` sections execute at `EL0` (`rtos/linker.ld`).
+2. **Embedded `ramfs.cpio` Archive**: `rtos/ramfs.cpio` is assembled from independent `EL0` executables and configuration files (built in isolation for releases via `tools/ramfs-release.allowlist`) and embedded as an archive payload inside `rtos.bin` for `rtos/rt_fsrv.c` to serve; embedding independent userland files in the archive does not by itself re-license those separate executables, provided the distribution satisfies all applicable licenses and corresponding-source obligations.
+3. **Project Position on Independent `EL0` Applications & Stage-2 Guests**:
+   - The project does **not** treat **independently developed** `EL0` userland programs as derivative works of the `GPL-2.0-only` kernel solely because they invoke the documented syscall boundary (`ES_NR_*` in `rtos/rtos.h` and Linux-compatible syscall numbers) or include the `BSD-2-Clause` side of `common/` and `guest/*.h`.
+   - The project does **not** treat **independently developed** guest operating systems or workloads running in Stage-2 virtual machines (`VM1`, `VM2`) as derivative works of `eshine-os` solely because they communicate over documented `HVC` hypercalls (`guest/hvc.h`) and `virtio` MMIO interfaces.
+   - No blanket exemption is granted: works that copy, statically combine with, or create derivative modifications of `GPL-2.0-only` implementation code remain subject to `GPL-2.0-only` regardless of `EL0` or Stage-2 execution context.
 
-## 3. Automotive Secure Boot Compatibility
+## 3. GPL-2.0-only vs GPLv3 Installation Information & Automotive Compliance
 
 <!-- REUSE-IgnoreStart -->
-All GPL-licensed components owned by `eshine-os` are strictly locked to **`GPL-2.0-only`** (no "or later" clause, no GPLv3 upgrade path, and no GPLv3 Installation Information / anti-tivoization mandate). OEMs and Tier-1 suppliers may deploy `eshine-os` with hardware Secure Boot, firmware signing, and attestation frameworks aligned with UNECE R155 and ISO/SAE 21434 without license conflict.
+All GPL-licensed code owned by `eshine-os` is fixed at **`GPL-2.0-only`** (no "or later" upgrade clause). Compared to `GPL-3.0`, `GPL-2.0-only` does not impose GPLv3 Section 6 "Installation Information" obligations regarding authorization keys for user-modified software in consumer/embedded products. This license choice alone does **not** establish compliance with UNECE R155, ISO/SAE 21434, or any OEM Secure Boot requirement; product-level cybersecurity, regulatory, and legal clearance remain the integrator's responsibility.
 <!-- REUSE-IgnoreEnd -->
 
-## 4. Historical License Irrevocability
+## 4. Historical License Scope (`Apache-2.0`)
 
 <!-- REUSE-IgnoreStart -->
-All commits and release tags prior to the Path A re-licensing commit on the `27.04-dev` development line — including the frozen `v26.10` release tag and the `26.11-*` weekly development tags — were published under **`Apache-2.0`**, which is perpetual and irrevocable for those historical snapshots. The layered `GPL-2.0-only` / `BSD-2-Clause` license structure applies exclusively from the Path A re-licensing commit onward.
+Original project code in commits and release tags previously published with an `Apache-2.0` `LICENSE` (specifically `v26.10` and the `26.11-*` weekly development tags) remains permanently licensed under **`Apache-2.0`** for those historical snapshots, subject to all `Apache-2.0` terms (including patent-termination provisions) and the respective upstream licenses of any third-party components. Earlier pre-release development tags whose `README.md` stated `License: To be announced` (such as `26.08-1w` and `26.10-3w`) did not grant an `Apache-2.0` license. The layered `GPL-2.0-only` / `BSD-2-Clause` license structure applies from the Path A re-licensing commit onward.
 <!-- REUSE-IgnoreEnd -->
 
 ## 5. Third-Party Attribution (`NOTICE` & `3rd/LEDGER.md`)
 
-Third-party components bundled in `3rd/` or integrated at build time are cataloged in `3rd/LEDGER.md` and `3rd/manifest.yaml`, and summarized in `NOTICE`. Repository compliance and SHA-256 pinning are verified by `tools/sbom-check.py` (gate `[179]`).
+Third-party components bundled in `3rd/` or integrated at build time are cataloged in `3rd/LEDGER.md` and `3rd/manifest.yaml`, with verbatim upstream copyright texts archived under `3rd/notices/` and summarized in `NOTICE`. Gate `[179]` (`tools/sbom-check.py`) enforces bidirectional matching between `3rd/*.tar.gz` and `3rd/manifest.yaml`, SHA-256 verification, in-repo GPL/BSL exclusion, `NOTICE` component coverage, byte-exact `LICENSE` integrity against `LICENSES/GPL-2.0-only.txt`, and `REUSE.toml` coverage of tracked archives, notices, and ELFs.

@@ -9,9 +9,7 @@
 
 - [ ] `scripts/check-host-independence.sh` passes
 - [ ] `make verify-fast` (or relevant gate) passes
-<!-- REUSE-IgnoreStart -->
-- [ ] New files include valid `SPDX-License-Identifier` matching `LICENSING.md`
-<!-- REUSE-IgnoreEnd -->
+- [ ] New files include valid SPDX license and copyright headers matching `LICENSING.md`
 - [ ] Commits include `Signed-off-by: Your Name <you@domain.com>`
 
 ```text
