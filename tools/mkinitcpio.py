@@ -1,22 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-"""newc cpio 打包器(第十五站 initramfs 用)。
-
-为何自写:mknod 需 root 而本机无 fakeroot;newc 格式是 110 字节
-定宽头 + 文件数据流,spec 一页可读——从零气质优先。
-
-格式(cpio "newc",SVR4):每条目 = 6 字节魔法 "070701" + 13 个
-8 字符十六进制字段(ino/mode/uid/gid/nlink/mtime/filesize/
-devmajor/devminor/rdevmajor/rdevminor/namesize/check),随后
-文件名(含 \\0),整体补齐 4 字节,再数据,再补齐 4。check
-字段内核不校验,置 0(bins 常规)。收尾 TRAILER!!! 后零填充
-到定长槽宽——cpio 尾零是合法 padding,内核解包器遇 TRAILER
-即止(站 15 定长 8MB 槽的依据)。
-
-用法:mkinitcpio.py <rootfs-dir> --size <bytes> [--dev name:major:minor]..
-设备节点无需 root:以 spec 行虚拟 mknod。
-"""
+"""Build a fixed-size newc initramfs without root privileges."""
 import argparse
 import os
 import stat
@@ -28,22 +13,22 @@ def _pad4(n):
 
 
 def _entry(name, mode, size, rmaj, rmin, data):
-    """单条目编码;namesize 含结尾 NUL。"""
+    """Include the terminating NUL in the name length."""
     hdr_name = name.encode()
     head = ("070701" + "".join(
         "%08X" % v
         for v in (
-            0,           # ino:内核解包器不用
+            0,           # ino
             mode,
             0,           # uid:root
             0,           # gid:root
-            1,           # nlink:无硬链接语义
-            0,           # mtime:确定性构建
+            1,           # nlink
+            0,           # Fixed mtime for reproducible archives
             size,
-            0, 0,        # 文件所在"磁盘"设备:不适用
+            0, 0,        # devmajor, devminor
             rmaj, rmin,
             len(hdr_name) + 1,
-            0,           # check:内核不校验
+            0,           # Unused checksum in newc
         )
     )).encode()
     out = head + hdr_name + b"\x00"
@@ -54,7 +39,7 @@ def _entry(name, mode, size, rmaj, rmin, data):
 
 
 def _walk(root):
-    """rootfs 目录序:目录先于内容,内容按名字序(确定性)。"""
+    """Emit parents before children in stable name order."""
     ents = []
     for base, dirs, files in os.walk(root):
         dirs.sort()

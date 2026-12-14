@@ -2,35 +2,19 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站五十七:AF_UNIX socket 服务(流式/数据报 IPC 套接字实现,
- * 批次 C 首站)。socksrv=第九个内核服务器任务(own channel+挂名
- * /dev/sock 元名);fd 三元组 {coid, ocb} 骑站 31 wire 面:
- * READ=recv/READ 面,WRITE=send/WRITE 面(数据面零新 op);控制面
- * 新 wire ops(SOCKET/BIND/LISTEN/ACCEPT/CONNECT/SHUTDOWN)。
- *
- * 语义:bind=对象挂路径(服务器内部表);connect=按路径寻听者->
- * 双 socket 即刻配对(accepted socket 预建入听者 accept 队列=
- * backlog 语义:连接在 connect 时成立,accept 只出队);数据=双
- * socket 各持 rx 环,send 写对端环+recv 读本端环;空读/空 accept=
- * -110 有界窗面(pipesrv v0 同形,POSIX 无限阻塞=后弧;消费者
- * 重试环自持)。
- * ocb=sock_id+1。真号面:socket 198/bind 200/listen 201/accept
- * 202/connect 203/sendto 206/recvfrom 207/shutdown 210(aarch64
- * asm-generic;站 42 实测定号纪律——musl 直连零 patch 前提)。 */
-
 #define SOCK_MAX 6u
 #define SOCK_RX 128u
 
 struct rt_sock {
     u32 used;
-    u32 refs;                      /* fd 引用计数(fork DUP 镜像,pipe 同款) */
-    u32 state;                    /* 0=idle 1=listening 2=connected */
-    u32 peer;                      /* 对端 sock_id+1(0=无) */
-    char path[RT_SOCK_PATH];      /* bind 挂名(听者) */
-    u32 r, w, count;               /* rx 环游标 */
+    u32 refs;
+    u32 state;                    /* 0 idle, 1 listening, 2 connected */
+    u32 peer;
+    char path[RT_SOCK_PATH];
+    u32 r, w, count;
     char rx[SOCK_RX];
-    u32 pend_head, pend_tail;      /* accept 队(环 2 深) */
-    u32 pend[2];                   /* 待 accept 的 accepted socket id+1 */
+    u32 pend_head, pend_tail;
+    u32 pend[2];
 };
 
 static struct rt_sock socks[SOCK_MAX];
@@ -126,7 +110,7 @@ static void srv_sock(void *arg)
                 break;
             }
             sk->state = 1;
-            r = 0;                 /* backlog v0 恒队深 2 */
+            r = 0;
             break;
         }
         case RT_FDOP_CONNECT: {
@@ -152,7 +136,7 @@ static void srv_sock(void *arg)
                     }
                 }
             if (!ls) {
-                r = -2;            /* -ENOENT:无此听者 */
+                r = -2;
                 break;
             }
             {
@@ -164,11 +148,11 @@ static void srv_sock(void *arg)
                 }
                 if (((ls->pend_tail + 1) & 1u) == ls->pend_head) {
                     as->used = 0;
-                    r = -12;       /* accept 队满:拒连 */
+                    r = -12;
                     break;
                 }
                 as->state = 2;
-                as->peer = req.ocb;          /* peer=连接者 */
+                as->peer = req.ocb;
                 sk->state = 2;
                 sk->peer = (u32)(as - socks) + 1;
                 ls->pend[ls->pend_tail] = (u32)(as - socks) + 1;
@@ -185,14 +169,14 @@ static void srv_sock(void *arg)
                 break;
             }
             if (sk->pend_head == sk->pend_tail) {
-                r = -110;          /* 空队:有界窗面(重试环自持) */
+                r = -110;
                 break;
             }
             r = (long)sk->pend[sk->pend_head];
             sk->pend_head = (sk->pend_head + 1) & 1u;
             break;
         }
-        case RT_FDOP_READ: {       /* recv:读本端 rx 环 */
+        case RT_FDOP_READ: {
             struct rt_sock *sk = sock_ocb(req.ocb);
             u32 n;
 
@@ -201,7 +185,7 @@ static void srv_sock(void *arg)
                 break;
             }
             if (sk->count == 0) {
-                r = sk->peer ? -110 : 0;   /* 对端关=EOF;空=窗面 */
+                r = sk->peer ? -110 : 0;
                 break;
             }
             n = req.a > sk->count ? sk->count : req.a;
@@ -219,7 +203,7 @@ static void srv_sock(void *arg)
             rt_msg_reply(chid, ri.rcvid, req.data, n, (long)n);
             continue;
         }
-        case RT_FDOP_WRITE: {      /* send:写对端 rx 环 */
+        case RT_FDOP_WRITE: {
             struct rt_sock *sk = sock_ocb(req.ocb);
             struct rt_sock *pe;
             u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
@@ -230,11 +214,11 @@ static void srv_sock(void *arg)
             }
             pe = sock_ocb(sk->peer);
             if (!pe) {
-                r = -32;           /* -EPIPE */
+                r = -32;
                 break;
             }
             if (pe->count + n > SOCK_RX) {
-                r = -110;          /* 满环:窗面 */
+                r = -110;
                 break;
             }
             {
@@ -265,7 +249,7 @@ static void srv_sock(void *arg)
                 r = -9;
                 break;
             }
-            if (sk->peer) {        /* 对端 EOF:断对(单侧收尾对侧可见) */
+            if (sk->peer) {
                 struct rt_sock *pe = sock_ocb(sk->peer);
 
                 if (pe && pe->peer == (u32)(sk - socks) + 1)
@@ -275,8 +259,7 @@ static void srv_sock(void *arg)
             r = 0;
             break;
         }
-        case RT_FDOP_DUP: {         /* fork 继承:引用+1(对齐 rt_fd_fork;
-                                     * 不应答=子进程退出 CLOSE 早收对象) */
+        case RT_FDOP_DUP: {
             struct rt_sock *sk = sock_ocb(req.ocb);
 
             if (!sk)
@@ -301,7 +284,7 @@ static void srv_sock(void *arg)
                 struct rt_sock *pe = sock_ocb(sk->peer);
 
                 if (pe && pe->peer == (u32)(sk - socks) + 1)
-                    pe->peer = 0;  /* 对端 EOF 面 */
+                    pe->peer = 0;
             }
             sk->used = 0;
             r = 0;
@@ -313,8 +296,6 @@ static void srv_sock(void *arg)
         rt_msg_reply(chid, ri.rcvid, NULL, 0, r);
     }
 }
-
-/* ---- 内核侧客户端面(syscall 层调用;fd 三元组生命周期同 fd 面) ---- */
 
 static int sock_coid(void)
 {

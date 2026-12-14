@@ -2,40 +2,11 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十一:server+rootfs——fd=通道三元组与用户态服务的会合。
- * 微内核资源服务基线(fdtable 与消息通道的会合点/用户态 resmgr
- * 模型/开机链)的自实现:
- *
- *   FD slots and in-flight IPC share a kernel open description.
- *   Each description owns a connection reference and the server's OCB.
- *   The final reference queues one CLOSE, which retires both resources.
- *
- *   The wire request remains {op,a,ocb,rsv,data[44]}. The status and
- *   optional reply data carry the result.
- *
- *   服务器 v0=内核任务直调 IPC 层(壳=EL0 用户客户端;"用户态
- *   server"二进制=站 33 musl 弧)。开机链=固定序列 tty->ramfs->pm
- *   (PM 启动固定序列,协商位留待后续扩展):
- *   壳(5)先跑打横幅后阻塞,服务器(8)同优先级 FIFO 逐个起立
- *   挂名,PM 的 open 一次即中。
- *
- * rootfs=cpio(newc) 归档,构建期 tools/gen_ramfs.py 打包
- * tools/ramfs 树,rtos/ramfs.S .incbin 内嵌内核 .rodata(用户窗
- * 不可见——文件内容只经三段消息送达,这正是 fd=通道三元组
- * 的本义)。ramfs 服务器开机解析索引(PNODE)+逐路径挂名。 */
-
-/* 站37:fd wire 契约(RT_FDOP 族+rt_fdreq+窗常量)移驻
- * rtos.h——跨文件契约(pipesrv 同吃);本文件沿用,
- * SRV_TICKS 与 CLOSE_TICKS 及 ocb 池仍驻此。 */
-
-#define SRV_TICKS       100u   /* fd 层趟输窗(拍) */
+#define SRV_TICKS       100u
 #define CLOSE_TICKS     50u    /* narrower timeout for metadata requests */
-#define SRV_OCB_MAX     8u     /* POCB 池(tty+ramfs 共表;stdio 独占 3,
-                                * motd/version 并开即贴 4 上限,放宽余量) */
+#define SRV_OCB_MAX     8u
 
-/* ---- 通用小件(freestanding,无 libc) ---- */
-
-void fd_zero(void *dst, u32 n)     /* 站57 起跨文件共享(rt_sock.c 同吃) */
+void fd_zero(void *dst, u32 n)
 {
     char *d = dst;
 
@@ -43,13 +14,11 @@ void fd_zero(void *dst, u32 n)     /* 站57 起跨文件共享(rt_sock.c 同吃)
         *d++ = 0;
 }
 
-/* ---- POCB:每打开控制块(引用计数;通道打开控制块) ---- */
-
 struct srv_ocb {
     u32 used;
     u32 refcnt;
-    u32 node;                  /* ramfs:节点号;tty 恒 0 */
-    u32 off;                   /* ramfs:文件位置(每打开态) */
+    u32 node;
+    u32 off;
 };
 
 static struct srv_ocb ocbs[SRV_OCB_MAX];
@@ -64,7 +33,7 @@ static int ocb_alloc(u32 node)
             ocbs[i].refcnt = 1;
             ocbs[i].node = node;
             ocbs[i].off = 0;
-            return (int)i + 1;         /* 1..N(0=非法) */
+            return (int)i + 1;
         }
     }
     return -12;
@@ -98,10 +67,6 @@ static int ocb_release(int id)
     return 0;
 }
 
-/* ---- tty 服务器(/dev/tty):字符设备 resmgr 面 ----
- * WRITE->rt_puts_n 落串口(fdwrite(1,..) 的全链);OPEN/DUP/CLOSE=
- * ocb 簿记;READ=v0 恒 EOF(stdin 走原始 sys_read 字符面)。 */
-
 static void srv_tty(void *arg)
 {
     struct rt_fdreq req;
@@ -119,9 +84,9 @@ static void srv_tty(void *arg)
     }
     for (;;) {
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
-            continue;                   /* 保守窗重臂(FOREVER 恒不达) */
+            continue;
         if (ri.rcvid == 0)
-            continue;                   /* 脉冲面 v0 丢弃(记档) */
+            continue;
         switch (req.op) {
         case RT_FDOP_OPEN:
             r = (long)ocb_alloc(0);
@@ -129,12 +94,12 @@ static void srv_tty(void *arg)
         case RT_FDOP_WRITE: {
             u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
 
-            rt_puts_n(req.data, n);     /* fd->通道->resmgr->串口 */
+            rt_puts_n(req.data, n);
             r = (long)n;
             break;
         }
         case RT_FDOP_READ:
-            r = 0;                      /* 恒 EOF(v0 边界诚实记档) */
+            r = 0;
             break;
         case RT_FDOP_CLOSE:
             r = ocb_release((int)req.ocb);
@@ -143,12 +108,12 @@ static void srv_tty(void *arg)
             r = ocb_ref((int)req.ocb);
             break;
         case RT_FDOP_SEEK:
-            r = -22;                   /* 字符面无 seek(ESPIPE 意) */
+            r = -22;
             break;
-        case RT_FDOP_STAT:            /* 站40:mode<<32|size(字符面) */
+        case RT_FDOP_STAT:
             r = ((long)0x2190u) << 32;
             break;
-        case RT_FDOP_POLL:            /* 站43:可读=串口 RX 环非空 */
+        case RT_FDOP_POLL:
             r = rt_rx_pending() ? 1 : 0;
             break;
         default:
@@ -158,26 +123,16 @@ static void srv_tty(void *arg)
     }
 }
 
-/* ---- ramfs 服务器:cpio(newc)解析+逐路径挂名+OPEN/READ/CLOSE ----
- * PNODE=静态索引(路径/数据偏移/尺寸);POCB=ocb{node,off}。
- * 归档名存相对名(cpio 通例),挂名补前导 '/'(name_attach 契约)。 */
-
-extern const char rt_ramfs_start[];    /* rtos/ramfs.S(.incbin) */
+extern const char rt_ramfs_start[];
 extern const char rt_ramfs_end[];
 
-#define RF_NODE_MAX 24u     /* 站64 算账放宽(站31 ocb 池同律):boot 14
-                             * +core.<pid>(崩溃落盘;同 pid 覆写复用,
-                             * 门禁全跑=crashdemo/sigq 两 pid 面)+
-                             * 服务文件(slog.z/wrdemo create);16 恰满
-                             * 把 wrdemo 顶成 create FAIL(冒烟电池门级
-                             * 抓获)。 */
+#define RF_NODE_MAX 24u
 
 struct rf_node {
-    char path[48];                      /* 挂名形(含前导 '/') */
-    u32 off;                            /* 数据偏移(自归档基) */
-    u32 size;                           /* 当前长(cow 追加随之长) */
-    u32 cow;                            /* 站39:写时复制页 PA(0=rodata
-                                         * 后备);死节点=path[0]==0 */
+    char path[48];
+    u32 off;
+    u32 size;
+    u32 cow;
 };
 
 static struct rf_node rf_nodes[RF_NODE_MAX];
@@ -198,7 +153,7 @@ static u32 rf_hex8(const char *p)
         else if (c >= 'a' && c <= 'f')
             d = (u32)(c - 'a' + 10);
         else
-            return 0;                   /* 野域按 0:走查自然停卷 */
+            return 0;
         v = (v << 4) | d;
     }
     return v;
@@ -224,23 +179,21 @@ static void rf_parse(void)
 
         if (p[0] != '0' || p[1] != '7' || p[2] != '0' ||
             p[3] != '7' || p[4] != '0' || p[5] != '1')
-            break;                      /* 魔数不继:卷止(诚实停) */
-        filesize = rf_hex8(p + 54);     /* 域 6 filesize@54 */
-        namesize = rf_hex8(p + 94);    /* 域 11 namesize@94 */
+            break;
+        filesize = rf_hex8(p + 54);
+        namesize = rf_hex8(p + 94);
         if (namesize == 0 || namesize > 60)
-            break;                      /* 野条目:停卷 */
+            break;
         name = p + 110;
         if (pos + 110 + namesize > total)
             break;
         if (name[0] == 'T' && name[1] == 'R' && name[2] == 'A' &&
             name[3] == 'I' && name[4] == 'L' && name[5] == 'E' &&
             name[6] == 'R' && filesize == 0)
-            break;                      /* TRAILER!!!:收卷 */
+            break;
         dataoff = rf_align4(pos + 110 + namesize);
         if (dataoff + filesize > total)
             break;
-        /* 挂名形路径须含前导 '/' 且收进节点窗:超长条目跳过
-         * (不注册=查名不中,诚实的不可服务面)。 */
         if (1u + (namesize - 1u) + 1u > sizeof(rf_nodes[0].path)) {
             pos = rf_align4(dataoff + filesize);
             continue;
@@ -265,7 +218,7 @@ static int rf_find(const char *path)
         const char *b = rf_nodes[i].path;
 
         if (!b[0])
-            continue;                   /* 站39:死节点(已 unlink) */
+            continue;
         for (j = 0; j < RT_FD_DATA; j++) {
             if (path[j] != b[j])
                 break;
@@ -273,14 +226,9 @@ static int rf_find(const char *path)
                 return (int)i;
         }
     }
-    return -2;                          /* -ENOENT */
+    return -2;
 }
 
-/* ---- 站四十:目录前缀柄(openat("/etc") 面) ----
- * 设计原则:名空间归服务器——目录不是挂名,是 ramfs 服务器对
- * "前缀匹配"的解析结果(直名未挂者回退路由到元名,解析在此)。
- * 柄编码=0x100|idx,与文件 ocb 1..N 区隔(READ 拒 EISDIR,
- * READDIR 以前缀过滤+basename 出+首现去重)。 */
 #define RF_DIR_TAG  0x100u
 #define RF_DIR_MAX  4u
 struct rf_dir {
@@ -289,10 +237,6 @@ struct rf_dir {
 };
 static struct rf_dir rf_dirs[RF_DIR_MAX];
 
-/* b 是否 pre[0..dl) 前缀下的名字(b[dl]=='/' 或 NUL)。
- * 站67 根特判:dl==1(pre="/")时一切挂名形路径都在根下——旧判
- * b[dl]=='/' 对根恒不中("/bin/x" 的 b[1]='b'),根目录柄判死+
- * 根枚举零项,`ls /` 报 ENOENT(用户实测报障)。 */
 static int rf_under(const char *b, const char *pre, u32 dl)
 {
     u32 j;
@@ -305,7 +249,6 @@ static int rf_under(const char *b, const char *pre, u32 dl)
     return b[dl] == '/' || b[dl] == '\0';
 }
 
-/* pre 下是否还有活名(目录存在性) */
 static int rf_prefix_any(const char *pre, u32 dl)
 {
     u32 i;
@@ -331,7 +274,6 @@ static void srv_ramfs(void *arg)
     rf_parse();
     for (i = 0; i < rf_nnode; i++)
         rt_msg_name_attach(rf_nodes[i].path, chid);
-    /* 站39:目录枚举元名(OPEN 之返 ocb=0=目录柄;READDIR 专用) */
     rt_msg_name_attach("/dev/ramfs", chid);
     for (;;) {
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
@@ -353,10 +295,10 @@ static void srv_ramfs(void *arg)
                 req.data[6] == 'a' && req.data[7] == 'm' &&
                 req.data[8] == 'f' && req.data[9] == 's' &&
                 !req.data[10]) {
-                r = 0;                   /* 元名:全局枚举柄(站39) */
+                r = 0;
                 break;
             }
-            {   /* 站40:目录前缀柄——名空间归服务器,解析在此 */
+            {
                 u32 dl = 0, k2;
 
                 while (req.data[dl] && dl < RT_FD_DATA)
@@ -391,21 +333,21 @@ static void srv_ramfs(void *arg)
             if (!o || o->node >= rf_nnode) {
                 rt_msg_reply(chid, ri.rcvid, NULL, 0,
                              req.ocb >= RF_DIR_TAG ? -21 : -9);
-                continue;                   /* 目录柄=EISDIR(站40) */
+                continue;
             }
             nd = &rf_nodes[o->node];
             n = req.a > RT_FD_RDATA ? RT_FD_RDATA : req.a;
             if (o->off >= nd->size)
-                n = 0;                  /* EOF:status=0 面即此 */
+                n = 0;
             else if (n > nd->size - o->off)
                 n = nd->size - o->off;
             src = nd->cow ? (const char *)(unsigned long)nd->cow + o->off
                           : rt_ramfs_start + nd->off + o->off;
-            o->off += n;                /* 文件位置在 ocb 推进(resmgr 本义) */
+            o->off += n;
             rt_msg_reply(chid, ri.rcvid, src, n, (long)n);
-            continue;                   /* READ 走 rbuf 面:自答自续 */
+            continue;
         }
-        case RT_FDOP_WRITE: {         /* 站39:写时复制到页池页(≤4KB) */
+        case RT_FDOP_WRITE: {
             struct srv_ocb *o = ocb_get((int)req.ocb);
             struct rf_node *nd;
             u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
@@ -417,10 +359,10 @@ static void srv_ramfs(void *arg)
             }
             nd = &rf_nodes[o->node];
             if (o->off + n > 4096u) {
-                r = -12;               /* 4KB/文件 v0 上限(一页) */
+                r = -12;
                 break;
             }
-            if (!nd->cow) {            /* 首写:内容拷入页池页 */
+            if (!nd->cow) {
                 u64 pg = rt_as_page_alloc();
 
                 if (!pg) {
@@ -439,13 +381,13 @@ static void srv_ramfs(void *arg)
                     req.data[i2];
             o->off += n;
             if (o->off > nd->size)
-                nd->size = o->off;     /* 追加:长随位置长 */
+                nd->size = o->off;
             r = (long)n;
             break;
         }
         case RT_FDOP_CLOSE:
             if (!req.ocb)
-                r = 0;                 /* 目录柄(0)关=无簿记 */
+                r = 0;
             else if (req.ocb >= RF_DIR_TAG) {
                 u32 d = req.ocb & 0xFFu;
 
@@ -455,8 +397,7 @@ static void srv_ramfs(void *arg)
             } else
                 r = ocb_release((int)req.ocb);
             break;
-        case RT_FDOP_POLL: {          /* 站43:可读=文件位置未到 EOF
-                                      * (目录柄=枚举未尽=恒可读) */
+        case RT_FDOP_POLL: {
             struct srv_ocb *o = ocb_get((int)req.ocb);
             struct rf_node *nd;
 
@@ -470,12 +411,12 @@ static void srv_ramfs(void *arg)
         }
         case RT_FDOP_DUP:
             if (!req.ocb || req.ocb >= RF_DIR_TAG) {
-                r = 0;                 /* 目录柄 DUP=零簿记(v0 记档) */
+                r = 0;
                 break;
             }
             r = ocb_ref((int)req.ocb);
             break;
-        case RT_FDOP_SEEK: {          /* 站39:rsv=whence(0SET/1CUR/2END) */
+        case RT_FDOP_SEEK: {
             struct srv_ocb *o = ocb_get((int)req.ocb);
 
             if (!o) {
@@ -487,17 +428,17 @@ static void srv_ramfs(void *arg)
             else if (req.rsv == 2u)
                 o->off = rf_nodes[o->node].size + req.a;
             else
-                o->off = req.a;        /* 站33 契约:默认 SET */
+                o->off = req.a;
             if (o->off > rf_nodes[o->node].size)
-                o->off = rf_nodes[o->node].size;   /* 越尾夹回(END 后读=EOF) */
+                o->off = rf_nodes[o->node].size;
             r = (long)o->off;
             break;
         }
-        case RT_FDOP_CREATE: {        /* 站39:建即开(新空文件+挂名) */
+        case RT_FDOP_CREATE: {
             int idx = rf_find(req.data);
 
             if (idx >= 0) {
-                r = -17;               /* -EEXIST */
+                r = -17;
                 break;
             }
             if (rf_nnode >= RF_NODE_MAX) {
@@ -520,8 +461,7 @@ static void srv_ramfs(void *arg)
             r = (long)ocb_alloc((u32)idx);
             break;
         }
-        case RT_FDOP_UNLINK: {        /* 站39:死节点标记(免索引挪移
-                                      * 撕开在册 ocb;页还池) */
+        case RT_FDOP_UNLINK: {
             int idx = rf_find(req.data);
 
             if (idx < 0) {
@@ -537,19 +477,15 @@ static void srv_ramfs(void *arg)
             r = 0;
             break;
         }
-        case RT_FDOP_READDIR: {       /* 站39 单答形(定谳:matched
-                                      * continue 只续 for 环——连环
-                                      * reply 终末覆写 status,恒收 0;
-                                      * 单答形:一次走查恰好一次回执)。
-                                      * 站40:回执=[d_type][名];两脸——
-                                      * ocb=0 全局枚举(全路径,lsdemo 面),
-                                      * ocb=目录前缀柄=basename 枚举
-                                      * (首现去重 O(n²) 小表;名下有深径
-                                      * =DT_DIR/busybox getdents64 面)。 */
+        /*
+         * Reply once per request. A second reply would overwrite the lookup
+         * result.
+         */
+        case RT_FDOP_READDIR: {
             u32 cur = req.a, live = 0, k = 0;
             int answered = 0;
 
-            if (req.ocb >= RF_DIR_TAG) {    /* 目录前缀柄脸 */
+            if (req.ocb >= RF_DIR_TAG) {
                 u32 d = req.ocb & 0xFFu;
                 struct rf_dir *dir = d && d <= RF_DIR_MAX &&
                     rf_dirs[d - 1].used ? &rf_dirs[d - 1] : NULL;
@@ -568,24 +504,22 @@ static void srv_ramfs(void *arg)
 
                     if (!b[0] || !rf_under(b, dir->prefix, dl) ||
                         (dl > 1u && b[dl] != '/'))
-                        continue;   /* 站67:根(dl==1)的 b[1] 是名首
-                                      * 字非 '/',深判豁免 */
+                        continue;
                     c = b + (dl == 1u ? 1u : dl + 1u);
-                                 /* 站67:根前缀 "/" 已含斜杠,名起点
-                                  * =b+1;子目录前缀("/etc")的名起点
-                                  * =b+dl+1(越过末斜杠)。旧统一 +1
-                                  * 把根项名截首字(("/tc"=etc 丢 e,
-                                  * 用户 ls / 报障定谳)。 */
+                                 /*
+                                  * The root prefix already includes the
+                                  * separator.
+                                  */
                     while (c[cl] && c[cl] != '/')
                         cl++;
-                    for (i2 = 0; i2 < i; i2++) {   /* 首现去重 */
+                    for (i2 = 0; i2 < i; i2++) {
                         const char *o = rf_nodes[i2].path;
                         const char *c2;
                         u32 ol = 0, m;
 
                         if (!o[0] || !rf_under(o, dir->prefix, dl) ||
                             (dl > 1u && o[dl] != '/'))
-                            continue;   /* 站67:根深判豁免同过滤处 */
+                            continue;
                         c2 = o + (dl == 1u ? 1u : dl + 1u);
                         while (c2[ol] && c2[ol] != '/')
                             ol++;
@@ -601,7 +535,7 @@ static void srv_ramfs(void *arg)
                     if (!first)
                         continue;
                     if (live == cur) {
-                        u8 dt = 8u;      /* DT_REG;有深径=DT_DIR */
+                        u8 dt = 8u;
                         u32 i3;
 
                         for (i3 = 0; i3 < rf_nnode; i3++) {
@@ -625,12 +559,12 @@ static void srv_ramfs(void *arg)
                         live++;
                     }
                 }
-            } else {                    /* 全局脸(站39 lsdemo 契约) */
+            } else {
                 for (i = 0; i < rf_nnode && !answered; i++) {
                     if (!rf_nodes[i].path[0])
                         continue;
                     if (live == cur) {
-                        req.data[0] = (char)8u;   /* DT_REG(全路径面) */
+                        req.data[0] = (char)8u;
                         for (k = 1; k + 1 < RT_FD_RDATA &&
                                     rf_nodes[i].path[k - 1]; k++)
                             req.data[k] = rf_nodes[i].path[k - 1];
@@ -646,14 +580,14 @@ static void srv_ramfs(void *arg)
                 rt_msg_reply(chid, ri.rcvid, req.data, k, (long)(live + 1));
             else
                 rt_msg_reply(chid, ri.rcvid, NULL, 0, 0);
-            continue;                  /* 已答自续:不落公共回执 */
+            continue;
         }
-        case RT_FDOP_STAT: {          /* 站40:mode<<32|size(newfstatat) */
+        case RT_FDOP_STAT: {
             int idx = rf_find(req.data);
 
             if (idx >= 0) {
                 r = ((long)0x81A4u << 32) | rf_nodes[idx].size;
-                break;                   /* S_IFREG|0644 */
+                break;
             }
             {
                 u32 dl = 0;
@@ -661,7 +595,7 @@ static void srv_ramfs(void *arg)
                 while (req.data[dl] && dl < RT_FD_DATA)
                     dl++;
                 if (dl && rf_prefix_any(req.data, dl))
-                    r = (long)0x41EDu << 32;   /* S_IFDIR|0755 */
+                    r = (long)0x41EDu << 32;
                 else
                     r = -2;
             }
@@ -674,10 +608,6 @@ static void srv_ramfs(void *arg)
     }
 }
 
-/* ---- PM(一次性):stdio 0/1/2 绑 /dev/tty 后退场 ----
- * PM 启动固定序列的当前约束:动态服务协商位留待后续扩展,
- * 本站先落定 stdio 契约面。 */
-
 static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
                            bool console);
 
@@ -689,7 +619,7 @@ static void srv_pm(void *arg)
 
     if (!p)
         rt_panic("pm: missing shell process", 0);
-    for (i = 0; i < 3; i++) {           /* stdio 0/1/2 三元组 */
+    for (i = 0; i < 3; i++) {
         int tries = 0;
         int fd = -2;
 
@@ -697,7 +627,7 @@ static void srv_pm(void *arg)
             fd = fd_open_request(p, "/dev/tty", RT_FDOP_OPEN, true);
             if (fd >= 0)
                 break;
-            rt_sleep_ticks(1);         /* 挂名未就:下一拍再试 */
+            rt_sleep_ticks(1);
         }
         if (fd != i)
             rt_panic("pm: stdio bind failed", (u32)i);
@@ -706,11 +636,11 @@ static void srv_pm(void *arg)
     rt_ready_push(shell);
 }
 
-/* ---- fd 层(内核语境客户端;调用者=EL0 syscall 包装或 PM) ---- */
-
-/* The FD table owns one reference for each occupied slot. A task pin
- * protects its snapshot before and after IPC. An admitted IPC request
- * owns an additional reference until reply or confirmed queue removal. */
+/*
+ * The FD table owns one reference for each occupied slot. A task pin protects
+ * its snapshot before and after IPC. An admitted IPC request owns an
+ * additional reference until reply or confirmed queue removal.
+ */
 static unsigned long open_files_lock;
 static struct rt_open_file open_files[RT_OPEN_FILE_MAX];
 
@@ -755,8 +685,10 @@ void rt_open_file_closed(struct rt_open_file *file, long status)
     u64 d;
 
     if (status < 0) {
-        /* The server may still own this OCB. Keep its connection and
-         * report the failure once; a second CLOSE could hit a new OCB. */
+        /*
+         * The server may still own this OCB. Keep its connection and report
+         * the failure once; a second CLOSE could hit a new OCB.
+         */
         rt_puts_u64("fd: final close failed, coid=", (u64)file->coid, "");
         rt_puts_u64(" ocb=", file->ocb, "");
         rt_puts_u64(" status=", (u64)status, "\n");
@@ -769,8 +701,10 @@ void rt_open_file_closed(struct rt_open_file *file, long status)
     rt_spin_unlock(&open_files_lock, d);
 }
 
-/* IRQs stay masked until the final reference is freed or transferred
- * to its reserved CLOSE message, including when the caller will wait. */
+/*
+ * IRQs stay masked until the final reference is freed or transferred to its
+ * reserved CLOSE message, including when the caller will wait.
+ */
 static long open_file_put(struct rt_open_file *file, bool wait, u64 daif)
 {
     if (file) {
@@ -862,7 +796,7 @@ static int fd_reserve(struct rt_proc *p, u32 count, int fd[],
 {
     u64 d, pool_daif;
     u32 i, free = 0;
-    int status = -24;             /* EMFILE */
+    int status = -24;
 
     if (!p)
         return -22;
@@ -877,7 +811,7 @@ static int fd_reserve(struct rt_proc *p, u32 count, int fd[],
     if (free < count || RT_FD_MAX - free + count > p->max_fd)
         goto out;
 
-    status = -12;                 /* ENOMEM */
+    status = -12;
     free = 0;
     pool_daif = rt_spin_lock(&open_files_lock);
     for (i = 0; i < RT_OPEN_FILE_MAX && free < count; i++)
@@ -946,8 +880,8 @@ void rt_fd_cancel(struct rt_proc *p, int fd, struct rt_open_file *file)
 
     p->fds[fd].file = NULL;
     rt_spin_unlock(&p->fd_lock, rt_daif_save());
-    rt_open_file_put(file);       /* slot reference */
-    rt_fd_put(file);              /* task reference */
+    rt_open_file_put(file);
+    rt_fd_put(file);
     rt_daif_load(d);
 }
 
@@ -1009,9 +943,6 @@ void rt_fd_lower_limit(struct rt_proc *p, u32 limit)
     rt_spin_unlock(&p->fd_lock, d);
 }
 
-/* ---- 站41:CAPR fail-closed 执法点(fd 六门) ----
- * 无 CAP_VFS 即拒(-EPERM);零能力 create 起步的进程连名字
- * 都摸不到。fail-closed=缺省拒绝,授权是显式且唯一的。 */
 static int vfs_check(struct rt_proc *p)
 {
     return p && (p->caps & CAP_VFS);
@@ -1140,15 +1071,14 @@ static long fd_seek_impl(struct rt_proc *p, int fd, u64 off, u32 whence)
 
 long rt_fd_seek(struct rt_proc *p, int fd, u32 off)
 {
-    return fd_seek_impl(p, fd, off, 0u);      /* 站33 契约面:默认 SET */
+    return fd_seek_impl(p, fd, off, 0u);
 }
 
 int rt_fd_seek_whence(struct rt_proc *p, int fd, u64 off, u32 whence)
 {
-    return (int)fd_seek_impl(p, fd, off, whence);  /* 服务器返新位/负 errno */
+    return (int)fd_seek_impl(p, fd, off, whence);
 }
 
-/* 站39:建即开(create 与 open 同径:回执即 ocb,fd 登记同式) */
 long rt_fd_create(struct rt_proc *p, const char *kpath)
 {
     return fd_open_request(p, kpath, RT_FDOP_CREATE, false);
@@ -1163,21 +1093,20 @@ long rt_fd_unlink(struct rt_proc *p, const char *kpath)
     if (!p)
         return -22;
     if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
+        return -1;
     coid = rt_msg_name_open(kpath);
     if (coid < 0)
-        return coid;                   /* -ENOENT:无人挂此名 */
+        return coid;
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_UNLINK;
     for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
         req.data[i] = kpath[i];
     req.data[i] = '\0';
     r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
-    rt_msg_conn_detach(coid);          /* 摘名后此连接即弃 */
+    rt_msg_conn_detach(coid);
     return r;
 }
 
-/* 目录枚举:游标进,路径出,返下一游标(0=末) */
 long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
 {
     struct rt_fdreq req;
@@ -1188,7 +1117,7 @@ long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
     if (!p || !kpath || !len)
         return -22;
     if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
+        return -1;
     coid = rt_msg_name_open("/dev/ramfs");
     if (coid < 0)
         return coid;
@@ -1198,22 +1127,18 @@ long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
     r = rt_msg_send(coid, &req, sizeof(req), kpath, len, SRV_TICKS);
     rt_msg_conn_detach(coid);
     if (r <= 0)
-        return r;                       /* 0=枚举终;负=errno */
+        return r;
     (void)ri;
-    {   /* 站40:回执=[d_type][名]——剥型字节,名左移一 */
+    {
         u32 j;
 
         for (j = 1; j < len && kpath[j]; j++)
             kpath[j - 1] = kpath[j];
         kpath[j - 1] = '\0';
     }
-    return r;                           /* 正=下一游标(status 面;名
-                                          * 已落 kpath。每枚举一事一
-                                          * 连接往返=v0 诚实成本记档) */
+    return r;
 }
 
-/* 站43:可读查询往返(POLL wire op 的客户端面;ppoll 每有效 fd
- * 一次串行往返——轮询面 v0,事件回调=后弧)。返 1 可读/0 无/负错。 */
 long rt_fd_poll(struct rt_proc *p, int fd)
 {
     struct rt_open_file *file = rt_fd_get(p, fd, NULL);
@@ -1266,11 +1191,6 @@ void rt_fd_fork(struct rt_proc *pp, struct rt_proc *cp)
     rt_spin_unlock(&pp->fd_lock, d);
 }
 
-/* ---- 站40:busybox POSIX 薄面(fd 层三门) ---- */
-
-/* getdents64:一次一名(POSIX 合法面,短读短答)。fd 私域 dircur
- * 持游标,回执 status 兑付下一游标(0=末)。dirent64 手搓布局
- * (aarch64:ino/off 各 8B+reclen 2B+type 1B+名)。 */
 long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
 {
     struct rt_fdreq req;
@@ -1305,14 +1225,14 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
     if (r <= 0)
         goto out;
     for (i = 1; i < sizeof(kname) && kname[i]; i++)
-        nl++;                          /* 名长(NUL 不计) */
+        nl++;
     reclen = (19u + nl + 1u + 7u) & ~7u;
     if (reclen > len) {
         r = -22;
         goto out;
     }
     for (i = 0; i < sizeof(de); i++)
-        ((char *)&de)[i] = 0;      /* 零填:name 收 NUL、尾垫干净(busybox 消费面) */
+        ((char *)&de)[i] = 0;
     de.ino = snapshot.dircur + 1;
     de.off = r;
     de.reclen = (u16)reclen;
@@ -1335,7 +1255,6 @@ out:
     return r;
 }
 
-/* newfstatat:mode<<32|size(status 面;busybox ls 分类面) */
 long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
                    u32 *size)
 {
@@ -1347,10 +1266,10 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
     if (!p || !kpath)
         return -22;
     if (!vfs_check(p))
-        return -1;                     /* 站41:CAP_VFS fail-closed */
+        return -1;
     coid = rt_msg_name_open(kpath);
     if (coid < 0) {
-        coid = rt_msg_name_open("/dev/ramfs");   /* 目录回退(OPEN 同律) */
+        coid = rt_msg_name_open("/dev/ramfs");
         if (coid < 0)
             return coid;
     }
@@ -1405,14 +1324,7 @@ out:
     return status;
 }
 
-/* ---- 站64:内核侧直写(崩溃取证面) ----
- * coredump=系统取证行为:crash 语境(死者本人,EL1 内核态,页表在役,
- * 紧跟 sys_exit)一次直写,零消息往返——消息面=活任务的活路,取证面=
- * 死者最短路径。用户服务的三段消息面不动(文件内容仍只经消息送达
- * 用户);不挂名(open 走站 40 元名回退路由,rf_find 按表查即中——
- * CREATE 的 name_attach 是服务器语境的活,取证语境不走)。
- * 单核调度=写者独占(CREATE 同序:字段先填,rf_nnode++ 殿后=半节点
- * 不可见);一页上限与站 39 COW 同律。 */
+/* Crash reporting must bypass the normal IPC path. */
 int rt_ramfs_core_store(const char *path, const void *buf, u32 len)
 {
     struct rf_node *nd;
@@ -1421,7 +1333,7 @@ int rt_ramfs_core_store(const char *path, const void *buf, u32 len)
     int idx = rf_find(path);
 
     if (len > 4096u)
-        return -12;                    /* 一页/文件(站39 COW 同律) */
+        return -12;
     if (idx < 0) {
         if (rf_nnode >= RF_NODE_MAX)
             return -12;
@@ -1449,8 +1361,6 @@ int rt_ramfs_core_store(const char *path, const void *buf, u32 len)
     return 0;
 }
 
-/* ---- 开机链(固定序列;sys_exit 的 fd 关闭在 rt_syscall.c) ---- */
-
 void rt_srv_boot(rt_task_t *shell)
 {
     if (!rt_task_create("ttysrv", srv_tty, NULL, 8))
@@ -1459,14 +1369,11 @@ void rt_srv_boot(rt_task_t *shell)
         rt_puts("srv: ramfs spawn failed\n");
     if (!rt_task_create("pm", srv_pm, shell, 8))
         rt_panic("boot: pm spawn failed", 0);
-    rt_pipe_boot();                  /* 站37:pipesrv(stdio 绑定后起,
-                                      * 与 tty/ramfs 无交互序) */
-    rt_blk_srv_boot();               /* 站39:blksrv(IRQ 登记+第四服
-                                      * 务器;探针相已在 boot 序前段) */
-    rt_rng_boot();                   /* 站40:rngsrv(第五,/dev/random) */
-    rt_procfs_boot();                /* 站40:procsrv(第六,/proc) */
-    rt_slog_boot();                  /* 站40:slogsrv(第七,/dev/slog) */
-    rt_ham_boot();                   /* 站52:hamsrv(健康扫描,静默) */
-    rt_sock_boot();                  /* 站57:socksrv(第九,/dev/sock;
-                                      * 静默零 boot 期往返——站 50 纪律) */
+    rt_pipe_boot();
+    rt_blk_srv_boot();
+    rt_rng_boot();
+    rt_procfs_boot();
+    rt_slog_boot();
+    rt_ham_boot();
+    rt_sock_boot();
 }

@@ -2,28 +2,17 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站四十:procfs——第六个 resmgr 服务器(服务收编段)。架构设计:
- * procfs 服务=/proc 统一层(任务表可见性)。站 39 READDIR
- * 游标协议的第二消费者(非 ramfs 一家)——判据面互为回归。
- *
- * 语义:OPEN=目录把手(服务器侧 ocb 持行游标);READ=任务表文本
- * 行 "name prio state"(一次一行,64B 窗);READDIR=活任务名
- * (站38 律:TASK_LIVE 状态谓词,非 t->entry 时代错位);STAT=DIR。
- * 任务表经 rt_pool_base 只读出访(池基出口,站 28 守卫同源)。 */
-
 #define PF_OCB_MAX 4u
 
-/* 站50:OPEN 按路径分型(顺序行游标动态生成) */
 enum { PF_T_TASK = 0, PF_T_MEM, PF_T_CPU, PF_T_IRQ };
 
 struct pf_ocb {
     u32 used;
-    u32 type;                    /* PF_T_*(TASK=既有任务表面) */
-    u32 off;                     /* READ 行游标(READDIR 游标在客户端) */
+    u32 type;
+    u32 off;
 };
 static struct pf_ocb pf_ocbs[PF_OCB_MAX];
 
-/* 手搓数字尾:u64 十进制(str 后拼;站50 procfs 生成行共用) */
 static u32 pf_num(char *dst, u32 cap, u32 used, u64 v)
 {
     char d[24];
@@ -47,8 +36,6 @@ static u32 pf_str(char *dst, u32 cap, u32 used, const char *s)
     return i;
 }
 
-/* 任务名枚举与文本行生成共用一走查:cursor=活任务序,命中返基指针,
- * 出参 next=下一游标(回执兑付)。 */
 static rt_task_t *pf_task_live(u32 cursor, u32 *out_next)
 {
     rt_task_t *pool = rt_pool_base();
@@ -67,7 +54,6 @@ static rt_task_t *pf_task_live(u32 cursor, u32 *out_next)
     return NULL;
 }
 
-/* 手搓行(无 snprintf 面):"name prio STS\n"——判据锚用子串面 */
 static u32 pf_line(char *dst, u32 cap, rt_task_t *t)
 {
     const char *st = t->state == RT_RUN ? "RUN\n" : "BLK\n";
@@ -78,7 +64,7 @@ static u32 pf_line(char *dst, u32 cap, rt_task_t *t)
     if (i + 1 >= cap)
         return 0;
     dst[i++] = ' ';
-    {   /* prio 十进制 */
+    {
         char d[4];
         u32 n = 0, p = t->prio;
 
@@ -119,8 +105,6 @@ static void srv_procfs(void *arg)
         r = -22;
         switch (req.op) {
         case RT_FDOP_OPEN: {
-            /* 站50:路径分型——/proc=任务表(既有),/proc/meminfo
-             * /proc/cpuinfo /proc/interrupts=生成文件(行游标) */
             u32 i;
             u32 type = PF_T_TASK;
 
@@ -141,7 +125,7 @@ static void srv_procfs(void *arg)
                          sub[2] == 'n' && sub[3] == 't')
                     type = PF_T_IRQ;
                 else {
-                    r = -2;               /* -ENOENT */
+                    r = -2;
                     break;
                 }
             }
@@ -158,8 +142,6 @@ static void srv_procfs(void *arg)
             break;
         }
         case RT_FDOP_READ: {
-            /* ocb->off=行号:一任务一行,EOF=status 0;
-             * 站50 生成型=按 type 逐行生成(行游标同语义) */
             struct pf_ocb *o = req.ocb && req.ocb <= PF_OCB_MAX &&
                 pf_ocbs[req.ocb - 1].used ? &pf_ocbs[req.ocb - 1] : NULL;
             rt_task_t *t;
@@ -169,8 +151,6 @@ static void srv_procfs(void *arg)
             if (!o)
                 break;
             if (o->type == PF_T_MEM) {
-                /* 页池账:total/used/free kB(2048 页×4KB=8MB,
-                 * 站40 容量账同源);首版 tot*4/4 雷被编译期眼过抓 */
                 u32 used = rt_as_pages_used();
                 u32 tot = 2048u;
 
@@ -184,14 +164,14 @@ static void srv_procfs(void *arg)
                     n = pf_num(out, cap, pf_str(out, cap, 0,
                               "MemUsed:   "), used * 4u);
                 else
-                    break;                /* EOF */
+                    break;
                 o->off++;
                 rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
                 continue;
             }
             if (o->type == PF_T_CPU) {
                 if (o->off >= 2u)
-                    break;                /* 双核(vcpu0/vcpu1),EOF */
+                    break;
                 n = pf_num(out, cap, pf_str(out, cap, 0,
                           "processor\t: "), o->off);
                 o->off++;
@@ -203,7 +183,7 @@ static void srv_procfs(void *arg)
                 u64 cnt;
 
                 if (!rt_irq_entry(o->off, &intid, &cnt))
-                    break;                /* 末,EOF */
+                    break;
                 if (intid == 27UL)
                     n = pf_num(out, cap, pf_str(out, cap, 0,
                               " 27: "), cnt);
@@ -225,21 +205,20 @@ static void srv_procfs(void *arg)
             }
             t = pf_task_live(o->off, &next);
             if (!t)
-                break;                    /* status 0=EOF */
+                break;
             n = pf_line(out, cap, t);
             o->off = next;
             rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
             continue;
         }
         case RT_FDOP_READDIR: {
-            /* data[0]=d_type(REG),data[1..]=任务名;status=下一游标 */
             rt_task_t *t;
             u32 next, i;
 
             t = pf_task_live(req.a, &next);
             if (!t)
-                break;                    /* status 0=末 */
-            out[0] = (char)4u;            /* DT_REG(v0:名面无型) */
+                break;
+            out[0] = (char)4u;
             for (i = 1; i < RT_FD_RDATA && t->name[i - 1]; i++)
                 out[i] = t->name[i - 1];
             if (i < RT_FD_RDATA)
@@ -248,16 +227,14 @@ static void srv_procfs(void *arg)
             continue;
         }
         case RT_FDOP_STAT:
-            /* 站50:按路径分型——meminfo/cpuinfo/interrupts=REG,
-             * /proc 本体=DIR(任务表);当前精选 3 个核心虚拟文件) */
             if (req.data[5] == '/' && req.data[6] == 'm')
-                r = ((long)0x81A4u) << 32;    /* S_IFREG|0644,size 0 */
+                r = ((long)0x81A4u) << 32;
             else if (req.data[5] == '/' && req.data[6] == 'c')
                 r = ((long)0x81A4u) << 32;
             else if (req.data[5] == '/' && req.data[6] == 'i')
                 r = ((long)0x81A4u) << 32;
             else
-                r = ((long)0x41EDu) << 32;    /* S_IFDIR|0755,size 0 */
+                r = ((long)0x41EDu) << 32;
             break;
         case RT_FDOP_CLOSE: {
             struct pf_ocb *o = req.ocb && req.ocb <= PF_OCB_MAX &&

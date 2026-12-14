@@ -109,11 +109,7 @@ download() {  # download <key> <dst>
     part="$2.part"
     mkdir -p "$(dirname "$2")"
     rm -f "$part"
-    # 拉取链:curl 直连 → wget 回退(部分环境 curl 解析异常而 wget 走
-    # glibc 解析器正常,2026-11-16 实测)→ ESHINE_PROXY 下 curl、wget
-    # (仅 http(s) 代理;wget 不支持 socks)各试一遍。
-    # pin 工具链容器默认 --network none,DNS 不存在,任何工具都拉不了
-    # ——网络面归宿主(make bootstrap / container.sh run 的预检)。
+    # Fetch on the host before starting the offline build container.
     if curl -fL --retry 3 -o "$part" "$url" 2>/dev/null; then
         mv -f "$part" "$2"
         return 0

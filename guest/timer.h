@@ -3,10 +3,7 @@
 #ifndef GUEST_TIMER_H
 #define GUEST_TIMER_H
 
-typedef unsigned long long u64;   /* 与 hvc.h 同型,C11 允许重复定义 */
-
-/* guest 虚拟定时器(CNTV)直访:计数器经 stage-2 物理直通,无陷阱无偏移。
- * 到期信号走 GIC INTID 27:宿主 HW-LR 注入,guest 在自己的向量里认领。 */
+typedef unsigned long long u64;
 
 static inline u64 vtimer_freq(void)
 {

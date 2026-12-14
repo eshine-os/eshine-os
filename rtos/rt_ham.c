@@ -3,14 +3,6 @@
 #include "rtos.h"
 #include "eshine_log.h"
 
-/* 站五十二:ham 健康监控面 v0(健康管理服务最小内核面,批次 A 第四站)。
- * 监控模型:实体/条件(state 型+raise 型)/动作五型/心跳三态/自愈守护。
- * 站内 v0:心跳实体(名+周期+最近拍)——missed 条件(2 周期无拍=>
- * MISSED 态+log 动作[elog 入环+控制台])+恢复拍=>HEALTHY(动作=
- * 记录);动作五型取 log 型,command/signal/message/wait 型=后弧记档;
- * raise 型条件与自愈守护=后弧。与治理面(站 51)互为表里:治理面管
- * 怎么起,健康面管活着没。 */
-
 LOG_MODULE_REGISTER("ham");
 
 #define HAM_MAX 4u
@@ -18,9 +10,9 @@ LOG_MODULE_REGISTER("ham");
 
 struct ham_ent {
     char name[HAM_NAME];
-    u32 period;                    /* 期望拍距(tick) */
-    u32 last_beat;                 /* 最近拍(tick) */
-    u8 state;                      /* 0=HEALTHY 1=MISSED */
+    u32 period;
+    u32 last_beat;
+    u8 state;
     u8 used;
 };
 static struct ham_ent ham_tab[HAM_MAX];
@@ -63,14 +55,14 @@ long k_ham_add(const char *uname, u32 period)
         nm[i] = uname[i];
     nm[n] = '\0';
     d = rt_spin_lock(&ham_lk);
-    e = ham_find(nm, n);           /* 重名=复用(重注册=重整周期+清拍) */
+    e = ham_find(nm, n);
     if (!e) {
         for (i = 0; i < HAM_MAX; i++)
             if (!ham_tab[i].used)
                 break;
         if (i == HAM_MAX) {
             rt_spin_unlock(&ham_lk, d);
-            return -12;            /* 表满 */
+            return -12;
         }
         e = &ham_tab[i];
     }
@@ -135,7 +127,6 @@ void k_ham_ls(void)
     rt_spin_unlock(&ham_lk, d);
 }
 
-/* 1s 扫描:2 周期无拍 => MISSED+log 动作(elog 环+控制台) */
 static void ham_task(void *arg)
 {
     (void)arg;
@@ -159,7 +150,7 @@ static void ham_task(void *arg)
             }
         }
         rt_spin_unlock(&ham_lk, d);
-        rt_sleep_ticks(100);        /* 1s 扫描拍 */
+        rt_sleep_ticks(100);
     }
 }
 

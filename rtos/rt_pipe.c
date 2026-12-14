@@ -2,29 +2,14 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十七:pipe——字节流双端(基于 fdtable 与消息通道会合点
- * 构建)。复用站 31 resmgr 框架零新 fd 线:pipesrv=第三
- * 个内核服务器任务(own channel+挂名 /dev/pipe),fd 三元组
- * {coid, ocb} 的 READ/WRITE/CLOSE 走既有 wire ops。
- *
- * ocb 编码=(pipe_id<<1)|端(0=read,1=write)。pipe() 号面 576
- * =内核侧直接建对象+连服务器+登记两 fd(内核与服务器共表=免
- * OPEN 往返,v0 直连记边界)。
- *
- * 环语义:满写/空读=服务器持消息挂对象等待队(站 30 "占住
- * 服务器"形)——**有界窗**(PIPE_WAIT 拍)后回 -110 超时脸;
- * POSIX 无限阻塞全弧=后弧记边界(abort/UNBLOCK 与服务器挂等
- * 的组合窗已由站 30 abortdemo 覆盖同款)。
- * **EOF 脸**:写端引用全关后 READ 恒回 0(POSIX 语义)。 */
-
 #define PIPE_MAX      4u
 #define PIPE_RING     256u
 #define PIPE_WAIT     50u
 
 struct rt_pipe {
     u32 used;
-    u32 readers, writers;         /* 端引用计数(CLOSE 递减) */
-    u32 r, w, count;              /* 环游标 */
+    u32 readers, writers;
+    u32 r, w, count;
     char ring[PIPE_RING];
 };
 
@@ -44,8 +29,6 @@ static struct rt_pipe *pipe_ocb(u32 ocb, u32 *end)
     return pp;
 }
 
-/* 服务器:READ(空=EOF 判+有界等待)/WRITE(满=有界等待)/
- * CLOSE(端引用递减,写端归零唤醒——EOF 即刻可见)。 */
 static void srv_pipe(void *arg)
 {
     struct rt_fdreq req;
@@ -67,11 +50,10 @@ static void srv_pipe(void *arg)
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
             continue;
         if (ri.rcvid == 0)
-            continue;               /* 脉冲面 v0 丢弃 */
+            continue;
         d = rt_spin_lock(&pipe_lock);
         switch (req.op) {
-        case RT_FDOP_POLL: {        /* 站43:读端可读=环内有字节;
-                                     * 写端 v0 由 POLLOUT 恒真面答 */
+        case RT_FDOP_POLL: {
             u32 end = 0;
             struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
 
@@ -85,14 +67,14 @@ static void srv_pipe(void *arg)
                 struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
 
                 if (!pp || end != 0) {
-                    r = -9;         /* -EBADF */
+                    r = -9;
                     break;
                 }
                 if (pp->count == 0) {
                     if (pp->writers == 0)
-                        r = 0;      /* EOF:写端全关+空环 */
+                        r = 0;
                     else
-                        r = -110;   /* 空且写端活:有界窗面(v0) */
+                        r = -110;
                     break;
                 }
                 n = req.a > pp->count ? pp->count : req.a;
@@ -121,7 +103,7 @@ static void srv_pipe(void *arg)
                 break;
             }
             if (pp->count + n > PIPE_RING) {
-                r = -110;           /* 满环:有界窗面(v0) */
+                r = -110;
                 break;
             }
             {
@@ -148,16 +130,12 @@ static void srv_pipe(void *arg)
                 else
                     pp->readers = pp->readers ? pp->readers - 1 : 0;
                 if (!pp->readers && !pp->writers)
-                    pp->used = 0;   /* 双端归零:对象收 */
+                    pp->used = 0;
             }
             r = 0;
             break;
         }
-        case RT_FDOP_DUP: {         /* 站31 双侧镜像:fork/继承
-                                   * 的 ocb 引用在此计数(与
-                                   * rt_fd_fork 的 DUP 消息对上,
-                                   * 否则父早关=子尚写而 refs 已零
-                                   * =EOF 假脸) */
+        case RT_FDOP_DUP: {
             u32 end;
             struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
 
@@ -188,8 +166,6 @@ void rt_pipe_boot(void)
         rt_puts("srv: pipesrv spawn failed\n");
 }
 
-/* pipe():内核侧建对象(与服务器共表,免 OPEN 往返=v0 直连)+
- * 连服务器+fd 表登记两端。返回读端 fd,写端走 FR 面。 */
 long rt_pipe_create(struct rt_proc *p)
 {
     struct rt_open_file *files[2];

@@ -1,11 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/* 站六十四:ELF core 离线解析件(binfmt_elf 形的 EL0 消费面)。
- * argv[1]=core 文件路径;解析 Ehdr(ET_CORE/EM_AARCH64)+Phdr
- * (PT_NOTE)+双 note:NT_PRSTATUS(pid/cursig/gregset)与
- * NT_ESHINE(esr/elr/far/tick/帧链)。
- * 与门禁宿主重组解析互为独立解析器(双解析器对照=binfmt 形的
- * 独立验证)。 */
 
 #include <stdio.h>
 #include <string.h>
@@ -15,13 +9,12 @@
 #define NT_PRSTATUS 1u
 #define NT_ESHINE   0x50000064u
 
-/* aarch64 gregset(Linux user_pt_regs:31 regs+sp+pc=272B) */
+/* Linux AArch64 register order. */
 struct gregset {
     unsigned long long regs[31];
     unsigned long long sp, pc;
 };
 
-/* elf_prstatus 最小形(与内核 rt_crash.c 的 ce_prstatus 布局对齐) */
 struct prstatus {
     unsigned int si_signo, si_code, si_errno;
     unsigned short cursig;
@@ -32,7 +25,6 @@ struct prstatus {
     unsigned int fpvalid, pad1;
 };
 
-/* NT_ESHINE 扩展面 */
 struct eshine_ext {
     unsigned int code, tick;
     unsigned long long esr, elr, far;
@@ -81,14 +73,13 @@ int main(int argc, char **argv)
             return 1;
         }
         if (n == 0)
-            break;                         /* EOF */
+            break;
         total += (unsigned long long)n;
         if (total >= sizeof(buf))
-            break;                         /* 一页 core 上限 */
+            break;
     }
     close(fd);
 
-    /* Ehdr 校验:ELF64/LSB/ET_CORE(4)/EM_AARCH64(183)/单 PT_NOTE */
     if (total < 64 + 56) {
         printf("coredump: too small (%llu bytes)\n", total);
         return 1;
@@ -106,13 +97,11 @@ int main(int argc, char **argv)
         printf("coredump: bad phoff/phentsize/phnum\n");
         return 1;
     }
-    /* Phdr[0]:PT_NOTE(4),p_offset=120=单 PT_NOTE 固定形 */
     if (rd32(buf + 64) != 4 || rd64(buf + 64 + 8) != 64 + 56) {
         printf("coredump: phdr[0] not PT_NOTE@120\n");
         return 1;
     }
 
-    /* note 走查(namesz/descsz/type+name+desc;name 4 对齐) */
     {
         unsigned int pos = 64 + 56;
         unsigned int end = (unsigned int)total;

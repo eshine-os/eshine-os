@@ -1,20 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/*
- * eshine_log_core.c — eshine 统一日志核心(双树共享,方案 A)
- *
- * formatter + registry(linker section)+ ring + ratelimit + panic。
- * 各侧经弱符号钩子接入(log_clock_us/log_emit_str/
- * log_emit_panic_char/log_ring_store/log_halt;log_vsnprintf 用本核
- * 自带最小实现——两侧本无 snprintf 面)。不依赖 libc:纯内建类型+
- * __builtin_va_list;bare-metal 可用;-mgeneral-regs-only 无浮点。
- * 自实现日志核心(EL2 与 RTOS 双编共享)。
- */
 #include "eshine_log.h"
 
-/* ============================================================
- * 弱默认后端(各侧覆盖;emit_str 默认=逐字符)
- * ============================================================ */
 __attribute__((weak)) unsigned long long log_clock_us(void) { return 0; }
 __attribute__((weak)) void log_emit_char(char c) { (void)c; }
 __attribute__((weak)) void log_emit_str(const char *s, unsigned int len)
@@ -29,16 +16,10 @@ __attribute__((weak)) void log_emit_str(const char *s, unsigned int len)
 __attribute__((weak)) void log_emit_panic_char(char c) { log_emit_char(c); }
 __attribute__((weak)) void log_halt(void) { for (;;) __asm__ volatile("wfi"); }
 
-/* 未注册 TU 兜底模块 */
 eshine_log_module_t eshine_log_default_mod = {
     .name = "default", .level = ES_LOG_LEVEL_DEFAULT,
 };
 
-/* ============================================================
- * registry:遍历 linker section "eshine_log_mods"
- * (GNU ld 对合法 C 标识符 section 名自动给 __start_/__stop_;
- *  两侧 linker.ld 均 KEEP;weak 兼容未加段的环境)
- * ============================================================ */
 __attribute__((weak)) extern eshine_log_module_t __start_eshine_log_mods[];
 __attribute__((weak)) extern eshine_log_module_t __stop_eshine_log_mods[];
 
@@ -79,9 +60,6 @@ void log_list_modules(log_module_cb_t cb, void *u)
             cb(m->name, m->level, u);
 }
 
-/* ============================================================
- * 运行时控制 + 级别串
- * ============================================================ */
 static unsigned char g_global_level = ES_LOG_LEVEL_DEFAULT;
 
 void log_set_global_level(eshine_log_level_t lvl) { g_global_level = (unsigned char)lvl; }
@@ -99,13 +77,6 @@ const char *eshine_log_level_str(eshine_log_level_t lvl)
     }
 }
 
-/* ============================================================
- * 最小 vsnprintf(契约格式化面;两侧本无 snprintf 面)
- *
- * 支持:%d %i %u %x %X %p %s %c %%;长度修饰 l/ll/z(按 long long
- * 处理);不支持宽度/精度/标志(house 手搓最小面;未识 spec 原样
- * 输出 '%' 与字符)。返回写入字节数(不含 NUL),恒 NUL 结。
- * ============================================================ */
 static int put_str(char *p, unsigned int *off, unsigned int sz, const char *s)
 {
     while (s && *s && *off + 1 < sz)
@@ -149,7 +120,6 @@ __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
         if (*fmt != '%') { buf[off++] = *fmt++; continue; }
         fmt++;
         if (*fmt == '%') { buf[off++] = *fmt++; continue; }
-        /* 长度修饰:l/ll/z 皆按 long long 收纳(arm64 lp64 一致) */
         int lcount = 0;
         while (*fmt == 'l' || *fmt == 'z') {
             if (*fmt == 'l') lcount++;
@@ -191,7 +161,7 @@ __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
             break;
         case 0:
             continue;
-        default:                       /* 未识 spec:原样两字符 */
+        default:
             put_ch(buf, &off, sz, '%');
             put_ch(buf, &off, sz, *fmt++);
             break;
@@ -201,10 +171,6 @@ __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
     return (int)off;
 }
 
-/* ============================================================
- * 行组装:[HH:MM:SS.mmm,uuu] <lvl> mod     : msg
- * (ring 与 UART 同一 plain 行;颜色面 v0 不落,记档非目标)
- * ============================================================ */
 #define ES_LINE_MAX 256
 #define ES_MOD_W    8
 
@@ -244,15 +210,11 @@ static int fmt_mod(char *buf, unsigned int sz, const char *name)
     return (int)o;
 }
 
-/* ============================================================
- * in-core ring(32KiB 字节环覆盖最旧;raw=无锁,后端 override
- * log_ring_store 在锁窗内调它)
- * ============================================================ */
 #define ES_RING_SIZE (32 * 1024)
 static char         g_ring[ES_RING_SIZE];
 static unsigned int g_ring_head;
 static unsigned int g_ring_len;
-static unsigned int g_ring_total;   /* 单调写入总量(站50 收割游标基准) */
+static unsigned int g_ring_total;
 
 void eshine_log_ring_raw(const char *buf, unsigned int len)
 {
@@ -288,10 +250,6 @@ void log_dump_ring(void (*emit)(char))
         emit(g_ring[(start + i) % ES_RING_SIZE]);
 }
 
-/* ---- 站50:增量收割(锁窗内读,与存环同锁保一致) ----
- * 绝对索引模型:total=单调写入量;stored=min(total,SIZE);最旧存字节
- * 绝对位=oldest=total-stored(回绕后恒=total-SIZE,物理位=head);
- * 游标<oldest=历史已被覆写,重锚最旧续收(收割滞后世代的诚实脸)。 */
 __attribute__((weak)) void log_ring_lock(void) { }
 __attribute__((weak)) void log_ring_unlock(void) { }
 
@@ -305,22 +263,18 @@ unsigned int eshine_log_ring_delta(char *dst, unsigned int dstsz,
     if (!dst || !dstsz || !cursor)
         return 0;
     if (*cursor < oldest)
-        *cursor = oldest;                 /* 历史已失:重锚 */
+        *cursor = oldest;
     if (*cursor > total)
-        *cursor = total;                   /* 未来游标:夹回 */
+        *cursor = total;
     avail = total - *cursor;
     n = avail < dstsz ? avail : dstsz;
-    /* head = total mod SIZE 恒成立(逐字节同进),环=线性流取模:
-     * phys(K) = K % SIZE,无需存区偏移换算(首版 off 换算=错位雷) */
+    /* The byte count wraps at the same ring offset as the write head. */
     for (i = 0; i < n; i++)
         dst[i] = g_ring[(*cursor + i) % ES_RING_SIZE];
     *cursor += n;
     return n;
 }
 
-/* ============================================================
- * 发射
- * ============================================================ */
 void eshine_log_vemit(eshine_log_module_t *mod, eshine_log_level_t lvl,
                       const char *file, int line, const char *func,
                       const char *fmt, __builtin_va_list ap)
@@ -333,10 +287,8 @@ void eshine_log_vemit(eshine_log_module_t *mod, eshine_log_level_t lvl,
 
     if (!mod)
         mod = &eshine_log_default_mod;
-    /* 二次过滤(宏已查一次;兜底 compat/直调路径) */
     if (mod->level < (unsigned char)lvl && g_global_level < (unsigned char)lvl)
         return;
-    /* file/line/func v0 不入行(ABI 保位,首消费者召唤再落) */
     (void)file; (void)line; (void)func;
 
     ts = log_clock_us();
@@ -382,9 +334,6 @@ void eshine_log_emit(eshine_log_module_t *mod, eshine_log_level_t lvl,
     __builtin_va_end(ap);
 }
 
-/* ============================================================
- * 限流
- * ============================================================ */
 int eshine_log_ratelimit(eshine_log_ratelimit_t *rl,
                          unsigned int interval_us, unsigned int burst)
 {
@@ -407,9 +356,6 @@ int eshine_log_ratelimit(eshine_log_ratelimit_t *rl,
     return 0;
 }
 
-/* ============================================================
- * panic 通道(无锁后端;banner+ring dump+halt)
- * ============================================================ */
 static void panic_str(const char *s)
 {
     while (s && *s)

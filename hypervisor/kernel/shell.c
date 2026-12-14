@@ -171,7 +171,6 @@ static void cmd_vmstat(void)
     console_puts("\n");
 }
 
-/* 单数字 id 解析("0"/"1");其余拒绝 */
 static u32 parse_id(const char *s, bool *ok)
 {
     if (s[0] >= '0' && s[0] <= '9' && s[1] == '\0') {
@@ -182,15 +181,12 @@ static u32 parse_id(const char *s, bool *ok)
     return 0;
 }
 
-/* 站26:console 切换公共体——vmconsole 命令与 Ctrl-^ 快捷键共用
- * 同一函数=零行为差异(状态门/owner 落位/唤醒/消息/冲刷次序全同;
- * 被拒不夺台=当前 owner 原位)。 */
 static void console_to_host(void)
 {
     if (sched_console_owner) {
         struct eshine_vm *vm = vm_of_vcpu(sched_console_owner);
 
-        vm->vu.flush_at = 0;        /* 站23C:即冲口同步熄武装(评审 c) */
+        vm->vu.flush_at = 0;
         vuart_tx_flush(&vm->vu, (u32)vm->vmid);
     }
     sched_console_owner = NULL;
@@ -201,42 +197,26 @@ static void console_to_vm(u32 id)
 {
     struct eshine_vm *vm = vm_of_vcpu(vm_vcpu(id));
 
-    /* 状态门(第六站 bug 修复):只有 RUNNING 的 VM 消费输入,
-     * owner 指给非 RUNNING 的 VM = 所有输入入环无人读,且
-     * vmconsole host 自救同样被路由——终端永久锁死。默认拒绝,
-     * 宿主命令面永远可用(vmconsole host 无条件)。 */
     if (vm->state != VM_RUNNING) {
         console_puts("vm");
         util_putdec(id);
         console_puts(": denied: not running (vmrun first)\n");
         return;
     }
-    /* 新 owner 若在 WAIT 即唤醒(RX 等待者输入已可入环;
-     * TIMER 等待者醒后自查 wake_count,空转一轮无害)。 */
     sched_console_owner = vm_vcpu(id);
     if (sched_console_owner->wait_state == 1UL)
         sched_console_owner->wait_state = 0UL;
     console_puts("console -> vm\n");
-    /* 站20:半行冲刷移到 owner 落位与切换消息之后——旧序
-     * (先冲再切)下,三核并发里新 owner 的在途半行会被
-     * "console -> vm" 消息从中间劈开(busybox 提示符
-     * "~ # " 无换行,恰跨切换即碎,门禁 [62] 锚实测)。
-     * 新序:消息先行,半行整体随冲刷(或首笔 fg 直写)在后
-     * 面世,字节序恒完整。 */
-    vm->vu.flush_at = 0;            /* 站23C:即冲口同步熄武装(评审 c) */
+    /* Publish the new console owner before flushing buffered output. */
+    vm->vu.flush_at = 0;
     vuart_tx_flush(&vm->vu, id);
 }
 
-/* 站26:控制台快捷键前缀态——Ctrl-^(0x1e)+ 0|1|2(切 vm)/h(回
- * 宿主);双击=字面 0x1e 递当前 owner。选型见站 spec:0x1d 逃生
- * 契约不动,0x1c 是 SIGQUIT 不可偷,0x1e 与 0x1d 字节相邻且无
- * TTY 信号绑定(Linux tty/readline/vi 全不用,vm0 壳 0x20-0x7e
- * 过滤器零成本),前缀键有 QEMU Ctrl-A/tmux/screen 先例。
- * 语义(QEMU 同律):未绑定键=前缀取消、本键照常处理(误触零
- * 损坏);0x1d 逃生优先级恒高(前缀态随夺回清零)。 */
 static char vmkey_pending;
 
-/* Parse one complete unsigned argument, leaving the cursor at its delimiter. */
+/*
+ * Parse one complete unsigned argument, leaving the cursor at its delimiter.
+ */
 static bool parse_uint(const char **cursor, unsigned base, u64 *result)
 {
     const char *p = *cursor;
@@ -263,8 +243,10 @@ static bool parse_uint(const char **cursor, unsigned base, u64 *result)
     return true;
 }
 
-/* Treat pasted nonbreaking and full-width spaces as token separators.
- * Normalize in place so existing argument handlers can scan ASCII spaces. */
+/*
+ * Treat pasted nonbreaking and full-width spaces as token separators.
+ * Normalize in place so existing argument handlers can scan ASCII spaces.
+ */
 static bool normalize_separator(char *p)
 {
     if (*p == '\t')
@@ -364,7 +346,7 @@ static void dispatch(char *line)
         u32 id = parse_id(args, &ok);
 
         if (ok)
-            vm_start(id);               /* 异步:置 RUNNING 立即回,泵接管 */
+            vm_start(id);
         else
             console_puts("usage: vmrun <id>\n");
     } else if (strncmp(line, "vmconsole", 64) == 0) {
@@ -375,15 +357,13 @@ static void dispatch(char *line)
             u32 id = parse_id(args, &ok);
 
             if (ok && id < ESHINE_MAX_VMS)
-                console_to_vm(id);      /* 站26:公共体(快捷键同源) */
+                console_to_vm(id);
             else
                 console_puts("usage: vmconsole <id|host>\n");
         }
     } else if (strncmp(line, "vmstat", 64) == 0) {
         cmd_vmstat();
     } else if (strncmp(line, "xvmacl", 6) == 0 && line[6] == '\0') {
-        /* 站54:xvmacl <id> <on|off>——safeshm 窗 fail-closed 门
-         * (parse_id 只吃单字符;自解析 id+词) */
         const char *p = args;
         u32 id;
         int on = -1;
@@ -417,7 +397,7 @@ static void dispatch(char *line)
             console_puts(on ? "vmnet: private link enabled\n" :
                               "vmnet: private link disabled\n");
     } else if (strncmp(line, "vmdbg", 64) == 0) {
-        vm_dbg_dump();                /* 站53:per-VM mdscr 槽倾倒 */
+        vm_dbg_dump();
     } else if (strncmp(line, "el2mmu", 64) == 0) {
         el2_mmu_dump();
     } else if (strncmp(line, "board", 64) == 0) {
@@ -485,10 +465,6 @@ static void dispatch(char *line)
     }
 }
 
-/* 泵主循环:shell 即最高优先级任务——owner=host 时有输入则处理(命令=
- * 原子段,泵停摆),无输入则泵一轮(每个就绪 VM 一个量子);owner=guest
- * 时宿主恒排空 RX 入 owner 的 vuart 环(shell 即仲裁者,第六站)。命令
- * 之间的输入响应性=泵的量子粒度。 */
 void shell_run(void)
 {
     u32 idx = 0;
@@ -497,21 +473,15 @@ void shell_run(void)
     console_puts("Commands: help (list)  vmls (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
-        int ch = uart_getc_poll();     /* 恒排空:按 owner 路由,不再门控 */
+        int ch = uart_getc_poll();
 
         if (ch >= 0) {
             char c = (char)ch;
 
-            /* 站十五:逃生字符 0x1d(Ctrl-])= 宿主夺回路由(垫 Xen/ssh
-             * 惯例)。owner 改显式接管后(泵撤 TIMER 自动归还),被
-             * 占控台的唯一解:裸机客有 host(HVC#4)自报归还,真 Linux
-             * 没有——没有它,壳用户永远进不去(owner 总被 tick 睡眠
-             * 收走);有了它,卡死的 owned 客也夺不宿主的面。
-             * 站26:逃生优先级恒高于快捷键前缀态(前缀态随夺回清零)。 */
             if (sched_console_owner && c == 0x1d) {
                 struct eshine_vm *vm = vm_of_vcpu(sched_console_owner);
 
-                vm->vu.flush_at = 0;    /* 站23C:即冲口同步熄武装(评审 c) */
+                vm->vu.flush_at = 0;
                 vuart_tx_flush(&vm->vu, (u32)vm->vmid);
                 sched_console_owner = NULL;
                 console_puts("console -> host (escape)\n");
@@ -519,12 +489,6 @@ void shell_run(void)
                 vmkey_pending = 0;
                 continue;
             }
-            /* 站26:控制台快捷键前缀机(语义 QEMU Ctrl-A 同律)——
-             * pending:0|1|2 切 vm,h 回宿主;其余一律清 pending 后
-             * fall-through 本键照常处理(未绑定=取消;双击 0x1e=
-             * 字面,落回下方 owner 推环路径,复用站 24 推环唤醒
-             * 不变量全路径零复制;owner 缺席时字面无处递,按未绑定
-             * 同律进宿主行编辑——误触零损坏,不吞字节)。 */
             if (vmkey_pending) {
                 vmkey_pending = 0;
                 if (c >= '0' && c < (char)('0' + ESHINE_MAX_VMS)) {
@@ -533,10 +497,6 @@ void shell_run(void)
                 }
                 if (c == 'h') {
                     console_to_host();
-                    /* 站26 补:与逃生路同律,回宿主即印提示符
-                     *(用户巡壳实测报告"最后界面卡住"——逃生/h 两路
-                     * 无提示符的静止屏是卡死观感的主因之一;命令路径
-                     * 的提示符由 dispatch 流程补,勿入公共函数免双印) */
                     console_puts(SHELL_PROMPT);
                     continue;
                 }
@@ -548,22 +508,11 @@ void shell_run(void)
                 struct vcpu *v = sched_console_owner;
                 struct eshine_vm *vm = vm_of_vcpu(v);
 
-                /* 前台 guest 的输入入其 vuart 环(RIS 置位);RXIM 使能
-                 * 时泵入口见 irq_ready 即注 LR1,无需显式标志。
-                 * 站24B:输入⇒runnable 不变量——唤醒去 reason 门
-                 * (旧门只认 WAIT_RX;真 Linux 恒 vtimer armed,泊
-                 * 位分类恒 TIMER,输入只能等客自家 vtimer=深睡秒级
-                 * ~永不,[41]/[76] 输入蒸发家族+用户卡顿座报告定
-                 * 谳)。WFI "pending 即醒"语义补全:环有数据即有
-                 * 活,TIMER 泊亦醒,醒后泵入口注入 LR1 消费。 */
                 vuart_rx_push(&vm->vu, c);
-                /* 评审 Dekker 补:环写(锁内,release 出锁)与
-                 * 停泊侧 wait_state 写皆普通存取——对侧载可先行满足
-                 * 读到旧值=双侧皆漏(推环读得"未泊"不醒+泊位侧读
-                 * 得"环空"不返 runnable,同拍即丢唤醒)。两侧各补
-                 * dmb ish:存后读前立障,至少一侧必见对侧写。
-                 * push 侧锁内 release 只序本侧先前访存,不序本侧
-                 * 后续的 wait_state 读——独立补障,勿倚锁。 */
+                /*
+                 * Pair with the barrier in vm.c so either the producer sees
+                 * the waiter or the waiter sees the queued byte.
+                 */
                 __asm__ volatile("dmb ish");
                 if (v->wait_state == 1UL)
                     v->wait_state = 0UL;
@@ -576,7 +525,7 @@ void shell_run(void)
                     trail_add(9, rpr, (ctl << 32) | (pmr << 16) | v->wait_reason);
                 }
                 if (vm->vmid == 2)
-                    sched_poke_cpu1();  /* 站十八D:RX 直通 CPU1 专泵 */
+                    sched_poke_cpu1();
                 continue;
             }
             if (c == '\r' || c == '\n') {

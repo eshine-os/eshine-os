@@ -2,21 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站二十八:EL0 用户壳。整目标文件经 linker .user 段落用户窗
- * (0x40200000+,两区式 stage-1 的 EL0+EL1 面)——本文件不得引用
- * 任何内核体(rt_puts/uart/demo 体全在内核段,引用即 EL0 取指/
- * 访存缺页→诚实终态面):
- *   - I/O 全走 syscall:输出=sys_write(ES_NR_write),输入=
- *     sys_read(ES_NR_read,阻塞取 1 字节,内核侧复用站 17
- *     rt_block_rx 的 DAIF 窗+RT_RX_BIT 机器=站 24 输入⇒runnable
- *     不变量在新链原样成立);
- *   - yield/host/exit 走 sys_hvc(hypercall 通道同
- *     位:用户态 HVC 不可达,内核代理);
- *   - 其余命令走 sys_demo 蹦床(内核语境跑既有体,80 门判据
- *     逐字节不变;30+ 各面 syscall 化后逐批迁本侧);
- *   - echo/utest 本侧直跑(纯用户代码)。
- * 原始 rt_shell.c 的命令面与输出串逐字保留;ps/selftest/stackcheck
- * 等体移 rt_syscall.c(内核镜像蹦床)。 */
+/* The linker places this translation unit in the EL0 image. */
 
 #define RT_BUF_MAX 96
 #define UX_PROT_READ  1
@@ -45,13 +31,6 @@ static int starts(const char *s, const char *pfx)
     return 1;
 }
 
-/* ---- syscall 薄壳(号 x8/参 x0-x5/返 x0,负 errno) ----
- * clobber 契约:内核侧分发是 C 调用链,合法踩遍 x0-x18
- * (caller-saved;x19-x30 由内核帧契约保存,x9-x11 另经蹦床
- * 回填保真)。wrapper 若只声明 x0/x1/x8,GCC 会把活值寄放
- * x12-x18 横跨 svc——站28 冒烟定谳:idx 野值(strb 落内核区
- * →EL0 权限故障→诚实收尸,确定性复现)。故 x3-x18 全列入
- * clobber,杜绝假存活。 */
 #define ES_CLOBBERS "x3", "x4", "x5", "x6", "x7", "x9", "x10", \
                     "x11", "x12", "x13", "x14", "x15", "x16",   \
                     "x17", "x18", "memory"
@@ -96,8 +75,6 @@ static long sys3(long nr, long a, long b, long c)
     return x0;
 }
 
-/* 站32:四参裹(futex 的 uaddr/op/val/timeout;x3 入参同 sys6
- * 纪律:入参不得再列 clobber,剩余 caller-saved x4-x18 照列) */
 static long sys4(long nr, long a, long b, long c, long d)
 {
     register long x0 __asm__("x0") = a;
@@ -114,8 +91,6 @@ static long sys4(long nr, long a, long b, long c, long d)
     return x0;
 }
 
-/* 站30:六参裹(make send 的 coid/sbuf/slen/rbuf/rlen/timeout 恰满
- * x0-x5——站 28 ABI 的六参上限,IPC 面即其首个满额用户) */
 static long sys6(long nr, long a, long b, long c, long d, long e, long f)
 {
     register long x0 __asm__("x0") = a;
@@ -126,8 +101,6 @@ static long sys6(long nr, long a, long b, long c, long d, long e, long f)
     register long x5 __asm__("x5") = f;
     register long x8 __asm__("x8") = nr;
 
-    /* x3-x5 已是入参,不得再列 clobber(与入参冲突,gcc 报错);
-     * 六参满额后剩余 caller-saved = x6-x18 照列 */
     __asm__ volatile("svc #0" : "+r"(x0)
                      : "r"(x1), "r"(x2), "r"(x3), "r"(x4),
                        "r"(x5), "r"(x8)
@@ -137,7 +110,6 @@ static long sys6(long nr, long a, long b, long c, long d, long e, long f)
     return x0;
 }
 
-/* x9-x11 caller-saved:ABI 约定跨调用不保(帧契约见 vec.S 注) */
 static void sys_puts(const char *s)
 {
     unsigned long n = 0;
@@ -161,10 +133,9 @@ static void sys_put_dec(u64 v)
     for (j = i; digits[j] && n < sizeof(digits) - 1; j++)
         digits[n++] = digits[j];
     digits[n] = '\0';
-    sys_puts(digits + i);           /* 就地起:digits+i 处已组好串 */
+    sys_puts(digits + i);
 }
 
-/* 站64 上移:hex 两位定宽(gcore 转储面与站40 rngdemo 同吃) */
 static const char hexdig[] = "0123456789abcdef";
 
 static void put_hex2(u8 v)
@@ -176,22 +147,14 @@ static void put_hex2(u8 v)
     sys3(ES_NR_write, 1, (long)c, 2);
 }
 
-/* ---- utest:EL0 syscall 面一门全验 ---- */
-
 static void cmd_utest(void)
 {
     long pid, ni, r;
     struct rt_sysinfo si;
     int ok = 1;
 
-    /* EL0 自证改道(站28 收口定谳):首版 mrs CurrentEL 在 EL0 落
-     * UNDEF(EC 0;ARMv8 ID 类寄存器 EL1+ 方可读,a57 诚实行刑,
-     * EL0 fault far=0 现场实证)——EL0 存在性证词改由 syscall 面
-     * 本身出:SVC 仅 EL0 有正当通道(EL1 的 0x15 走 rt_sync 未知
-     * EC 停车面),getpid>0/NI -ENOSYS/sysinfo 回填三判据在此面
-     * 即自证。 */
     pid = sys1(ES_NR_getpid, 0);
-    ni = sys0(650);                 /* 未注册号:ni 面期望 -ENOSYS */
+    ni = sys0(650);
     r = sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
     if (pid <= 0 || ni != -ES_ENOSYS || r != 0 ||
         si.tick == 0 || si.ver[0] == '\0')
@@ -199,7 +162,7 @@ static void cmd_utest(void)
     sys_puts("utest: pid=");
     sys_put_dec((u64)pid);
     sys_puts(" ni=");
-    sys_put_dec((u64)(-ni));         /* 38=|ENOSYS|,展示值 */
+    sys_put_dec((u64)(-ni));
     sys_puts(" tick=");
     sys_put_dec(si.tick);
     sys_puts(" ver=");
@@ -211,15 +174,13 @@ static void cmd_utest(void)
         sys_puts("EL0 syscall FAIL\n");
 }
 
-/* ---- 站29:进程三 demo(fork/mmap/exec) ---- */
-
 static void cmd_forkdemo(void)
 {
     long r = sys0(ES_NR_fork);
 
-    if (r == (long)RT_FORK_MAGIC) {        /* fork 子进程分支 */
+    if (r == (long)RT_FORK_MAGIC) {
         sys_puts("fork: child alive\n");
-        sys1(ES_NR_exit, 42);              /* 进程退场,noreturn */
+        sys1(ES_NR_exit, 42);
     }
     if (r < 0) {
         sys_puts("forkdemo: fork failed\n");
@@ -246,7 +207,7 @@ static void cmd_mmapdemo(void)
         sys_puts("mmapdemo: mmap failed\n");
         return;
     }
-    p = (volatile u64 *)va;               /* 首写=缺页零填自证 */
+    p = (volatile u64 *)va;
     *p = 0x5A5A1234ULL;
     if (*p == 0x5A5A1234ULL)
         sys_puts("mmap: lazy zero+rw ok\n");
@@ -256,8 +217,10 @@ static void cmd_mmapdemo(void)
     sys_puts("mmapdemo: unmapped\n");
 }
 
-/* Prove that the generated RET works on RX before testing either fault.
- * mprotect(RX) also performs the D/I cache synchronization in EL1. */
+/*
+ * Prove that the generated RET works on RX before testing either fault.
+ * mprotect(RX) also performs the D/I cache synchronization in EL1.
+ */
 static void secprobe_fault(int write_rx)
 {
     const long rw = UX_PROT_READ | UX_PROT_WRITE;
@@ -272,7 +235,7 @@ static void secprobe_fault(int write_rx)
 
         if (va <= 0)
             goto failed;
-        *(volatile u32 *)va = 0xd65f03c0u; /* ret */
+        *(volatile u32 *)va = 0xd65f03c0u;
         if (sys3(UX_NR_MPROTECT, va, 4096, rx) ||
             sys3(ES_NR_demo, RT_U_SECPROBE, va, rx))
             goto failed;
@@ -354,8 +317,6 @@ static void cmd_secprobe(void)
     secprobe_fault(0);
 }
 
-/* exec 二相演示体:帧改写后的新入口(x0=arg 落点自证);不经
- * return——x30 语义已随帧改写退役,演毕 exec 回壳任务续行。 */
 static void exe_phase2(void *arg)
 {
     sys_puts("exec: phase2 entered arg=");
@@ -371,10 +332,8 @@ static void cmd_exedemo(void)
 
     sys3(ES_NR_exec_setup, (u64)exe_phase2,
          (u64)&anchor - 256, 0x2A);
-    sys_puts("exec: NOT REACHED\n");     /* 帧已改写,此行不达 */
+    sys_puts("exec: NOT REACHED\n");
 }
-
-/* ---- 站30:IPC 客户端三命令(壳=用户态客户端,微内核形状本尊) ---- */
 
 static long ipc_open_wait(const char *path)
 {
@@ -396,7 +355,7 @@ static void cmd_ipcdemo(void)
     long coid, v = 41, rv = 0, r;
     u64 t0, t1;
 
-    sys2(ES_NR_demo, RT_U_IPCDEMO, 0);        /* spawn 服务器+干扰 */
+    sys2(ES_NR_demo, RT_U_IPCDEMO, 0);
     coid = ipc_open_wait("/ipc/demo");
     if (coid <= 0) {
         sys_puts("ipcdemo: server not found\n");
@@ -404,8 +363,6 @@ static void cmd_ipcdemo(void)
     }
     sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
     t0 = si.tick;
-    /* 三段语义:返回值=REPLY status(0),回执数据落 rv——两者分家
-     * (曾共用一变量,内核回写 rv 后又被返回值覆写,reply 0 定谳) */
     r = sys6(ES_NR_msg_send, coid, (long)&v, sizeof(v),
              (long)&rv, sizeof(rv), 100);
     sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
@@ -429,7 +386,7 @@ static void cmd_pulsedemo(void)
     long coid;
     int i;
 
-    sys2(ES_NR_demo, RT_U_PULSEDEMO, 0);     /* spawn 脉冲服务器 */
+    sys2(ES_NR_demo, RT_U_PULSEDEMO, 0);
     coid = ipc_open_wait("/ipc/pulse");
     if (coid <= 0) {
         sys_puts("pulsedemo: server not found\n");
@@ -438,7 +395,7 @@ static void cmd_pulsedemo(void)
     for (i = 0; i < 5; i++)
         sys3(ES_NR_msg_pulse, coid, i, (long)i * 10);
     sys_puts("pulsedemo: fired 5\n");
-    sys2(ES_NR_demo, RT_U_SLEEP, 1);        /* 让服务器排空+自报 */
+    sys2(ES_NR_demo, RT_U_SLEEP, 1);
     sys1(ES_NR_conn_detach, coid);
 }
 
@@ -446,28 +403,24 @@ static void cmd_abortdemo(void)
 {
     long coid, r = 0, v = 1;
 
-    sys2(ES_NR_demo, RT_U_ABORTDEMO, 0);     /* spawn 占住服务器 */
+    sys2(ES_NR_demo, RT_U_ABORTDEMO, 0);
     coid = ipc_open_wait("/ipc/abort");
     if (coid <= 0) {
         sys_puts("abortdemo: server not found\n");
         return;
     }
     r = sys6(ES_NR_msg_send, coid, (long)&v, sizeof(v),
-             (long)&r, sizeof(r), 30);        /* 30 拍无回执=超时面 */
+             (long)&r, sizeof(r), 30);
     if (r == -110)
         sys_puts("abortdemo: send timed out (-110)\n");
     else
         sys_puts("abortdemo: unexpected reply\n");
-    sys2(ES_NR_demo, RT_U_SLEEP, 1);        /* 服务器收 UNBLOCK 自报 */
+    sys2(ES_NR_demo, RT_U_SLEEP, 1);
     sys1(ES_NR_conn_detach, coid);
 }
 
-/* ---- 命令面(输出串与原壳逐字一致——门禁判据锚) ---- */
-
-/* ---- 站32:signal+futex 客户端 ---- */
-
-static u32 fx_word = 1;     /* futex 键字(.user 数据,fork 时随页拷) */
-static struct { long sec, nsec; } fx_ts;   /* 站35 契约:timespec 面 */
+static u32 fx_word = 1;
+static struct { long sec, nsec; } fx_ts;
 
 static void cmd_futexdemo(void)
 {
@@ -475,19 +428,16 @@ static void cmd_futexdemo(void)
     long r;
     u64 t0, t1;
 
-    /* 站35:mismatch 面(NULL=无限等,值错入口即 -EAGAIN 不涉窗) */
     r = sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 2, 0);
     sys_puts(r == -11 ? "futexdemo: mismatch -> -EAGAIN ok\n"
                       : "futexdemo: mismatch FAIL\n");
     r = sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAKE, 1, 0);
     sys_puts(r == 0 ? "futexdemo: wake no-waiters -> 0 ok\n"
                     : "futexdemo: wake FAIL\n");
-    /* 真实等待->唤醒对:扑克代演同址空间第二执行流(真 threads=
-     * 站 33+);扑克只做队列唤醒,不碰用户字 */
     sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
     t0 = si.tick;
     sys3(ES_NR_demo, RT_U_FUPOKE, (long)&fx_word, 30);
-    r = sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 1, 0); /* NULL=无限 */
+    r = sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 1, 0);
     sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
     t1 = si.tick;
     if (r == 0) {
@@ -497,7 +447,6 @@ static void cmd_futexdemo(void)
     } else {
         sys_puts("futexdemo: poke pair FAIL\n");
     }
-    /* 超时真阻塞:无人唤醒,600ms(timespec)到点=60 拍 */
     fx_ts.sec = 0;
     fx_ts.nsec = 600000000L;
     sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
@@ -514,45 +463,28 @@ static void cmd_futexdemo(void)
     }
 }
 
-/* handler:在子进程自身用户上下文执行(投递帧手术),末尾显式
- * rt_sigreturn——svc 不归:内核整帧回拷,eret 直落回打断点。 */
-static u32 sig_word;   /* 站44:文件域上提(handler 要戳;子承
-                          * .user 页拷同 VA,eager fork 律) */
+static u32 sig_word;
 
 static void sig_handler(long sig)
 {
     sys_puts("sig: handler ran sig=");
     sys_put_dec((u64)sig);
     sys_puts("\n");
-    sig_word = 1;   /* 站44:重启判据装置——handler 内戳字,重启再入
-                     * 入口值校验 *w!=expect -> -EAGAIN;一判决两事:
-                     * elr 没回拨=执行 svc 后指令错窗垃圾,x0 没保
-                     * 入参=拿 -512 当 uaddr 野访 panic */
+    sig_word = 1;
     sys0(ES_NR_rt_sigreturn);
 }
 
 static void cmd_sigdemo(void)
 {
     long pid, r, st = 0;
-    /* 站35 契约垫背:x3=timespec 指针(旧 400=ticks 字面在新契约下
-     * 被当指针解,access_ok 拒->-EFAULT,-EINTR 脸必破)。10s/1s
-     * 父 kill 十倍余;fork 前置值,子承 .user 页拷同 VA。 */
     static struct { long sec, nsec; } sig_ts;
 
     sys2(ES_NR_rt_sigaction, 10, (long)sig_handler);
     sig_ts.sec = 10;
     sig_ts.nsec = 0;
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {   /* fork 子进程分支(站 29
-                                         * 契约:子返魔数非 0——首版
-                                         * 写 pid==0 子落穿父路径,
-                                         * 魔数当 pid 永挂,冒烟定谳) */
-        /* 子:handler 已继承(eager 拷贝同 VA,地址语义红利);
-         * 挂 futex 静候父信号——站44 判据面:打断不返 EINTR,
-         * handler 戳字+重启再入 -> 入口值校验 -EAGAIN(10s ts
-         * 仅兜底:重启破时旧脸 r=-4 落 FAIL 行,不悬死) */
+    if (pid == (long)RT_FORK_MAGIC) {
         r = sys4(ES_NR_futex, (long)&sig_word, RT_FUTEX_WAIT, 0, (long)&sig_ts);
-        /* 取证:数值面先于三元(r 似被搅,字面非本函数任一支) */
         if (r < 0) {
             sys_puts("sig: futex r=-");
             sys_put_dec((u64)(-r));
@@ -567,17 +499,13 @@ static void cmd_sigdemo(void)
         sys1(ES_NR_exit, 7);
     }
     sys_puts("sigdemo: child waiting\n");
-    sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);      /* 1s:子先挂上 */
+    sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
     sys2(ES_NR_kill, pid, 10);
     pid = sys3(ES_NR_wait4, pid, (long)&st, 0);
     sys_puts(st == 7 ? "sigdemo: reaped code=7 ok\n"
                      : "sigdemo: reap FAIL\n");
 }
 
-/* ---- 站36:shm+xspace 客户端——共享段四面+固定窗+fork 共享律。
- * shmdemo:fork 共享判别器(子写同 VA,父读回=eager 拷会把子
- * 写私有化,父读 0=FAIL);msgsegdemo:共享窗单拷贝面(1KB 载荷
- * 走共享窗=一拷,脉冲 8B 只带段引用,父 attach 后原地零拷读)。 */
 static void cmd_shmdemo(void)
 {
     long seg, va, pid, r;
@@ -596,9 +524,9 @@ static void cmd_shmdemo(void)
     }
     sys_puts("shmdemo: va=0x41000000\n");
     w = (volatile u64 *)(unsigned long)va;
-    w[0] = 0xABCDEF01UL;                    /* 父标记 */
+    w[0] = 0xABCDEF01UL;
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {       /* 子:继承 VMA 同 VA 写 */
+    if (pid == (long)RT_FORK_MAGIC) {
         w[1] = 0x12345678UL;
         sys1(ES_NR_exit, 0);
     }
@@ -636,9 +564,7 @@ static void cmd_msgsegdemo(void)
         return;
     }
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {       /* 子:自建段+写 1KB+
-                                             * 继承 coid 发 8B 脉冲
-                                             * 只带段引用(单拷窗) */
+    if (pid == (long)RT_FORK_MAGIC) {
         seg = sys1(ES_NR_shm_create, 0x400);
         if (seg <= 0)
             sys1(ES_NR_exit, 1);
@@ -657,16 +583,13 @@ static void cmd_msgsegdemo(void)
         return;
     }
     seg = (long)info.value;
-    va = sys2(ES_NR_shm_attach, seg, 0);    /* 按引用挂:跨进程同 VA */
+    va = sys2(ES_NR_shm_attach, seg, 0);
     w = (volatile u64 *)(unsigned long)va;
     for (i = 0; i < 256; i++)
         if (w[i] != 0x5AA50000UL + (u64)i)
             ok = 0;
     sys_puts(ok ? "msgseg: 1024B via window, wire=8B ok\n"
                 : "msgseg: pattern FAIL\n");
-    /* wait4 先于 detach/destroy:子退场走 fd-close 消息往返
-     * (慢于父验证路),未死即 destroy=refs 仍 1->-EBUSY 竞面
-     * (首轮冒烟实抓)。 */
     sys3(ES_NR_wait4, pid, (long)&st, 0);
     r = sys1(ES_NR_shm_detach, seg);
     if (r == 0)
@@ -678,14 +601,9 @@ static void cmd_msgsegdemo(void)
     sys1(ES_NR_ch_destroy, chid);
 }
 
-/* ---- 站38:signal 完整面客户端——sigqueue 携值+SA_RESTORER
- * 回栈+默认动作终止(POSIX 面)。 */
 static void sigq_restorer(void)
 {
-    sys0(ES_NR_rt_sigreturn);       /* restorer 契约:handler ret
-                                     * 落此(投递改写 x30),自调
-                                     * sigreturn;旧契约(handler 末尾
-                                     * 显式调)两立。 */
+    sys0(ES_NR_rt_sigreturn);
 }
 
 static void sigq_handler(long sig, long val)
@@ -697,7 +615,6 @@ static void sigq_handler(long sig, long val)
     sys_puts("\n");
 }
 
-/* ---- 站39:FS 深面客户端——ramfs 写时复制/枚举/块设备裸面 ---- */
 static void cmd_wrdemo(void)
 {
     long fd, n, r;
@@ -710,14 +627,14 @@ static void cmd_wrdemo(void)
     }
     r = sys3(ES_NR_fdwrite, fd, (long)"ESHINE39", 9);
     sys_puts(r == 9 ? "wrdemo: wrote 9 ok\n" : "wrdemo: write FAIL\n");
-    r = sys3(ES_NR_fdwrite, fd, (long)"-APPEND", 7);  /* 追加:长随位长 */
+    r = sys3(ES_NR_fdwrite, fd, (long)"-APPEND", 7);
     sys_puts(r == 7 ? "wrdemo: append 7 ok\n" : "wrdemo: append FAIL\n");
-    r = sys3(ES_NR_lseek, fd, 0, 0);                /* SEEK_SET 回卷 */
+    r = sys3(ES_NR_lseek, fd, 0, 0);
     n = sys3(ES_NR_fdread, fd, (long)buf, 64);
     buf[16] = '\0';
     sys_puts(n == 16 ? "wrdemo: read 'ESHINE39-APPEND' ok\n"
                      : "wrdemo: read FAIL\n");
-    r = sys3(ES_NR_lseek, fd, 0, 2);                /* SEEK_END */
+    r = sys3(ES_NR_lseek, fd, 0, 2);
     n = sys3(ES_NR_fdread, fd, (long)buf, 64);
     sys_puts(n == 0 ? "wrdemo: eof after END ok\n" : "wrdemo: eof FAIL\n");
     sys1(ES_NR_fdclose, fd);
@@ -748,7 +665,7 @@ static void cmd_lsdemo(void)
             sys_puts(" first=");
             sys_put_dec((u64)name[0]);
             sys_puts("\n");
-            break;                       /* 0=终;负=errno */
+            break;
         }
         cur = r;
         n++;
@@ -804,30 +721,25 @@ static void cmd_sigqdemo(void)
     sys4(ES_NR_rt_sigaction, 10, (long)sigq_handler,
          (long)sigq_restorer, 0);
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:睡中收信(handler+值)
-                                         * ->restorer->sigreturn->续跑;
-                                         * 再睡中收无 handler 的 12
-                                         * ->默认终止 128+12=140 */
+    if (pid == (long)RT_FORK_MAGIC) {
         sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
         sys_puts("sigq: resumed\n");
         sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
-        sys1(ES_NR_exit, 99);           /* 到不了(默认动作先终局) */
+        sys1(ES_NR_exit, 99);
     }
-    sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);  /* 让子先进睡窗 */
+    sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
     r = sys3(ES_NR_rt_sigqueueinfo, pid, 10, 0xBEEF);
     sys_puts(r == 0 ? "sigq: queued val=48879\n" : "sigq: queue FAIL\n");
     sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
-    r = sys2(ES_NR_kill, pid, 12);       /* 无 handler=默认终止脸 */
+    r = sys2(ES_NR_kill, pid, 12);
     sys3(ES_NR_wait4, pid, (long)&st, 0);
     sys_puts(st == 140 ? "sigq: default terminate 140 ok\n"
                        : "sigq: terminate FAIL\n");
-    r = sys2(ES_NR_rt_sigtimedwait, 10, 0);  /* 空轮询脸(v0 阻塞后弧) */
+    r = sys2(ES_NR_rt_sigtimedwait, 10, 0);
     sys_puts(r == -11 ? "sigq: empty poll -11 ok\n"
                       : "sigq: poll FAIL\n");
 }
 
-/* ---- 站37:IPC 扩展客户端——mqueue 优先级/pipe 字节流
- * /长消息+MsgRead 镜像。 */
 static void cmd_mqdemo(void)
 {
     long mqd, pid, r;
@@ -839,7 +751,7 @@ static void cmd_mqdemo(void)
         sys_puts("mqdemo: open FAIL\n");
         return;
     }
-    r = sys3(ES_NR_mq_receive, (long)&v, mqd, 0);   /* 空队 no-wait */
+    r = sys3(ES_NR_mq_receive, (long)&v, mqd, 0);
     sys_puts(r == -110 ? "mqdemo: empty no-wait -110 ok\n"
                        : "mqdemo: no-wait FAIL\n");
     pid = sys0(ES_NR_fork);
@@ -880,7 +792,7 @@ static void cmd_pipedemo(void)
     wfd = (r >> 16) & 0xFFFF;
     sys_puts("pipedemo: fds ok\n");
     pid = sys0(ES_NR_fork);
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:写 16B+双端关 */
+    if (pid == (long)RT_FORK_MAGIC) {
         r = sys3(ES_NR_fdwrite, wfd, (long)"through the pipe", 16);
         if (r != 16) {
             sys_puts("pipedemo: child write r=");
@@ -891,7 +803,7 @@ static void cmd_pipedemo(void)
         sys1(ES_NR_fdclose, rfd);
         sys1(ES_NR_exit, 0);
     }
-    sys1(ES_NR_fdclose, wfd);           /* 父关自持写端=EOF 可判 */
+    sys1(ES_NR_fdclose, wfd);
     sys3(ES_NR_wait4, pid, (long)&st, 0);
     n = sys3(ES_NR_fdread, rfd, (long)buf, 64);
     buf[16] = '\0';
@@ -911,7 +823,7 @@ static void cmd_longdemo(void)
 
     for (i = 0; i < 1024; i++)
         pat[i] = (char)(i & 0xFF);
-    sys2(ES_NR_demo, RT_U_LONGDEMO, 0);          /* spawn 服务器 */
+    sys2(ES_NR_demo, RT_U_LONGDEMO, 0);
     coid = ipc_open_wait("/ipc/long");
     if (coid <= 0) {
         sys_puts("longdemo: server not found\n");
@@ -922,13 +834,6 @@ static void cmd_longdemo(void)
                      : "longdemo: reply FAIL\n");
     sys1(ES_NR_conn_detach, coid);
 }
-
-/* ---- 站33:用户态 loader("loader 在用户态"架构;内核零镜像
- * 字节红线保全)——`run <path>`:fork->子全用户态装 ELF(fd=通道
- * 三元组读 ramfs)hint-mmap 段+拷->栈块(argc/argv/envp/auxv)
- * ->exec_setup 七参帧改写;父 wait4 收 code。musl 零 patch:号面
- * =站 28-32 真 asm-generic,启动期薄面(writev/exit_group/
- * set_tid_address/ioctl ENOTTY/sigprocmask/lseek)在内核侧。 */
 
 struct ux_ehdr {
     u8 e_ident[16];
@@ -949,28 +854,17 @@ struct ux_shdr {
     u64 addralign, entsize;
 };
 
-/* 段头驻 .user 静态区:AT_PHDR 指此(exec 后旧像恒驻=站33 v0
- * 边界,不撤销旧映射;phdr 在文件内偏移、段数据 0x10000 起,
- * 两不相属,故须在位副本)。 */
 static struct ux_phdr ux_phs[8];
 
-/* AT_RANDOM:无栈保护编译,值仅须可读——ELF 魔数头即"随机" */
 static const u8 ux_rand[16] = { 0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 4,
                                5, 6, 7, 8, 9, 10, 11, 12 };
 
-#define UX_STACK_HINT 0x40D00000UL   /* 站40:回 1MB 位(busybox 精选集图像
-                                      * ≤0x40C52000,hint 不撞;游标回位后
-                                      * musl 线程栈族窗尾余量=站 35 pt 账) */
+#define UX_STACK_HINT 0x40D00000UL
 #define UX_STACK_LEN  0x20000UL
-#define UX_ARGC_MAX   8u               /* run/inittab 参数上限 */
+#define UX_ARGC_MAX   8u
 
 static int ux_read_n(long fd, u8 *dst, u32 n)
 {
-    /* 64B 窗直读(fdread 的内核拷贝即落目标 VA——access_ok 域内)。
-     * 站40:幂等重试——电池语境下 ~1/数千往返有单发失联(SRV_TICKS
-     * 超时脸=回复唤醒丢失族,站 25 同型内部面;"seg copy failed"
-     * r14 实抓)。失联即 lseek 绝对位重同步再试(ocb.off 可能已
-     * 进,先回预期位;至多 3 次)。 */
     while (n) {
         u32 want = n > 64 ? 64 : n;
         long r = sys3(ES_NR_fdread, fd, (long)dst, (long)want);
@@ -983,12 +877,6 @@ static int ux_read_n(long fd, u8 *dst, u32 n)
     return 0;
 }
 
-/* 站40:段拷贝带文件绝对位+幂等重试——电池语境 ~1/1-2 万往返
- * 有单发失联(SRV_TICKS 超时脸=回复唤醒丢失族,站 25 同型内部
- * 面;"seg copy failed" r14 实抓,[103] 装载区集中营 r8-r22 六
- * 轮):失联窗 ocb.off 可能已进,lseek 回绝对位再读,至多 3 次。
- * r16-r21 "靴楔"系 verify 探针自雷(假探针已拆),非本重试之罪
- * (r13/r14 携本形健靴直证)。 */
 static int ux_copy_seg(long fd, u64 foff, u64 vaddr, u32 filesz)
 {
     while (filesz) {
@@ -997,24 +885,24 @@ static int ux_copy_seg(long fd, u64 foff, u64 vaddr, u32 filesz)
         u32 tries;
 
         for (tries = 0; tries < 4; tries++) {
-            if (tries) {                  /* 失联窗:绝对位重同步 */
+            if (tries) {
                 if (sys3(ES_NR_lseek, fd, (long)(u32)foff, 0) < 0)
                     return -1;
             }
             r = sys3(ES_NR_fdread, fd, (long)(unsigned long)vaddr, (long)n);
-            if (r > 0) {                  /* 到手(含短窗):按返值推进 */
+            if (r > 0) {
                 vaddr += (u32)r;
                 foff += (u32)r;
                 filesz -= (u32)r;
                 break;
             }
             if (r == 0)
-                return -1;                /* EOF=诚实失败 */
+                return -1;
         }
         if (tries == 4)
-            return -1;                    /* 3 次重同步皆失联 */
+            return -1;
     }
-    return 0;                            /* 段尾 memsz-filesz=mmap 零填 */
+    return 0;
 }
 
 static void __attribute__((noinline)) ux_write_block(u64 sp, int argc,
@@ -1027,20 +915,18 @@ static void __attribute__((noinline)) ux_write_block(u64 sp, int argc,
     blk[0] = (u64)argc;
     for (i = 0; i < (u32)argc; i++)
         blk[1 + i] = argvp[i];
-    blk[1 + argc] = 0;                 /* argv NULL */
-    blk[2 + argc] = 0;                 /* envp: NULL */
+    blk[1 + argc] = 0;
+    blk[2 + argc] = 0;
     blk[3 + argc] = 3;  blk[4 + argc] = (u64)(unsigned long)ux_phs;
-    blk[5 + argc] = 4;  blk[6 + argc] = 56;             /* AT_PHENT */
-    blk[7 + argc] = 5;  blk[8 + argc] = phnum;          /* AT_PHNUM */
-    blk[9 + argc] = 6;  blk[10 + argc] = 4096;          /* AT_PAGESZ */
-    blk[11 + argc] = 9; blk[12 + argc] = entry;        /* AT_ENTRY */
-    blk[13 + argc] = 25; blk[14 + argc] = randp;      /* AT_RANDOM */
-    blk[15 + argc] = 23; blk[16 + argc] = 0;           /* AT_SECURE */
-    blk[17 + argc] = 0; blk[18 + argc] = 0;            /* AT_NULL */
+    blk[5 + argc] = 4;  blk[6 + argc] = 56;
+    blk[7 + argc] = 5;  blk[8 + argc] = phnum;
+    blk[9 + argc] = 6;  blk[10 + argc] = 4096;
+    blk[11 + argc] = 9; blk[12 + argc] = entry;
+    blk[13 + argc] = 25; blk[14 + argc] = randp;
+    blk[15 + argc] = 23; blk[16 + argc] = 0;
+    blk[17 + argc] = 0; blk[18 + argc] = 0;
 }
 
-/* 旧镜像可能用一个 RWE PT_LOAD 覆盖多个独立页面。节表可证明
- * 页边界时分开映射；代码和可写数据共享一页的镜像需要重新链接。 */
 static int ux_legacy_split(long fd, const struct ux_ehdr *eh,
                            u64 base, u64 end, u64 *split)
 {
@@ -1092,7 +978,6 @@ static void ux_exec(const char *path, int argc, char *const *argv)
         sys_puts("run: bad phdrs\n");
         goto fail;
     }
-    /* 站39:lseek 返新位(POSIX 面),只拒负——旧判 !=0 撞新契约 */
     if (sys3(ES_NR_lseek, fd, (long)(u32)eh.phoff, 0) < 0) {
         sys_puts("run: seek phoff failed\n");
         goto fail;
@@ -1109,7 +994,7 @@ static void ux_exec(const char *path, int argc, char *const *argv)
         long prot = UX_PROT_READ;
         const long rw = UX_PROT_READ | UX_PROT_WRITE;
 
-        if (ph->type != 1)              /* PT_LOAD */
+        if (ph->type != 1)
             continue;
         if (!ph->memsz)
             continue;
@@ -1136,9 +1021,11 @@ static void ux_exec(const char *path, int argc, char *const *argv)
             sys_puts("run: mmap miss\n");
             goto fail;
         }
-        {   /* 段页先用户态预触:逐页写零在 EL0 触缺页(站 29 机器
-             * 只挂 EL0 面);否则内核 uaccess(拷贝落段)先于映射,
-             * EL1 打穿=panic(esr=0x96 FSC=0x06 far=段基,冒烟定谳) */
+        /*
+         * Fault in each page from EL0 before the kernel copies segment data.
+         * The demand pager handles user faults only.
+         */
+        {
             u8 *pg = (u8 *)(unsigned long)(ph->vaddr & ~4095ULL);
             u64 k;
 
@@ -1160,16 +1047,13 @@ static void ux_exec(const char *path, int argc, char *const *argv)
         }
     }
     sys1(ES_NR_fdclose, fd);
-    /* 栈+启动块(自顶向下:串/AT_RANDOM/auxv/argv/envp/argc) */
     stk = (u64)sys3(ES_NR_mmap, (long)UX_STACK_HINT, (long)UX_STACK_LEN,
                     UX_PROT_READ | UX_PROT_WRITE);
     if (stk != UX_STACK_HINT) {
         sys_puts("run: stack mmap miss\n");
         goto fail;
     }
-    {   /* 站40:栈页预触(段预触同律)——串打包/启动块写入即落
-         * 已驻页;缺页窗(偏移寄存器跨首个栈页缺页的保存疑案)
-         * 从关键路径整体消失(观察项记档 devlog)。 */
+    {
         u8 *pg = (u8 *)(unsigned long)stk;
         u64 k;
 
@@ -1177,7 +1061,7 @@ static void ux_exec(const char *path, int argc, char *const *argv)
             pg[k] = 0;
     }
     top = stk + UX_STACK_LEN;
-    {   /* 站40:argv[0..argc-1] 串区(自顶向下,指针另存) */
+    {
         int a;
 
         if (argc < 1)
@@ -1197,24 +1081,19 @@ static void ux_exec(const char *path, int argc, char *const *argv)
         }
         top &= ~15UL;
     }
-    top -= 16;                           /* AT_RANDOM 数据 */
+    top -= 16;
     randp = top;
     for (i = 0; i < 16; i++)
         ((u8 *)(unsigned long)randp)[i] = ux_rand[i];
     top &= ~15UL;
-    /* 固定区:argc+argv[0..argc-1]+NULL+envp NULL+auxv 10 项(变长)。
-     * 站40:写入抽 noinline 辅函数——偏移寄存器勿长持跨 EL0 缺页
-     * (11 站潜伏保存洞的第一受害形态,build 敏感;调用边界=帧
-     * 重载,正身同探针之效;内核疑点记档 devlog 挂账)。 */
     sp = top - 8 * (u64)(1 + (u32)argc + 2 + 20);
     ux_write_block(sp, argc, argvp, randp, eh.entry, eh.phnum);
     sys3(ES_NR_exec_setup, (long)eh.entry, (long)sp, 0);
-    sys_puts("run: exec returned?!\n");   /* 不达 */
+    sys_puts("run: exec returned?!\n");
 fail:
     sys1(ES_NR_exit, 1);
 }
 
-/* 站40:空格切分(run/inittab 共用;argv[] 指针直入原缓冲) */
 static int ux_split(char *args, char **argv, u32 max)
 {
     int argc = 0;
@@ -1233,13 +1112,12 @@ static int ux_split(char *args, char **argv, u32 max)
     return argc;
 }
 
-/* fork+exec 子支分派(父返 pid/负 errno;子支不归) */
 static long spawn_exec(const char *path, int argc, char *const *argv)
 {
     long pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC)   /* fork 子进程分支 */
-        ux_exec(path, argc, argv);      /* 不归(或失败退场) */
+    if (pid == (long)RT_FORK_MAGIC)
+        ux_exec(path, argc, argv);
     return pid;
 }
 
@@ -1252,11 +1130,10 @@ struct init_spawn {
 static struct init_spawn init_resp[INIT_RESPAWN_MAX];
 static int init_nresp;
 
-/* 站40:loader 单飞——respawn 子(beat)加载与 run 子 fork 重叠=
- * ramfs 通道双发送者并发,seg copy 中途断(冒烟定谳:beat respawn
- * 打印与下一条 busybox run 并行即现);内核侧并发发送者疑点带证
- * 挂账(devlog)。站内正身修:run 子 fork 前先收净 respawn 子
- * (beat 打印即退,等待窗毫秒级)。 */
+/*
+ * Serialize loads so respawn and interactive commands cannot interleave ramfs
+ * transfers.
+ */
 static void init_drain(void)
 {
     int i;
@@ -1276,7 +1153,7 @@ static void cmd_run_args(char *const *argv, int argc)
     long st = 0;
     long pid;
 
-    init_drain();                     /* 站40:loader 单飞(先收净 beat) */
+    init_drain();
     pid = spawn_exec(argv[0], argc, argv);
 
     if (pid < 0) {
@@ -1291,10 +1168,6 @@ static void cmd_run_args(char *const *argv, int argc)
     sys_puts("\n");
 }
 
-/* ---- 站40:init+inittab 形态(壳代处理器;真 PID1 init=后弧) ----
- * 四 action:sysinit/wait=跑完再继续;once=不等;respawn=退场即再拉
- * (WNOHANG 探询=壳循环拍,v0 检查点记档)。 */
-
 static void init_run(char *proc, int wait, int track)
 {
     char *argv[4];
@@ -1304,10 +1177,6 @@ static void init_run(char *proc, int wait, int track)
     if (argc <= 0)
         return;
     if (track) {
-        /* 站40 终形(me_r15 boot 楔定谳):respawn 项=注册不启——
-         * boot 期装载窗=电池最大失联窗之首(r4/r5/r15 三轮 boot
-         * 楔皆此窗);拉起=initrespawn 命令门拍(确定性单拍,
-         * [105] 门锚)。表项全量注册,boot 零装载噪声。 */
         if (init_nresp < INIT_RESPAWN_MAX) {
             struct init_spawn *sp = &init_resp[init_nresp++];
             int a, b;
@@ -1329,16 +1198,13 @@ static void init_run(char *proc, int wait, int track)
     }
 }
 
-/* 站40:EL0 睡拍——hvc_yield 是宿主暂停面(冒烟自雷:inittab 等
- * 待环误用,VM 首轮即被宿主整体冻结),EL0 等待须走 futex 超时
- * (站 32 单窗阻塞,调度器让位,宿主零介入)。timespec 换算=站35。 */
-static u64 sleep_ts[2];                /* {sec,nsec} */
-static const u32 sleep_gate;           /* 恒 0:入口值校验即过 */
+static u64 sleep_ts[2];
+static const u32 sleep_gate;
 
 static void sleep_ticks(u32 ticks)
 {
     sleep_ts[0] = 0;
-    sleep_ts[1] = (u64)ticks * 10 * 1000 * 1000;   /* tick=10ms */
+    sleep_ts[1] = (u64)ticks * 10 * 1000 * 1000;
     sys4(ES_NR_futex, (long)&sleep_gate, RT_FUTEX_WAIT, 0,
          (long)sleep_ts);
 }
@@ -1352,18 +1218,12 @@ static void init_poll(void)
 
         if (init_resp[i].pid <= 0)
             continue;
-        /* 站40 门拍制(v0 定稿):init_poll 只收尸——自主连拍=
-         * 竞态放大器(加载窗×任意门窗,mutex/ps 门两轮 verify
-         * 定谳);respawn 面=initrespawn 命令门拍(确定性单拍,
-         * sync 等死即拍即收)。自主连拍=后弧(记档 devlog)。 */
         if (sys3(ES_NR_wait4, init_resp[i].pid, (long)&st, 1) ==
             init_resp[i].pid)
             init_resp[i].pid = 0;
     }
 }
 
-/* 站40:respawn 门拍——确定性单拍:收旧->拉新->等死(即拍即收,
- * 控制台生命全串行,判据窗零随机搅动)。 */
 static void cmd_initrespawn(void)
 {
     int i;
@@ -1383,7 +1243,7 @@ static void cmd_initrespawn(void)
             sys3(ES_NR_wait4, init_resp[i].pid, (long)&st, 0);
             sys_puts("init: exited code=");
             sys_put_dec((u64)(u32)st);
-            sys_puts("\n");           /* r25 定谳:门锚等过此行 */
+            sys_puts("\n");
         }
         else
             init_resp[i].pid = 0;
@@ -1396,11 +1256,11 @@ static void init_inittab(void)
     long fd;
     u32 n = 0, tries = 0;
 
-    while (tries++ < 200) {           /* 等 ramfs 起立(futex 睡拍重试) */
+    while (tries++ < 200) {
         fd = sys1(ES_NR_fdopen, (long)"/etc/inittab");
         if (fd >= 0)
             break;
-        sleep_ticks(1);                /* 服务器(8)得拍起立挂名 */
+        sleep_ticks(1);
     }
     if (fd < 0) {
         sys_puts("init: no /etc/inittab\n");
@@ -1409,7 +1269,7 @@ static void init_inittab(void)
     for (;;) {
         long r;
 
-        if (n + 64 > sizeof(buf))      /* 窗满哨兵只防溢(勿早断:EOF 为正途) */
+        if (n + 64 > sizeof(buf))
             break;
         r = sys3(ES_NR_fdread, fd, (long)(buf + n), 64);
         if (r <= 0)
@@ -1418,7 +1278,7 @@ static void init_inittab(void)
     }
     sys1(ES_NR_fdclose, fd);
     buf[n] = '\0';
-    {   /* 逐行:id:levels:action:process */
+    {
         char *line = buf;
 
         while (line < buf + n) {
@@ -1429,7 +1289,7 @@ static void init_inittab(void)
                 nl++;
             if (*nl)
                 *nl++ = '\0';
-            if (*line != '#') {        /* 注释行直过 */
+            if (*line != '#') {
                 char *p = line;
 
                 f[0] = f[1] = f[2] = f[3] = 0;
@@ -1446,7 +1306,7 @@ static void init_inittab(void)
                     else if (streq(f[2], "respawn"))
                         track = 1;
                     else if (!streq(f[2], "once"))
-                        goto next;     /* 未知 action:整行记档直过 */
+                        goto next;
                     init_run(f[3], wait, track);
                     sys_puts("init: ");
                     sys_puts(f[2]);
@@ -1462,12 +1322,6 @@ next:
     sys_puts("init: inittab processed\n");
 }
 
-/* ---- 站51:driver_manager 治理面 v0(JSON 服务清单+有序
- * 拉起+就绪门+waitpid 监控+重启上限;RPC 注册面 v0 不立)。
- * 域=inittab 基流之外的服务域(inittab 判据行是门锚,不动)。
- * 最小 JSON 行走器=schema 约束(清单由仓内配方生成:平对象,值=串/
- * 整/布尔,无嵌套);js_key 在对象内按键取值指针(未中跳值再试)。 ---- */
-
 static const char *js_ws(const char *p)
 {
     while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
@@ -1475,7 +1329,6 @@ static const char *js_ws(const char *p)
     return p;
 }
 
-/* 值指针(已剥引号前缀)→串拷;返回消费后指针(闭引号后) */
 static const char *jsv_str(const char *v, char *out, u32 cap)
 {
     const char *p = v;
@@ -1506,8 +1359,6 @@ static long jsv_int(const char *v)
     return neg ? -r : r;
 }
 
-/* 平对象内按键取值(schema 约束:无嵌套对象/数组值;obj 可带开头
- * '{'——doc 顶层与服务元素两用,首版漏跳 '{'=manifest parse failed) */
 static const char *js_key(const char *obj, const char *key)
 {
     const char *p = js_ws(obj);
@@ -1530,14 +1381,14 @@ static const char *js_key(const char *obj, const char *key)
         s = a;
         { const char *q = key;
           while (s < p && *q && *s == *q) { s++; q++; }
-          if (*q == 0 && s == p) {          /* 键中 */
+          if (*q == 0 && s == p) {
               p = js_ws(p + 1);
               if (*p != ':')
                   return NULL;
               return js_ws(p + 1);
           }
         }
-        p = js_ws(p + 1);                   /* 未中:跳过 值 */
+        p = js_ws(p + 1);
         if (*p != ':')
             return NULL;
         p = js_ws(p + 1);
@@ -1558,14 +1409,11 @@ static const char *js_key(const char *obj, const char *key)
 struct svc_def {
     char name[12];
     char path[24];
-    char mode[10];                 /* once|respawn */
-    char wait_file[24];            /* 就绪门文件(可空) */
+    char mode[10];
+    char wait_file[24];
     u32 max_restarts;
 };
 
-/* 治理面:解析清单+有序拉起+就绪门检查点+respawn 监控+重启上限。
- * boot 尾与 svcdemo 命令同体(门禁交互复跑);顺序语义=检查点非
- * 同步栅(异步拉起的后弧形态,记档)。 */
 static void svc_govern(void)
 {
     static char doc[512];
@@ -1619,7 +1467,7 @@ static void svc_govern(void)
         if ((v = js_key(obj, "max_restarts")))
             s->max_restarts = (u32)jsv_int(v);
         if (!s->name[0] || !s->path[0])
-            goto skip;                     /* 必填缺=整项记档直过 */
+            goto skip;
         n++;
 skip:
         while (*obj && *obj != '}')
@@ -1641,8 +1489,6 @@ skip:
         sys_puts(s->name);
         sys_puts(" start\n");
         if (s->wait_file[0]) {
-            /* 就绪门检查点:探针 open(存在即开门;100 拍=1s 上界,
-             * 异步拉起形态下真等待,顺序形态即开) */
             u32 t;
             long pd;
 
@@ -1675,7 +1521,7 @@ skip:
                 break;
             }
             sys3(ES_NR_wait4, pid, (long)&st, 0);
-            if (s->mode[0] == 'r') {       /* respawn:监控+重启上限 */
+            if (s->mode[0] == 'r') {
                 if (rs >= s->max_restarts) {
                     sys_puts("svc: ");
                     sys_puts(s->name);
@@ -1708,14 +1554,6 @@ static void cmd_run(const char *args)
     cmd_run_args((char *const *)argv, argc);
 }
 
-/* 站六十五/六十六:bsh=busybox ash 子壳(rtos> 主壳的并排共存面)。
- * bsh <cmd...> -> sh -c 一次性子壳(判据面=ash 内建+applet);
- * bsh 无参 -> 行 REPL(站66 定稿):壳父自读行(主循环同款字符面,
- * 几十站门禁验证的稳定输入面)+每行一个 sh -c——绕开 ash 常驻
- * 进程的 stdin 中断链(宿主 owner/33 注入的非确定竞态=58 族深水,
- * 全案取证记档 devlog)。空行=exit 回 rtos>。
- * 语义边界记档:变量不跨行(每行新 sh);外部命令 execve=ENOSYS
- * (exec=用户态 loader 红线,ash 不识,127);printf=applet 同上。 */
 static void cmd_bsh(const char *args)
 {
     char line[80];
@@ -1755,19 +1593,17 @@ static void cmd_bsh(const char *args)
         }
         line[idx] = '\0';
         if (!line[0])
-            break;                     /* 空行=exit REPL */
+            break;
         argv[0] = (char *)"/bin/busybox";
         argv[1] = (char *)"sh";
         argv[2] = (char *)"-c";
         argv[3] = line;
         argv[4] = NULL;
-        cmd_run_args(argv, 4);         /* 每行一个 sh -c(fork+wait) */
+        cmd_run_args(argv, 4);
     }
     sys_puts("bsh: exit REPL\n");
 }
 
-/* 站31:fd=通道三元组走查——open/read/close 全走 resmgr 服务器
- * (fd 层->三段消息->ramfs);EOF(status=0)收口,字节数自证。 */
 static void fd_dump(const char *path, const char *tag)
 {
     long fd, n, total = 0;
@@ -1783,7 +1619,7 @@ static void fd_dump(const char *path, const char *tag)
     for (;;) {
         n = sys3(ES_NR_fdread, fd, (long)buf, sizeof(buf));
         if (n <= 0)
-            break;                    /* 0=EOF;负=趟输错 */
+            break;
         sys3(ES_NR_write, 1, (long)buf, (long)n);
         total += n;
     }
@@ -1793,9 +1629,6 @@ static void fd_dump(const char *path, const char *tag)
     sys_puts(" bytes\n");
 }
 
-/* 站64:core 文件 hex 转储(宿主重组判据面)——门禁收集串口行重组
- * ELF 文件,python 独立解析(与 EL0 coreparse 互为双解析器对照=binfmt
- * 形的独立验证)。行形:"gcore: <off>: hh hh ..."。 */
 static void cmd_gcore(const char *path)
 {
     char buf[32];
@@ -1814,7 +1647,7 @@ static void cmd_gcore(const char *path)
     for (;;) {
         n = sys3(ES_NR_fdread, fd, (long)buf, sizeof(buf));
         if (n <= 0)
-            break;                    /* 0=EOF;负=趟输错:收卷 */
+            break;
         sys_puts("gcore: ");
         sys_put_dec((u64)off);
         sys_puts(":");
@@ -1835,8 +1668,6 @@ static void cmd_fddemo(void)
 {
     long n;
 
-    /* fd 1(=stdio,PM 开机绑的 /dev/tty 通道)写字面——全链
-     * fd->连接->服务器通道->resmgr WRITE->串口,此行即活证。 */
     n = sys3(ES_NR_fdwrite, 1, (long)"fddemo: via fd tty\n", 19);
     sys_puts("fddemo: tty wrote ");
     sys_put_dec((u64)n);
@@ -1845,22 +1676,19 @@ static void cmd_fddemo(void)
     fd_dump("/etc/version", "fddemo: version ");
 }
 
-/* ---- 站四十一:CAPR 四 demo(能力框架最小验证面) ---- */
-
 static void cmd_capdemo(void)
 {
     long st = 0, pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:自削 VFS → open 拒 */
-        long dfd = sys1(ES_NR_fdopen, (long)"/etc");  /* 先开窗 */
+    if (pid == (long)RT_FORK_MAGIC) {
+        long dfd = sys1(ES_NR_fdopen, (long)"/etc");
         long fd;
 
         sys1(ES_NR_cap_drop, (long)CAP_VFS);
         fd = sys1(ES_NR_fdopen, (long)"/etc/motd");
         sys_puts(fd == -1 ? "cap: vfs dropped, open -EPERM ok\n"
                           : "cap: open NOT denied?!\n");
-        {   /* spec §2[107]:已开 dir fd 上 getdents64 同拒(操作级
-             * 执法,非只开门) */
+        {
             char db[64];
             long r = sys3(ES_NR_getdents64, dfd, (long)db, sizeof(db));
 
@@ -1868,7 +1696,7 @@ static void cmd_capdemo(void)
                              : "cap: getdents64 NOT denied?!\n");
             sys1(ES_NR_fdclose, dfd);
         }
-        sys1(ES_NR_cap_drop, (long)CAP_ALL);   /* 再削尽:零面自证 */
+        sys1(ES_NR_cap_drop, (long)CAP_ALL);
         sys_puts(sys1(ES_NR_cap_get, 0) == 0
                  ? "cap: self-inc-out (no add path) ok\n"
                  : "cap: caps not zero?!\n");
@@ -1879,7 +1707,6 @@ static void cmd_capdemo(void)
         return;
     }
     sys3(ES_NR_wait4, pid, (long)&st, 0);
-    /* spec §2[111]:fail-closed 回归——壳=CAP_ALL 全脸照常 */
     sys_puts(sys1(ES_NR_cap_get, 0) == (long)CAP_ALL
              ? "cap: shell CAP_ALL regression ok\n"
              : "cap: shell caps wrong?!\n");
@@ -1890,7 +1717,7 @@ static void cmd_capdemo2(void)
 {
     long st = 0, pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:自削 SPAWN → fork 拒 */
+    if (pid == (long)RT_FORK_MAGIC) {
         long c;
 
         sys1(ES_NR_cap_drop, (long)CAP_SPAWN);
@@ -1911,7 +1738,7 @@ static void cmd_rlimitdemo(void)
 {
     long st = 0, pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:max_fd 自降 3 → 第 4 开拒 */
+    if (pid == (long)RT_FORK_MAGIC) {
         long fd, i;
 
         sys3(ES_NR_rlimit_self, 3, 0, 0);
@@ -1933,7 +1760,7 @@ static void cmd_uiddemo(void)
 {
     long st = 0, a = sys1(ES_NR_uuid_get, 0), pid = sys0(ES_NR_fork);
 
-    if (pid == (long)RT_FORK_MAGIC) {   /* 子:uuid 互异自证 */
+    if (pid == (long)RT_FORK_MAGIC) {
         long b = sys1(ES_NR_uuid_get, 0);
 
         sys_puts(b && b != a ? "uuid: child differs nonzero ok\n"
@@ -1949,8 +1776,6 @@ static void cmd_uiddemo(void)
     sys_puts(a ? "nonzero ok\n" : "ZERO?!\n");
     sys_puts("uiddemo: done\n");
 }
-
-/* ---- 站四十二:syscall 面补全 demo(系统调用收口验证) ---- */
 
 static void cmd_scheddemo(void)
 {
@@ -1968,7 +1793,7 @@ static void cmd_scheddemo(void)
     sys2(ES_NR_sched_rr_get_interval, 0, (long)&ts);
     sys_puts(ts.nsec == 40000000ULL ? "sched: rr slice 40ms ok\n"
                                     : "sched: rr interval wrong?!\n");
-    param = 5;                       /* 还原壳基准位(PI 纪律) */
+    param = 5;
     sys3(ES_NR_sched_setscheduler, 0, SCHED_FIFO, (long)&param);
     sys_puts("scheddemo: done\n");
 }
@@ -1978,8 +1803,7 @@ static void sigdemo2_handler(long sig, long val)
     sys_puts("sig2: handler in own ctx ok\n");
     (void)sig;
     (void)val;
-    sys0(ES_NR_rt_sigreturn);         /* 站32 显式契约:restorer=0 面
-                                       * handler 末尾自调,永不返回 */
+    sys0(ES_NR_rt_sigreturn);
 }
 
 static void cmd_sigdemo2(void)
@@ -1992,16 +1816,14 @@ static void cmd_sigdemo2(void)
         long r;
 
         sys3(ES_NR_rt_sigaction, 7, (long)sigdemo2_handler, 0);
-        sys3(ES_NR_rt_sigprocmask, 0, (long)&block, (long)&old); /* SIG_BLOCK 7 */
-        sys2(ES_NR_kill, (long)sys0(ES_NR_getpid), 7);           /* 自挂屏蔽中 */
+        sys3(ES_NR_rt_sigprocmask, 0, (long)&block, (long)&old);
+        sys2(ES_NR_kill, (long)sys0(ES_NR_getpid), 7);
         r = sys2(ES_NR_rt_sigpending, (long)&pend, 8);
         sys_puts(r == 0 && (pend & (1u << 7)) ? "sig2: pending bit ok\n"
                                              : "sig2: pending wrong?!\n");
         sys2(ES_NR_sigaltstack, (long)ss_in, (long)ss_old);
         sys_puts(ss_old[1] == 0 ? "sig2: altstack reg ok\n"
                                 : "sig2: altstack wrong?!\n");
-        /* sigsuspend:清掩码挂起等投递——醒即投递(handler 在 syscall
-         * 出口)后以旧掩码续跑;此处 mask=0(全放行)。 */
         r = sys2(ES_NR_rt_sigsuspend, (long)&zero, 8);
         sys_puts(r == -4 ? "sig2: resumed -EINTR ok\n"
                          : "sig2: suspend ret wrong?!\n");
@@ -2020,15 +1842,13 @@ static long timer_fire_cnt;
 static void timerdemo_handler(long sig, long val)
 {
     timer_fire_cnt++;
-    sys0(ES_NR_rt_sigreturn);         /* 站32 显式契约(同 sigdemo2) */
+    sys0(ES_NR_rt_sigreturn);
     (void)sig;
     (void)val;
 }
 
 static void cmd_timerdemo(void)
 {
-    /* sigevent 布局(value@0/signo@8/notify@12/tid@16;notify=4=
-     * SIGEV_THREAD_ID v0 面单形,自洽判据) */
     u64 sev[3] = {0, 15 | (4ULL << 32), 0};
     struct { u64 isec, insec, vsec, vnsec; } its;
     long id, r, i;
@@ -2040,17 +1860,17 @@ static void cmd_timerdemo(void)
         return;
     }
     its.isec = 0;
-    its.insec = 20000000ULL;          /* 周期 2 tick */
+    its.insec = 20000000ULL;
     its.vsec = 0;
-    its.vnsec = 20000000ULL;          /* 首发同 2 tick */
+    its.vnsec = 20000000ULL;
     sys4(ES_NR_timer_settime, id, 0, (long)&its, 0);
     for (i = 0; i < 10 && timer_fire_cnt < 2; i++)
-        sleep_ticks(2);               /* 周期≥2 发=periodic 活证 */
+        sleep_ticks(2);
     sys_puts(timer_fire_cnt >= 2 ? "timer: periodic fired ok\n"
                                  : "timer: NO fire?!\n");
     r = sys1(ES_NR_timer_delete, id);
     sys_puts(r == 0 ? "timer: delete ok\n" : "timer: delete wrong?!\n");
-    {   /* itimer 单发脸:ITIMER_REAL → SIGALRM(14) 到 leader */
+    {
         u64 it[4] = {0, 0, 0, 30000000ULL};
         struct { u64 sec, nsec; } g2 = {9, 9};
 
@@ -2062,23 +1882,23 @@ static void cmd_timerdemo(void)
         sys2(ES_NR_getitimer, 0, (long)&g2);
         sys_puts(timer_fire_cnt >= 1 ? "itimer: fired ok\n"
                                      : "itimer: NO fire?!\n");
-        it[2] = 0;                    /* 停表(value=0) */
+        it[2] = 0;
         it[3] = 0;
         sys3(ES_NR_setitimer, 0, (long)it, 0);
     }
     sys_puts("timerdemo: done\n");
 }
 
-/* robust futex:子内 clone 一线程挂同一字;持字者(leader)退出
- * 不解锁——exit 路径的 robust 链遍历自动唤醒等待者(Linux 律)。 */
-static u64 robust_word;               /* .user 数据=子地址空间 */
-static u64 robust_node[8];            /* 链节点:next@+0(节点=锁字) */
+static u64 robust_word;
+static u64 robust_node[8];
 static u64 robust_thr_stack[512];
 
 static void robust_thread_entry(void)
 {
-    /* Worker thread acquires the robust lock and exits without unlocking;
-     * rt_thr_exit walks this thread's robust list and wakes the leader. */
+    /*
+     * Worker thread acquires the robust lock and exits without unlocking;
+     * rt_thr_exit walks this thread's robust list and wakes the leader.
+     */
     sleep_ticks(4);
     robust_node[0] = (u64)&robust_word;
     robust_word = 1;
@@ -2099,10 +1919,10 @@ static void cmd_robustdemo(void)
                       (long)(robust_thr_stack + 512), 0, 0, 0, 0);
 
         if (t == 0) {
-            /* 站35 契约:clone 子栈全新,恢复点=wrapper 返回帧,
-             * 父 C 帧不可触([sp+X] 皆野址)——必入自有帧入口,
-             * musl __clone 同律(冒烟实测定谳:落父帧=字符串字面
-             * 指针从新栈读野,far=ASCII 串字节)。 */
+            /*
+             * The child starts on a fresh stack and cannot return through the
+             * parent's C frame.
+             */
             robust_thread_entry();
             __builtin_unreachable();
         }
@@ -2128,10 +1948,9 @@ static void cmd_pgiddemo(void)
 {
     long pid, st = 0;
 
-    sys0(ES_NR_setsid);               /* 壳自会话(自成组) */
+    sys0(ES_NR_setsid);
     pid = sys0(ES_NR_fork);
     if (pid == (long)RT_FORK_MAGIC) {
-        /* 承继律:子 pgid==sid(setsid 后 pgid=sid=父 pid) */
         long pg = sys1(ES_NR_getpgid, 0), sd = sys1(ES_NR_getsid, 0);
 
         sys_puts(pg > 0 && pg == sd ? "pgid: child inherits group ok\n"
@@ -2158,22 +1977,20 @@ static void cmd_cloexecdemo(void)
         sys_puts("cloexecdemo: open failed\n");
         return;
     }
-    r = sys3(ES_NR_fcntl, fd, 1, 0);              /* F_GETFD 前值 */
+    r = sys3(ES_NR_fcntl, fd, 1, 0);
     sys_puts(r == 0 ? "cloexec: fd clean ok\n" : "cloexec: pre-set?!\n");
-    sys3(ES_NR_fcntl, fd, 2, FD_CLOEXEC);         /* F_SETFD */
+    sys3(ES_NR_fcntl, fd, 2, FD_CLOEXEC);
     r = sys3(ES_NR_fcntl, fd, 1, 0);
     sys_puts(r == FD_CLOEXEC ? "cloexec: bit roundtrip ok\n"
                              : "cloexec: bit wrong?!\n");
     if (pid == (long)RT_FORK_MAGIC) {
-        sys1(ES_NR_exit, 0);                      /* 子不解锁位(拷贝
-                                                    * 语义两说,主判父侧) */
+        sys1(ES_NR_exit, 0);
     }
     if (pid < 0) {
         sys_puts("cloexecdemo: fork failed\n");
         return;
     }
     sys3(ES_NR_wait4, pid, (long)&st, 0);
-    /* 父侧 fd 必须不受子任何影响存活(POSIX:cloexec 属进程私有) */
     r = sys3(ES_NR_fdread, fd, (long)b, 3);
     sys_puts(r == 3 ? "cloexec: parent fd survives ok\n"
                     : "cloexec: parent fd broken?!\n");
@@ -2183,9 +2000,7 @@ static void cmd_cloexecdemo(void)
 
 static void cmd_polldemo(void)
 {
-    /* 站43:ppoll 三脸(管道)——空管超时 0/写后 POLLIN/读后回空;
-     * pollfd={fd,ev,rev}=8B 自洽;ts 传 {sec,nsec}。 */
-    struct { int fd; short ev; short rev; } pfd[2];   /* Linux pollfd 8B */
+    struct { int fd; short ev; short rev; } pfd[2];
     struct { u64 sec, nsec; } ts = {0, 30000000ULL};
     long r = sys0(ES_NR_pipe), rdy;
     long rfd, wfd, n;
@@ -2198,14 +2013,14 @@ static void cmd_polldemo(void)
     rfd = r & 0xFFFF;
     wfd = (r >> 16) & 0xFFFF;
     pfd[0].fd = rfd;
-    pfd[0].ev = 1;                    /* POLLIN */
+    pfd[0].ev = 1;
     pfd[0].rev = 0;
     rdy = sys6(ES_NR_ppoll, (long)pfd, 1, (long)&ts, 0, 8, 0);
     sys_puts(rdy == 0 ? "poll: empty pipe times out ok\n"
                      : "poll: empty pipe ready?!\n");
     sys3(ES_NR_fdwrite, wfd, (long)"poll-in-8", 9);
     pfd[0].rev = 0;
-    rdy = sys6(ES_NR_ppoll, (long)pfd, 1, 0, 0, 8, 0);   /* ts=NULL 无限 */
+    rdy = sys6(ES_NR_ppoll, (long)pfd, 1, 0, 0, 8, 0);
     sys_puts(rdy == 1 && pfd[0].rev == 1 ? "poll: POLLIN after write ok\n"
                                          : "poll: POLLIN wrong?!\n");
     n = sys3(ES_NR_fdread, rfd, (long)b, 9);
@@ -2222,10 +2037,6 @@ static void cmd_polldemo(void)
 
 static void cmd_mprtdemo(void)
 {
-    /* 站45:MPRT 内存分区——EL0 fork 面(壳永不入组:下游门不被
-     * 绑)。子自 attach:16p mmap ok/再 mmap -12/fork 孙被拒
-     * (窗全拷=32p>16,内存隔离带 fork 面)/munmap 后复 ok/退场
-     * 全退=表 cur 0。 */
     long id, pid, r, st = 0;
     u64 va;
 
@@ -2243,11 +2054,11 @@ static void cmd_mprtdemo(void)
         r = sys3(ES_NR_mmap, 0, 16 * 4096, UX_PROT_READ | UX_PROT_WRITE);
         sys_puts(r == -12 ? "mprt: mmap -12 budget ok\n"
                            : "mprt: budget face wrong\n");
-        r = sys0(ES_NR_fork);       /* 孙:窗全拷>上限=fork 被拒 */
+        r = sys0(ES_NR_fork);
         sys_puts(r == -12 ? "mprt: fork denied by budget ok\n"
                           : "mprt: fork deny face wrong\n");
         if (r == (long)RT_FORK_MAGIC)
-            sys1(ES_NR_exit, 1);    /* 保险丝:孙不得链式再入 */
+            sys1(ES_NR_exit, 1);
         sys2(ES_NR_munmap, (long)va, 16 * 4096);
         r = sys3(ES_NR_mmap, 0, 16 * 4096, UX_PROT_READ | UX_PROT_WRITE);
         sys_puts(r > 0 ? "mprt: mmap after munmap ok\n"
@@ -2258,16 +2069,13 @@ static void cmd_mprtdemo(void)
     pid = sys3(ES_NR_wait4, pid, (long)&st, 0);
     sys_puts(st == 0 ? "mprtdemo: reaped code=0 ok\n"
                      : "mprtdemo: reap FAIL\n");
-    sys2(ES_NR_demo, RT_U_PARTS, 0);    /* 表 face:cur 0/16=退场全退 */
+    sys2(ES_NR_demo, RT_U_PARTS, 0);
     sys2(ES_NR_demo, RT_U_MPART_FREE, id);
     sys_puts("mprtdemo: done\n");
 }
 
 static void cmd_crashdemo(void)
 {
-    /* 站46:野读 0x4F000000(两用户窗皆无 VMA)——子死 code=139
-     * (SIGSEGV 面),父收尸=崩溃不再连坐全 VM;crashinfo 倾倒
-     * 硬件三元+用户帧链。 */
     long pid, st = 0;
 
     pid = sys0(ES_NR_fork);
@@ -2275,16 +2083,12 @@ static void cmd_crashdemo(void)
         volatile u64 *bad = (volatile u64 *)0x4F000000UL;
 
         sys_puts("crash: child touching wild va\n");
-        /* 站46 法医夹具:-O2 默认 omit-frame-pointer,用户码无
-         * x29 链(crash_record 实测 0 帧,walk 空走)。手工挂一帧
-         * {x29,x30}——walk 由野读点起证:真链码(任何
-         * -fno-omit 用户构建)同一机器即可走全链。 */
         __asm__ volatile(
             "stp x29, x30, [sp, #-16]!\n"
             "mov x29, sp\n"
             ::: "memory");
-        (void)*bad;                    /* 野读:野访终态翻案入口 */
-        sys_puts("crash: child alive?!\n");   /* 不可达面 */
+        (void)*bad;
+        sys_puts("crash: child alive?!\n");
         sys1(ES_NR_exit, 0);
     }
     sys_puts("crashdemo: child running\n");
@@ -2305,15 +2109,13 @@ static void cmd_unamedemo(void)
         return;
     }
     sys_puts("uname: ");
-    sys_puts(buf);                   /* sysname */
+    sys_puts(buf);
     sys_puts(" ");
-    sys_puts(buf + 2 * 65);           /* release */
+    sys_puts(buf + 2 * 65);
     sys_puts(" ");
-    sys_puts(buf + 4 * 65);           /* machine */
+    sys_puts(buf + 4 * 65);
     sys_puts(" ok\n");
 }
-
-/* ---- 站40:服务收编四 demo(判据面) ---- */
 
 static void cmd_rngdemo(void)
 {
@@ -2361,10 +2163,10 @@ static void cmd_clockdemo(void)
 {
     u64 m1[2], m2[2], wall[2], res[2];
 
-    sys2(ES_NR_clock_gettime, 1, (long)m1);    /* MONOTONIC */
-    sleep_ticks(2);                             /* 睡两拍:时基真走 */
+    sys2(ES_NR_clock_gettime, 1, (long)m1);
+    sleep_ticks(2);
     sys2(ES_NR_clock_gettime, 1, (long)m2);
-    sys2(ES_NR_clock_gettime, 0, (long)wall);   /* REALTIME */
+    sys2(ES_NR_clock_gettime, 0, (long)wall);
     sys2(ES_NR_clock_getres, 1, (long)res);
     if (m2[0] > m1[0] || (m2[0] == m1[0] && m2[1] >= m1[1]))
         sys_puts("clock: mono advance ok\n");
@@ -2387,12 +2189,12 @@ static void cmd_procdemo(void)
         sys_puts("procdemo: open /proc failed\n");
         return;
     }
-    for (;;) {                     /* getdents64:一次一名(dirent64@19) */
+    for (;;) {
         long r = sys3(ES_NR_getdents64, fd, (long)db, sizeof(db));
 
         if (r <= 0)
             break;
-        count++;                     /* 名在 db+19(内核零填=NUL 收尾) */
+        count++;
         {
             const char *nm = db + 19;
             u32 j = 0;
@@ -2404,7 +2206,6 @@ static void cmd_procdemo(void)
                 seen_shell = 1;
         }
     }
-    /* 同 fd 文本面(/proc READ=任务表行) */
     {
         char line[64];
         u32 n = 0;
@@ -2413,7 +2214,7 @@ static void cmd_procdemo(void)
             n++;
             if (line[0] == 's' && line[1] == 'h' && line[2] == 'e' &&
                 line[3] == 'l')
-                seen_shell = 1;     /* "shell <prio> ..." 行 */
+                seen_shell = 1;
             if (n > 24)
                 break;
         }
@@ -2446,7 +2247,7 @@ static void cmd_slogdemo(void)
     sys3(ES_NR_fdwrite, fd, (long)m2, sizeof(m2));
     sys3(ES_NR_fdwrite, fd, (long)m3, sizeof(m3));
     while (n < 8 && sys3(ES_NR_fdread, fd, (long)line, 64) > 0)
-        n++;                      /* 倾倒:一行一回执("[X] text\n") */
+        n++;
     sys1(ES_NR_fdclose, fd);
     sys_puts("slog: dumped ");
     sys_put_dec((u64)n);
@@ -2456,7 +2257,7 @@ static void cmd_slogdemo(void)
 static void shell_line(char *line)
 {
     if (streq(line, "exit")) {
-        sys1(ES_NR_hvc, 3);          /* noreturn:内核收尸 */
+        sys1(ES_NR_hvc, 3);
     } else if (streq(line, "yield")) {
         sys_puts("yielding...\n");
         sys1(ES_NR_hvc, 1);
@@ -2524,11 +2325,11 @@ static void shell_line(char *line)
     } else if (streq(line, "fddemo")) {
         cmd_fddemo();
     } else if (starts(line, "run ")) {
-        cmd_run(line + 4);            /* 站40:args... 直透 busybox */
+        cmd_run(line + 4);
     } else if (streq(line, "bsh")) {
-        cmd_bsh(NULL);                /* 站65:busybox ash 子壳 */
+        cmd_bsh(NULL);
     } else if (starts(line, "bsh ")) {
-        cmd_bsh(line + 4);            /* 站65:bsh <cmd> = sh -c */
+        cmd_bsh(line + 4);
     } else if (streq(line, "rngdemo")) {
         cmd_rngdemo();
     } else if (streq(line, "clockdemo")) {
@@ -2572,7 +2373,6 @@ static void shell_line(char *line)
     } else if (streq(line, "parts")) {
         sys2(ES_NR_demo, RT_U_PARTS, 0);
     } else if (starts(line, "ham add ")) {
-        /* ham add <name> <period-ticks>:心跳实体注册(tick=10ms) */
         const char *p = line + 8;
         char nm[12];
         u32 n = 0, per = 0;
@@ -2614,21 +2414,20 @@ ham_usage:
     } else if (streq(line, "ham ls")) {
         sys2(ES_NR_demo, RT_U_HAM_LS, 0);
     } else if (streq(line, "pscidemo")) {
-        sys2(ES_NR_demo, RT_U_PSCIDEMO, 0);  /* 站55:AFFINITY_INFO 三脸 */
+        sys2(ES_NR_demo, RT_U_PSCIDEMO, 0);
     } else if (streq(line, "pscioff")) {
-        sys2(ES_NR_demo, RT_U_PSCIOFF, 0);   /* 站55:SYSTEM_OFF(干净死) */
+        sys2(ES_NR_demo, RT_U_PSCIOFF, 0);
     } else if (streq(line, "pscireset")) {
-        sys2(ES_NR_demo, RT_U_PSCIRESET, 0); /* 站55:SYSTEM_RESET(重启) */
+        sys2(ES_NR_demo, RT_U_PSCIRESET, 0);
     } else if (streq(line, "dbgdemo")) {
-        sys2(ES_NR_demo, RT_U_DBGDEMO, 0);   /* 站53:陷阱代访自证 */
+        sys2(ES_NR_demo, RT_U_DBGDEMO, 0);
     } else if (streq(line, "svcdemo")) {
-        svc_govern();                /* 站51:治理面交互复跑(门禁锚) */
+        svc_govern();
     } else if (streq(line, "health")) {
         sys2(ES_NR_demo, RT_U_HEALTH, 0);
     } else if (streq(line, "logdemo")) {
-        sys3(ES_NR_demo, RT_U_LOGDEMO, 0, 0);   /* 0=1 次(站50 参数面) */
+        sys3(ES_NR_demo, RT_U_LOGDEMO, 0, 0);
     } else if (starts(line, "logdemo ")) {
-        /* logdemo N:N 次重复(轮转灌满面);界内一位数即可触发 */
         u64 n = 0;
         u32 i = 8;
 
@@ -2639,7 +2438,6 @@ ham_usage:
         else
             sys_puts("usage: logdemo [N]\n");
     } else if (starts(line, "loglevel")) {
-        /* loglevel <lvl> | loglevel <mod> <lvl>:参数串整串直递内核解析 */
         if (line[8] != ' ')
             sys_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
         else
@@ -2649,7 +2447,6 @@ ham_usage:
     } else if (streq(line, "logdump")) {
         sys2(ES_NR_demo, RT_U_LOGDUMP, 0);
     } else if (starts(line, "logctrl")) {
-        /* logctrl [flush|stat|echo on|off]:参数串整串直递内核解析 */
         if (line[7] == '\0')
             sys3(ES_NR_demo, RT_U_LOGCTRL, (long)"", 0);
         else if (line[7] == ' ')
@@ -2661,7 +2458,7 @@ ham_usage:
     } else if (streq(line, "crashinfo")) {
         sys2(ES_NR_demo, RT_U_CRASHINFO, 0);
     } else if (starts(line, "gcore ")) {
-        cmd_gcore(line + 6);          /* 站64:core 文件 hex 转储 */
+        cmd_gcore(line + 6);
     } else if (streq(line, "futexdemo")) {
         cmd_futexdemo();
     } else if (streq(line, "sigdemo")) {
@@ -2717,7 +2514,6 @@ ham_usage:
     }
 }
 
-/* 用户栈(boot 锻帧用;落 .user 段=用户窗)。 */
 char rt_shell_ustack[16384] __attribute__((aligned(16)));
 
 void rt_shell_task(void *arg)
@@ -2725,20 +2521,19 @@ void rt_shell_task(void *arg)
     unsigned int idx = 0;
 
     (void)arg;
-    init_inittab();                  /* 站40:sysinit/once/wait/respawn */
-    svc_govern();                    /* 站51:清单治理域(有序+门+上限) */
+    init_inittab();
+    svc_govern();
     sys_puts("rtos> ");
     for (;;) {
         char c;
 
         if (sys3(ES_NR_read, 0, (long)&c, 1) != 1)
-            continue;                /* 0=EOF(^D,站68G 一次性)或负 errno:
-                                      * 丢弃即续读,下一 read 继续阻塞 */
+            continue;
         if (c == '\r' || c == '\n') {
             sys3(ES_NR_write, 1, (long)"\n", 1);
             linebuf[idx] = '\0';
             shell_line(linebuf);
-            init_poll();             /* 站40:respawn 探询(循环拍) */
+            init_poll();
             idx = 0;
             sys_puts("rtos> ");
         } else if ((c == 0x7f || c == '\b') && idx > 0) {

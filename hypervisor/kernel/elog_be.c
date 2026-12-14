@@ -1,14 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-/*
- * elog_be.c — eshine_log 契约的 EL2 侧后端钩子(站 49)
- *
- * clock=cntpct/freq(us);emit_str=console 行级锁窗内整行(站 22A
- * 行级原子纪律——锁内 pl011 直写,\n→\r 与 console_putc 同律);
- * panic_char=裸 pl011 无锁(panic 路径,仅 panicking CPU);
- * ring_store=console 锁窗内 raw(环完整性,4 CPU 多写者)。
- * log_halt 用核心弱默认(wfi 环);log_vsnprintf 用核心自带实现。
- */
 #include "kernel/include/types.h"
 #include "kernel/include/console.h"
 #include "drivers/include/uart.h"
@@ -27,7 +18,7 @@ unsigned long long log_clock_us(void)
 
 void log_emit_char(char c)
 {
-    console_putc(c);                  /* 原语持锁(站 22A) */
+    console_putc(c);
 }
 
 void log_emit_str(const char *s, unsigned int len)
@@ -37,7 +28,7 @@ void log_emit_str(const char *s, unsigned int len)
     console_lock();
     for (i = 0; s && i < len; i++) {
         if (s[i] == '\n')
-            uart_putc('\r');         /* 终端换行惯例,console_putc 同律 */
+            uart_putc('\r');
         uart_putc(s[i]);
     }
     console_unlock();
@@ -59,9 +50,6 @@ void log_ring_store(const char *buf, unsigned int len, unsigned int level,
     console_unlock();
 }
 
-/* ============================================================
- * 控制面(shell 四命令的命令体;本 TU 自注册模块 "elog")
- * ============================================================ */
 LOG_MODULE_REGISTER("elog");
 
 static void mod_count_cb(const char *name, unsigned int level, void *u)
@@ -78,7 +66,6 @@ unsigned int elog_mod_count(void)
     return n;
 }
 
-/* 级别词→枚举:off/err/wrn/inf/dbg/trc 或数字 0-5;-1=未识 */
 static int level_by_word(const char *s, unsigned int len)
 {
     static const char *names[6] = { "off", "err", "wrn", "inf", "dbg", "trc" };
@@ -106,16 +93,14 @@ void elog_logdemo(void)
     LOG_ERR("logdemo err line %d\n", 1);
     LOG_WRN("logdemo wrn line %d\n", 2);
     LOG_INF("logdemo inf line %d\n", 3);
-    LOG_DBG("logdemo dbg line %d\n", 4);    /* 默认 INF:两行滤除面 */
+    LOG_DBG("logdemo dbg line %d\n", 4);
     LOG_TRC("logdemo trc line %d\n", 5);
-    for (i = 0; i < 10; i++)                /* burst=3/10 发:限流面 */
+    for (i = 0; i < 10; i++)
         if (eshine_log_ratelimit(&rl, 1000000, 3))
             pass++;
     LOG_INF("ratelimit pass=%u suppressed=%u\n", pass, rl.suppressed);
 }
 
-/* "loglevel <lvl>"(全局) | "loglevel <mod> <lvl>"(per 模块);
- * args 已剥命令词(壳层惯例) */
 void elog_loglevel_args(const char *args)
 {
     char w1[16], w2[16];
@@ -125,7 +110,6 @@ void elog_loglevel_args(const char *args)
         args++;
     while (args[n1] && args[n1] != ' ' && n1 < sizeof(w1) - 1)
         n1++;
-    /* 注:n1 递进在循环体内(先取长后拷贝,免二次走查) */
     {
         unsigned int j;
 
@@ -149,7 +133,7 @@ void elog_loglevel_args(const char *args)
         console_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
         return;
     }
-    if (n2 == 0) {                          /* 单词面=全局级别 */
+    if (n2 == 0) {
         int lvl = level_by_word(w1, n1);
 
         if (lvl < 0) {
@@ -162,7 +146,7 @@ void elog_loglevel_args(const char *args)
         console_puts("\n");
         return;
     }
-    {                                       /* 双词面=per 模块 */
+    {
         int lvl = level_by_word(w2, n2);
 
         if (lvl < 0) {

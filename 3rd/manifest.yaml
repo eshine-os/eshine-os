@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-# eshine-os 外部件台账(站六十二:版本 pin+SBOM;站 59 LEDGER.md 的
-# 机器可读形)。纪律:一行一组件先于一个 tarball(append-only);GPL 仓外
-# 隔离(in-repo: false);sha256=in-repo 工件的钉死哈希。
-# 校验:tools/sbom-check.py(台账完整性脚本,门 [179])。
+# Pin each bundled archive by SHA-256. Keep GPL components external.
 
 components:
   - name: musl

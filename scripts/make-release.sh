@@ -1,15 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-#
-# 站六十三:发布镜像 tar——在隔离 staging 树从受控源码 + 白名单构建四件 +
-# run 入口 + 工件账 + 合规面(LICENSE/LICENSING.md/NOTICE/LICENSES/
-# 3rd/notices) + 对应源码包,组装 release/eshine-os-<ver>/ 打成
-# release/eshine-os-<ver>.tar.gz。发布=可解包即靴:run.sh 直起 QEMU,
-# 自靴判据(脚本尾部)在解包现场重演 musl hello 全链。
-#
-# 退出面:0=发布件+自靴绿;1=构建红;2=发布件红;3=自靴红。
-# 用法:bash scripts/make-release.sh
+# Boot the extracted archive to catch missing release files.
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
@@ -91,7 +83,6 @@ install -m 0644 "$SRC"/LICENSES/*.txt "$IMG/LICENSES/"
 install -m 0644 "$SRC"/3rd/notices/*.txt "$IMG/3rd/notices/"
 install -m 0644 "$SRC_TAR" "$IMG/source/eshine-os-$VER-src.tar.gz"
 
-# 工件账:版本+提交+四件 sha256+载荷许可+ramfs清单+对应源码(站 61/63 发布面)
 python3 - "$IMG" "$VER" "$COMMIT_SHA" <<'PYEOF'
 import hashlib, json, os, sys
 
@@ -137,12 +128,9 @@ with open(os.path.join(img, "manifest.json"), "w", encoding="utf-8") as f:
     f.write("\n")
 PYEOF
 
-# run 入口:站 61 eshine-image.bb 同形(启动参数=机器定义单一事实源
-# eshine-qemu-a57-type1.conf 的镜像面;串口 socket 路径可入参)。
+# Keep the loader addresses in sync with the Yocto machine definition.
 cat > "$IMG/run.sh" <<'RUNEOF'
 #!/bin/sh
-# eshine-os release boot entry (station 63; params mirror the machine
-# definition meta-eshine/conf/machine/eshine-qemu-a57-type1.conf).
 # Usage: ./run.sh [serial-socket-path]
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"

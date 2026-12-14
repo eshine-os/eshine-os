@@ -37,8 +37,6 @@ SECTIONS
         *(.data .data.*)
     } :data
 
-    /* 站49:eshine_log 模块注册段(linker section 聚合,GNU ld 自动
-     * 给 __start_/__stop_;level 运行时可改故入 data 段) */
     .eshine_log_mods : {
         KEEP(*(.eshine_log_mods))
     } :data
@@ -51,15 +49,13 @@ SECTIONS
 
     .stack (NOLOAD) : {
         . = ALIGN(16);
-        . += 0x4000;                /* 16 KB EL2 stack */
+        . += 0x4000;
         __stack_top = .;
     } :data
 
     .secstack (NOLOAD) : {
         . = ALIGN(16);
-        . += 0x3000;                /* 站十八D 4KB;站十九D 两页;站二十 三页:
-                                     * CPU1 驻 top,CPU2 驻 top-0x1000,
-                                     * CPU3(vm0.vcpu1 专泵)驻 top-0x2000 */
+        . += 0x3000;
         secondary_stack_top = .;
     } :data
 

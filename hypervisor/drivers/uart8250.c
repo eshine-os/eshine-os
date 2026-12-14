@@ -1,13 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /*
- * Polling 8250/16550A (and Synopsys DesignWare APB) UART driver.
- *
- * Board headers configure:
- *   PLAT_UART_BASE       MMIO base address
- *   PLAT_UART_REG_SHIFT  Register index shift (default 2 = 32-bit stride)
- *   PLAT_UART_REG_WIDTH  MMIO access width in bits: 32 (default) or 8
- *   PLAT_UART_DIVISOR    16-bit baud divisor (0 = preserve bootloader setup)
+ * The board selects the register stride and access width independently.
+ * A zero divisor preserves the baud rate set by the bootloader.
  */
 #include "drivers/include/uart.h"
 #include "drivers/include/uart8250.h"
@@ -83,7 +78,7 @@ void uart8250_init(void)
     u32 lcr = rd(UART8250_LCR);
     if (lcr & LCR_DLAB)
         wr(UART8250_LCR, lcr & ~LCR_DLAB);
-    wr(UART8250_IER, 0);                        /* Polling mode: mask IRQs */
+    wr(UART8250_IER, 0);
     if (PLAT_UART_DIVISOR > 0u) {
         wr(UART8250_LCR, LCR_WLEN_8N1 | LCR_DLAB);
         wr(UART8250_DLL, PLAT_UART_DIVISOR & 0xFFu);

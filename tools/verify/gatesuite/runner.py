@@ -218,7 +218,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
 
 def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                opts: RunOptions) -> list[GateResult]:
-    """Run a shared-boot batch: one fixture,每门独立判据.
+    """Share one boot while evaluating each gate independently.
 
     A gate that fails is retried on a fresh boot (same --retries
     semantics); a fixture that cannot be established is retried up to

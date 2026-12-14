@@ -1,11 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/* eshine-rtos 用户窗链接脚本(mmap 窗 0x40C00000..0x40E00000):
- * 静态 musl hello 落窗内,hint-mmap 直挂。
- *
- * 首个 PT_LOAD 包含 ELF 头和程序头，供 VM2 Linux 通过 AT_PHDR
- * 向 musl 提供程序头表。可写数据从独立的 4 KiB 页开始。
- * init_array 符号显式供(musl 弱引用,零长度也成立)。 */
+/* Link user programs inside the RTOS mmap window. */
 OUTPUT_FORMAT(elf64-littleaarch64)
 OUTPUT_ARCH(aarch64)
 ENTRY(_start)

@@ -2,28 +2,13 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十:三段消息 IPC(Send-Recv-Reply)——微内核同步消息传递
- * 机制的自实现:通道(到达面=站 17 信号量的
- * 阻塞/超时机器)+coid 连接实体+引用计数(六差距①)+优先级序到达
- * 队列+优先级传播(六差距②,发送者阻塞→提权阻塞中的接收者,
- * 发送者优先级继承;还原锚=base_prio,与站 18B PI 同律)+
- * abort 超时面(未收走=直接撤+ETIMEDOUT;已收走=递 UNBLOCK 脉冲
- * 予服务器,UNBLOCK 通知脉冲;CHF_UNBLOCK 门控=通道 flags 体系
- * 之首面)+命名登记(六差距④:层级路径分段比较;真层级树=站 31)
- * +脉冲(8B code+value 异步不阻塞,rcvid=0;系统码负/用户码≥0)。
- *
- * v0 中继与边界(诚实入档):消息 ≤64B 走内核槽中继——每拷贝都
- * 发生在对应进程的 SVC 语境,零跨址空间 VA 访问;长消息映射
- * /fast 寄存器路径/单拷贝共享窗=跨址空间/跨 VM 优化面,
- * 站 31(用户态 server)/跨 VM 站后议;iov 同理。事件绑定族
- * (六差距⑤)的 v0 面=msg_pulse(coid) 即 SIGEV_PULSE 形,
- * ionotify/扩展位后议。 */
-
 static struct rt_chan chans[RT_CH_MAX];
 static unsigned long msg_lock;
 static struct rt_conn conns[RT_CONN_MAX];
 static struct rt_msg msgs[RT_MSGSLOT_MAX];
-/* Final CLOSE has admission capacity even when all ordinary slots are busy. */
+/*
+ * Final CLOSE has admission capacity even when all ordinary slots are busy.
+ */
 static struct rt_msg fd_closes[RT_OPEN_FILE_MAX];
 
 enum { MSG_QUEUED, MSG_RECEIVED, MSG_REPLIED, MSG_ORPHANED };
@@ -32,11 +17,7 @@ static bool channel_has_fd_requests(int chid);
 static bool msg_post(rt_sem_t *sem);
 static struct rt_name names[RT_NAME_MAX];
 
-/* 站37:长槽池——>64B 消息拷入内核缓冲("≤1024B 短消息
- * 拷缓冲"形状;>1024B 映射形=后弧)。生命周期=消息本尊:归还
- * 三口即所有 used=0 位(sender 正常醒/abort 未收走直接撤/reply
- * 见 aborted 静默收尾)——拷槽进/槽出,MsgRead 镜像收后按偏移
- * 再读所持(延迟访问),全程不重拷。 */
+/* Out-of-line payloads stay allocated until the message slot is released. */
 static u8   long_used[RT_MSGLONG_MAX];
 static char long_bufs[RT_MSGLONG_MAX][RT_MSG_LONG];
 
@@ -47,7 +28,7 @@ static u32 long_alloc(void)
     for (i = 0; i < RT_MSGLONG_MAX; i++)
         if (!long_used[i]) {
             long_used[i] = 1;
-            return i + 1;            /* 1 基:0=无(m.零初始化友好) */
+            return i + 1;
         }
     return 0;
 }
@@ -75,8 +56,6 @@ static void msg_zero(void *dst, u32 n)
         *d++ = 0;
 }
 
-/* ---- 通道面 ---- */
-
 int rt_msg_ch_create(u32 flags)
 {
     u64 d = rt_spin_lock(&msg_lock);
@@ -94,11 +73,11 @@ int rt_msg_ch_create(u32 flags)
             rt_sem_init(&chans[i].msgs, 0);
             chans[i].used = 1;
             rt_spin_unlock(&msg_lock, d);
-            return (int)i + 1;          /* chid 1..N(0=非法) */
+            return (int)i + 1;
         }
     }
     rt_spin_unlock(&msg_lock, d);
-    return -12;                        /* -ENOMEM */
+    return -12;
 }
 
 int rt_msg_ch_destroy(int chid)
@@ -114,11 +93,13 @@ int rt_msg_ch_destroy(int chid)
         rt_spin_unlock(&msg_lock, d);
         return -22;
     }
-    /* Preserve ordinary channel destruction and client deadlines.
-     * FD requests must finish before this channel can be recycled. */
+    /*
+     * Preserve ordinary channel destruction and client deadlines. FD requests
+     * must finish before this channel can be recycled.
+     */
     if (channel_has_fd_requests(chid)) {
         rt_spin_unlock(&msg_lock, d);
-        return -16;                /* EBUSY */
+        return -16;
     }
     for (u32 i = 0; i < RT_MSGSLOT_MAX; i++) {
         struct rt_msg *m = &msgs[i];
@@ -218,12 +199,8 @@ int rt_msg_conn_ref(int coid)
     return conn ? 0 : -22;
 }
 
-/* ---- 命名面(六差距④:层级路径分段比较;平表=站内尺度) ---- */
-
 static int name_cmp(const char *a, const char *b)
 {
-    /* 分段比较:逐 segment 精确匹配,杜绝前缀误中("/ipc/dem" 不中
-     * "/ipc/demo");相较平表线性 strcmp 的层级化路由修正在此。 */
     while (*a == *b) {
         if (*a == '\0')
             return 0;
@@ -309,10 +286,7 @@ int rt_msg_name_open(const char *path)
     return coid;
 }
 
-/* 站50:前缀路由——深径未挂者按最长前缀寻径("/proc/meminfo" ->
- * "/proc");精确命中优先(自全长起逐级截短到根);服务器收 OPEN 带
- * 全径自解析子径。命中=路由归属,不命中=调用方原回退(ramfs 元名),
- * 既有语义不动。 */
+/* Route by longest prefix and let the server resolve the full path. */
 int rt_msg_name_prefix_open(const char *path)
 {
     char pre[RT_NAME_PATH];
@@ -326,7 +300,7 @@ int rt_msg_name_prefix_open(const char *path)
     }
     pre[n] = '\0';
     if (path[n])
-        return -36;                   /* -ENAMETOOLONG */
+        return -36;
     for (;;) {
         int coid = rt_msg_name_open(pre);
 
@@ -335,14 +309,16 @@ int rt_msg_name_prefix_open(const char *path)
         while (n > 1 && pre[n - 1] != '/')
             n--;
         if (n <= 1)
-            return -2;               /* 到根皆无主 */
-        n--;                         /* 截去尾段(含 '/') */
+            return -2;
+        n--;
         pre[n] = '\0';
     }
 }
 
-/* The IPC lock serializes queue ownership, reply and timeout. Waiters
- * arm under that lock and drop it before calling the scheduler. */
+/*
+ * The IPC lock serializes queue ownership, reply and timeout. Waiters arm
+ * under that lock and drop it before calling the scheduler.
+ */
 static bool msg_post(rt_sem_t *sem)
 {
     rt_task_t *task = sem->wq_head;
@@ -499,8 +475,10 @@ static struct msg_files msg_free(struct rt_msg *m)
     return files;
 }
 
-/* The references left the message. Keep removal and release in a
- * short non-preemptible interval so task teardown cannot strand them. */
+/*
+ * The references left the message. Keep removal and release in a short
+ * non-preemptible interval so task teardown cannot strand them.
+ */
 static void msg_unlock_and_put(struct msg_files files, u64 daif)
 {
     rt_spin_unlock(&msg_lock, rt_daif_save());
@@ -666,8 +644,10 @@ long rt_msg_send_fd(struct rt_open_file *file, struct rt_open_file *result,
     return msg_send(coid, req, sizeof(*req), reply, len, ticks, 0, NULL, file, result);
 }
 
-/* Ordinary reply IDs retain their original encoding. CLOSE uses an
- * independent slot plus a sequence number so it survives file-slot ABA. */
+/*
+ * Ordinary reply IDs retain their original encoding. CLOSE uses an
+ * independent slot plus a sequence number so it survives file-slot ABA.
+ */
 #define FD_CLOSE_RCVID (1ULL << 62)
 #define FD_CLOSE_SLOT_MASK 0x7Fu
 _Static_assert(RT_OPEN_FILE_MAX <= FD_CLOSE_SLOT_MASK + 1u, "CLOSE reply ID slot");
@@ -836,9 +816,6 @@ long rt_msg_read(int chid, u64 rcvid, u64 off, void *buf, u32 len)
 static long srv_recv1(int chid, char *buf,
                      struct rt_recvinfo *ri, u64 ticks);
 
-/* ---- demo 体(sys_demo 蹦床 spawn;服务器=内核任务直调本层) ----
- * 站37 长消息服务器:收 1024B(len>64 自动走长槽),msg_read 两段
- * 512B 镜像验图案,回执 42(收后按偏移再读所持=MsgRead 延迟访问)。 */
 void rt_msg_long_server(void *arg)
 {
     int chid = rt_msg_ch_create(0);
@@ -854,7 +831,6 @@ void rt_msg_long_server(void *arg)
             rt_puts_u64("long: got len=", (u64)ri.len, "\n");
             if (ri.len != 1024)
                 ok = 0;
-            /* MsgRead 镜像:收后按偏移两段再读(不重拷,槽在) */
             n1 = rt_msg_read(chid, ri.rcvid, 0, half, 512);
             for (i = 0; i < 512; i++)
                 if (half[i] != (char)(u8)(i & 0xFF))
@@ -875,12 +851,7 @@ void rt_msg_long_server(void *arg)
         rt_msg_ch_destroy(chid);
     }
     return;
-    /* 单发单收即收场:服务器任务自行退场(task exit 池回收) */
 }
-
-/* ---- 旧 demo 体 ----
- * 三案:ipc=三段全链+优先级传播实证;pulse=异步脉冲 5 连发;
- * abort=发送者超时先走+UNBLOCK 脉冲(服务端解阻塞通知)。 */
 
 static long srv_recv1(int chid, char *buf,
                       struct rt_recvinfo *ri, u64 ticks)
@@ -888,7 +859,6 @@ static long srv_recv1(int chid, char *buf,
     return rt_msg_recv(chid, buf, RT_MSG_BYTES, ticks, ri);
 }
 
-/* ipcdemo 服务器:建道+挂名+收一答一(v+1)+还原收场 */
 void rt_msg_demo_server(void *arg)
 {
     int chid = rt_msg_ch_create(0);
@@ -909,8 +879,6 @@ void rt_msg_demo_server(void *arg)
         rt_msg_ch_destroy(chid);
 }
 
-/* 占先干扰:窗内 1 拍自旋+1 拍睡的占空循环(不给服务器让路就
- * 永远轮不到——提权让 recv 者越它而行,传播的活证面) */
 void rt_msg_demo_spinner(void *arg)
 {
     u64 until = rt_ticks + (u64)(unsigned long)arg;
@@ -919,12 +887,11 @@ void rt_msg_demo_spinner(void *arg)
         u64 t = rt_ticks;
 
         while (rt_ticks == t)
-            ;                          /* 1 拍自旋 */
-        rt_sleep_ticks(1);             /* 1 拍睡:服务器(20)得隙起立 */
+            ;
+        rt_sleep_ticks(1);
     }
 }
 
-/* pulsedemo 服务器:挂名+排 5 脉冲+总和自证后收场 */
 void rt_msg_pulse_server(void *arg)
 {
     int chid = rt_msg_ch_create(0);
@@ -937,7 +904,7 @@ void rt_msg_pulse_server(void *arg)
     if (chid > 0 && rt_msg_name_attach("/ipc/pulse", chid) == 0) {
         while (got < 5) {
             if (srv_recv1(chid, buf, &ri, 300) != 0)
-                break;                 /* 超时:脉冲失窃,提前收场 */
+                break;
             if (ri.rcvid == 0) {
                 sum += (u64)ri.code;
                 got++;
@@ -951,9 +918,6 @@ void rt_msg_pulse_server(void *arg)
         rt_msg_ch_destroy(chid);
 }
 
-/* abortdemo 服务器:挂名(CHF_UNBLOCK)+收下不发(持)+再收
- * UNBLOCK 脉冲(rcvid=0, code=-1,value=被持 rcvid)+礼貌 REPLY
- * 收尾槽+自证收场 */
 void rt_msg_abort_server(void *arg)
 {
     int chid = rt_msg_ch_create(RT_CHF_UNBLOCK);
@@ -964,12 +928,12 @@ void rt_msg_abort_server(void *arg)
     (void)arg;
     if (chid > 0 && rt_msg_name_attach("/ipc/abort", chid) == 0) {
         if (srv_recv1(chid, buf, &ri, 300) == 0 && ri.rcvid)
-            held = ri.rcvid;           /* 收下,故意不发(客户在等) */
+            held = ri.rcvid;
         if (held && srv_recv1(chid, buf, &ri, 300) == 0 &&
             ri.rcvid == 0 && ri.code == RT_PULSE_UNBLOCK) {
             rt_puts_hex("abort: unblock pulse value=0x", ri.value,
                         "\n");
-            rt_msg_reply(chid, held, buf, 0, -3);   /* 礼貌收尾槽 */
+            rt_msg_reply(chid, held, buf, 0, -3);
         }
         rt_msg_name_detach("/ipc/abort");
     }

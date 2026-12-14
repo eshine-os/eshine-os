@@ -12,7 +12,7 @@ static void timer_arm_next(void)
 
     __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
     __asm__ volatile("msr cnthp_cval_el2, %0" :: "r"(now + freq));
-    __asm__ volatile("msr cnthp_ctl_el2, %0" :: "r"(1UL));   /* enable, 未掩 */
+    __asm__ volatile("msr cnthp_ctl_el2, %0" :: "r"(1UL));
 }
 
 void timer_init(void)
@@ -24,8 +24,7 @@ void timer_init(void)
 
 void timer_handler(void)
 {
-    /* 站19D:三核各起一拍,共享计数只由 CPU0 记账(3 拍/秒的漂移
-     * 不许进宿主 uptime);次级的 26 = 纯兜底面(sweep 驱动+泵醒)。 */
+    /* Only CPU 0 advances the shared clock. */
     if (cpu_id() == 0U)
         ticks++;
     timer_arm_next();

@@ -4,7 +4,6 @@
 set -e
 D="$(cd "$(dirname "$0")/.." && pwd)"
 . "$D/scripts/env.sh"
-# 第十四站:Linux guest 内核(槽 2;Image 存在才装载,几何:PA 0x58080000)
 IMG="$ESHINE_LINUX_IMAGE"
 INITRD="$ESHINE_INITRAMFS"
 QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
@@ -16,7 +15,7 @@ else
   echo "         vm2 will refuse to start; run scripts/bootstrap.sh --fetch" >&2
   echo "         (or --adopt --from ...), then restart make run." >&2
 fi
-# 第十五站:initramfs 定长 8MB 槽(IPA 0x44000000 = 宿主 0x5C000000)
+# The guest sees this slot at IPA 0x44000000.
 if [ -f "$INITRD" ]; then
   EXTRA="$EXTRA -device loader,file=$INITRD,addr=0x5C000000,force-raw=on"
 else

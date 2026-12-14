@@ -60,7 +60,6 @@ class QemuSession:
         self.gate_deadline: float | None = None
         self._closed = False
 
-    # -- lifecycle -----------------------------------------------------
     def _spawn(self) -> None:
         if os.path.exists(self.sock_path):
             os.unlink(self.sock_path)
@@ -137,7 +136,6 @@ class QemuSession:
                 break
         return bool(self.buf), banner in self.buf
 
-    # -- io ------------------------------------------------------------
     def recv(self, timeout: float = 1.0) -> bytes:
         assert self.sock is not None
         self.sock.settimeout(timeout)
@@ -207,12 +205,11 @@ class QemuSession:
         return self.buf[-n:]
 
     def flooded(self, start: int = 0) -> bool:
-        """Detect the known all-space flood (station 58 family)."""
+        """Detect a stream of spaces on the console."""
         w = self.buf[start:]
         return (b"wvtrip: all-space chunk" in w
                 or b" " * 512 in w)
 
-    # -- teardown ------------------------------------------------------
     def close(self, keep: bool = False) -> None:
         if self._closed:
             return

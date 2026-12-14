@@ -1,12 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-/*
- * Board HAL selector (Phase 2).
- *
- * The build selects the target board via Makefile `BOARD=<name>` which injects
- * a PLAT_BOARD_<NAME> macro. Defaulting to QEMU virt preserves standalone
- * compilation of headers that include version.h / platform.h.
- */
+/* Standalone header builds default to QEMU virt. */
 #ifndef ESHINE_PLATFORM_H
 #define ESHINE_PLATFORM_H
 
@@ -26,7 +20,8 @@
 
 /*
  * Guest virtual machine IPA contract (matches tools/dtb/eshine-*.dts).
- * Distinct from host physical addresses so guests remain portable across boards.
+ * Distinct from host physical addresses so guests remain portable across
+ * boards.
  */
 #define PLAT_GUEST_RAM_IPA         0x40000000UL
 #define PLAT_GUEST_RAM_IPA_END     0x80000000UL

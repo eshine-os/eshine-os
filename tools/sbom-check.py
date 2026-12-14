@@ -1,18 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-"""站六十二:SBOM 台账与 REUSE 完整性双向校验(门 [179] 消费者)。
-
-校验面(全部绿才算过):
-  1. manifest.yaml 每组件字段齐(名/版/许可/来源/in-repo);
-  2. 双向核对:in-repo 工件与 3rd/*.tar.gz 一一对应、版本 pin、sha256 一致;
-  3. 许可表达式校验:in-repo 组件严禁包含 GPL/LGPL/AGPL/BSL 任意变体;
-  4. NOTICE 列全组件名且引用 3rd/notices/ 归档;
-  5. LICENSE 与 LICENSES/GPL-2.0-only.txt 全文逐字节一致(>=15KB);
-  6. REUSE.toml 语义有效且覆盖所有 in-repo 工件、notices 与入仓 ELF。
-
-用法:python3 tools/sbom-check.py   # 0=全绿;非 0=首红项
-"""
+"""Check component metadata, archive hashes and license notices."""
 import fnmatch
 import glob
 import hashlib
@@ -29,7 +18,7 @@ FORBIDDEN_V3_RE = re.compile(r"^(?:A?L?GPL)-3\.0", re.IGNORECASE)
 
 
 def load_manifest(path):
-    """极简 YAML 子集解析(components: 下连行 '- key: value')。"""
+    """Parse the flat component list supported by this manifest."""
     comps = []
     cur = None
     with open(path, encoding="utf-8") as f:
@@ -50,7 +39,6 @@ def load_manifest(path):
 
 
 def sha256_file(path):
-    """流式 sha256。"""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -59,7 +47,7 @@ def sha256_file(path):
 
 
 def license_tokens(expr):
-    """拆分 SPDX 许可表达式为独立许可标识词元。"""
+    """Split the SPDX expression into license identifiers."""
     return [
         tok for tok in re.findall(r"[A-Za-z0-9.+-]+", expr)
         if tok not in ("AND", "OR", "WITH")
@@ -67,7 +55,7 @@ def license_tokens(expr):
 
 
 def validate_reuse_toml(toml_path, required_targets):
-    """校验 REUSE.toml 版本、非空注解、禁令及关键无头路径覆盖。"""
+    """Check REUSE coverage for files without inline license headers."""
     try:
         with open(toml_path, "rb") as f:
             data = tomllib.load(f)
@@ -151,7 +139,7 @@ def main():
             print("FAIL: invalid in-repo value %r on %s" % (c["in-repo"], c["name"]))
             return 1
 
-    # 双向核对:3rd/*.tar.gz 必须全部已在 manifest.yaml 登记为 in-repo: true
+    # Reject unlisted archives as well as missing files.
     disk_tarballs = sorted(
         os.path.relpath(p, REPO).replace(os.sep, "/")
         for p in glob.glob(os.path.join(REPO, "3rd", "*.tar.gz"))

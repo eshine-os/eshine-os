@@ -56,11 +56,7 @@ def wait_quiet(s, *, quiet_s: float = 0.25, timeout_s: float = 5.0,
                anchor: str | bytes = "svc: governed") -> None:
     """Wait until the VM0 boot output quiesces (or the anchor appears).
 
-    Station 69: replaces the fixed 2.5 s pre-attach sleep.  The service
-    storm after `init: inittab processed` ends with `svc: governed`; on
-    a quiet boot nothing more arrives at all.  Either way we attach as
-    soon as the console stops printing, instead of always paying 2.5 s
-    per VM0 boot (100+ gates).
+    Quiet boots may never print the service marker.
     """
     import socket
 
@@ -142,10 +138,7 @@ def attach_vm(s, vm_id: int, prompt: str | bytes, *,
               timeout_s: float = 60.0) -> None:
     """Switch the console to a guest and wake its shell prompt.
 
-    RX injection can lose a byte under load (station 23/24 family); the
-    bounded newline retries keep a lost wake from failing the fixture.
-    The anchor still only accepts a real prompt (CRLF + prompt), never a
-    startup half-line.
+    Require a complete prompt so partial boot output cannot match.
     """
     p = s.mark()
     s.send("vmconsole %d\n" % vm_id)
@@ -155,11 +148,8 @@ def attach_vm(s, vm_id: int, prompt: str | bytes, *,
     p = s.mark()
     last: Exception | None = None
     deadline = time.time() + timeout_s
-    # Pump often: the RX wake loss (station 23/24 family) drops a byte,
-    # it does not make the guest slow, so a 12s wait per newline spends
-    # most of the attach budget on one lost byte.  Each pump re-sends the
-    # wake and waits only ~1.5s before trying again; `wake_retries` sets
-    # a bounded number of pumps and `timeout_s` bounds the whole attach.
+    # A lost wake byte can consume the entire attach timeout. Bound each wait
+    # as well as the total number of attempts.
     max_tries = max(1, wake_retries) * 5
     for _ in range(max_tries):
         if time.time() > deadline:
@@ -190,10 +180,7 @@ def escape_pump(s, anchor: str | bytes = "console -> host", *,
                 timeout_s: float = 25.0) -> None:
     """Send the 0x1d escape and re-send until the anchor appears.
 
-    The escape byte travels the same RX injection path as the attach
-    wake (station 23/24 lost-byte family); one send + long wait loses
-    the whole scenario on a dropped byte.  Re-send every ~1.5s within
-    the deadline instead.
+    A dropped escape byte leaves the console attached to the guest.
     """
     p = s.mark()
     deadline = time.time() + timeout_s

@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-"""站 31:构建期打包 rootfs——tools/ramfs 目录树 -> cpio(newc) 归档。
-
-ramfs 服务器(rtos/rt_fsrv.c)开机解析此归档:newc 磁带格式,
-110B 头(6B 魔数 "070701" + 13 段 8 字符大写十六进制域)+
-名字(含 NUL)+4 对齐补零 + 数据 + 4 对齐,TRAILER!!! 收卷。
-域序:ino mode uid gid nlink mtime filesize devmaj devmin rdevmaj
-rdevmin namesize check——filesize@54、namesize@94(头内偏移)。
-路径存相对名(cpio 通例,"etc/motd");服务器挂名时补前导 '/'。
-
-用法:
-  gen_ramfs.py <srcdir> <dstfile>
-  gen_ramfs.py --allowlist <allowlist-file> <srcdir> <dstfile>
-"""
+"""Pack the ramfs tree as a newc archive with relative paths."""
 import argparse
 import os
 import sys
@@ -28,9 +16,9 @@ def entry(name, data, ino):
             len(name) + 1, 0]
     out = b"070701" + "".join(field(v) for v in vals).encode()
     out += name.encode() + b"\0"
-    out += b"\0" * ((4 - len(out) % 4) % 4)      # 头+名补到 4
+    out += b"\0" * ((4 - len(out) % 4) % 4)
     out += data
-    out += b"\0" * ((4 - len(data) % 4) % 4)      # 数据补到 4
+    out += b"\0" * ((4 - len(data) % 4) % 4)
     return out
 
 
@@ -67,12 +55,8 @@ def main(src, dst, allowlist=None):
             blob += entry(rel, data, ino)
             ino += 1
     else:
-        # 站68F 环境雷哨:busybox=GPL 仓外工件,安装拷贝(tools/ramfs/bin/
-        # busybox)曾整段蒸发(宿主环境级,删手未明)——蒸发窗内每次
-        # make 都打"无 busybox 的哑包",早序门 [1]-[42] 不消费它零报警,
-        # 症状只在 bsh/run busybox 现场爆("run: open failed")。打包时
-        # 显式点名,缺件即警告(不阻断:GPL 工件按红线不入库,空树
-        # 打包对早序门合法)。
+        # BusyBox is optional for boot tests and is built outside the source
+        # tree.
         if not os.path.exists(os.path.join(src, "bin", "busybox")):
             print("gen_ramfs: WARN /bin/busybox missing — bsh/run busybox "
                   "gates will fail; run tools/build-busybox.sh first")

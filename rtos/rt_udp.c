@@ -5,8 +5,10 @@
 #include "rtos.h"
 #include "virtio.h"
 
-/* Socket server owns both queues and the port table. Used rings are polled
- * from the receive syscall. The peer uses the Linux virtio-net IRQ. */
+/*
+ * Socket server owns both queues and the port table. Used rings are polled
+ * from the receive syscall. The peer uses the Linux virtio-net IRQ.
+ */
 #define NET_BASE (VIRTIO_BASE + 0x1000UL)
 #define NET_QUEUE_SEL 0x30u
 #define NET_HEADER 10u
@@ -126,7 +128,7 @@ static int net_open(void)
 {
     if (net_read(VR_MAGIC) != VIRTIO_MAGIC ||
         net_read(VR_VERSION) != VIRTIO_VERSION || net_read(VR_DEVICE_ID) != 1)
-        return -19; /* ENODEV */
+        return -19;
     net_write(VR_STATUS, 0);
     fd_zero(&rx, sizeof(rx));
     fd_zero(&tx, sizeof(tx));
@@ -358,7 +360,7 @@ long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply)
     case RT_FDOP_BIND:
         if (socket->port)
             return -ES_EINVAL;
-        return bind_port(socket, (u16)req->a) ? 0 : -98; /* EADDRINUSE */
+        return bind_port(socket, (u16)req->a) ? 0 : -98;
     case RT_FDOP_UDP_SEND: {
         u16 dst_port = (u16)(req->rsv & 0xffffu);
         bool local = (req->rsv & RT_UDP_SEND_LOCAL) != 0u;
@@ -408,6 +410,6 @@ long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply)
         }
         return 0;
     default:
-        return -95; /* EOPNOTSUPP */
+        return -95;
     }
 }

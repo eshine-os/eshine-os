@@ -1,9 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/* 站五十七:AF_UNIX sock demo(musl 真号直连=socket/bind/listen/
- * connect/accept/sendto/recvfrom/shutdown 八门零 patch 判据)。
- * 单进程回环序(connect 先于 accept=队列非空;send 先于 recv=
- * 环内有字)——零重试环零时序=冒烟确定性优先。 */
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>

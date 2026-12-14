@@ -2,25 +2,17 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-/* 站三十七:POSIX mqueue——命名优先级消息队列(资源服务架构
- * 下 msg 型 ops+优先级队列;异步通知事件位留待后续扩展)。
- * 阻塞=站 17 pend 机器第 N 笔复用(满挂发队/空挂取队,单窗 DAIF
- * 形+成功出口缴械律,与 rt_queue/sem 同款——零新等待逻辑)。
- * 高优先先出,同优先 FIFO(插入点=首个严格更低优先者之前)。
- * mqd=内核全局表位;fork 子天然可见同 mqd(POSIX 继承近亲,
- * 无每进程描述符表=后弧记边界)。 */
-
 #define MQ_NAME 16
 
 struct rt_mq {
     u32 used;
-    u32 users;                     /* close 计数(全关即销毁候选) */
+    u32 users;
     char name[MQ_NAME];
     u32 count;
     u64 msg[RT_MQ_DEPTH];
     u8 prio[RT_MQ_DEPTH];
-    rt_task_t *rx_h, *rx_t;        /* 空取等待者 */
-    rt_task_t *tx_h, *tx_t;        /* 满发等待者 */
+    rt_task_t *rx_h, *rx_t;
+    rt_task_t *tx_h, *tx_t;
 };
 
 static struct rt_mq mqs[RT_MQ_MAX];
@@ -48,8 +40,7 @@ static int mq_streq(const char *a, const char *b)
     for (i = 0; i < MQ_NAME; i++) {
         if (a[i] != b[i])
             return 1;
-        if (a[i] == '\0')           /* NUL 即收:NUL 后的槽残值
-                                      * 不参比(首轮 unlink 即此雷) */
+        if (a[i] == '\0')
             return 0;
     }
     return 0;
@@ -78,10 +69,9 @@ long rt_mq_open(const char *path)
             return (long)i + 1;
         }
     }
-    return -12;                     /* -ENOMEM:表满 */
+    return -12;
 }
 
-/* 优先级插入:高先出,同优先 FIFO(插到首个严格更低者之前) */
 static void mq_insert(struct rt_mq *q, u64 val, u32 prio)
 {
     u32 pos = q->count;
@@ -118,7 +108,7 @@ long rt_mq_send(long mqd, u64 val, u32 prio)
         } else {
             rt_cur->wait_src = RT_WSRC_NONE;
             rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;   /* 0=无限等 */
+            rt_cur->pend_deadline = deadline;
             rt_cur->pend_qh = &q->tx_h;
             rt_cur->pend_qt = &q->tx_t;
             __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
@@ -185,7 +175,7 @@ long rt_mq_receive_user(long mqd, void *uval, u64 ticks)
             return 0;
         }
         if (ticks == 0)
-            return -110;            /* no-wait 单次复核即判负 */
+            return -110;
         rt_sched();
         if (rt_cur->timed_out) {
             rt_pend_disarm(rt_cur);
@@ -202,8 +192,6 @@ long rt_mq_close(long mqd)
         return -22;
     if (q->users)
         q->users--;
-    /* POSIX 律:close 只降描述符面;队列本体活到 unlink(后开
-     * 者(若已建)仍可见)。唯一销毁口=rt_mq_unlink。 */
     return 0;
 }
 
@@ -216,5 +204,5 @@ long rt_mq_unlink(const char *path)
             mqs[i].used = 0;
             return 0;
         }
-    return -2;                       /* -ENOENT */
+    return -2;
 }

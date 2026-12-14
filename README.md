@@ -17,7 +17,7 @@
 >
 > **Reading on mobile?** Browse the [Engineering Blog](https://www.eshine-os.org/blog/), join [GitHub Discussions](https://github.com/eshine-os/eshine-os/discussions), or **Star / Watch → Releases only** to follow Raspberry Pi 5 / RK3588 hardware bring-up.
 
-| **54 / 54 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **27.3K LOC** |
+| **54 / 54 Green** | **EL2 MMU + Stage-2** | **RTOS + Linux 6.6** | **24.4K LOC** |
 |---|---|---|---|
 | 0 quarantined (`+2` heavy release gates) | 4-core `W^X` (`RO+X` / `RW+XN`), `.ex_table`, `xvmacl` | Private `vmnet` UDP + identical dual-`PT_LOAD` musl ELFs | Clean-room C & ASM · REUSE 3.3 (`GPL-2.0-only` / `BSD-2-Clause`) |
 
@@ -51,7 +51,7 @@
 
 | Project | Architecture & TCB | Built-in SMP RTOS | License | Where `eshine-os` Fits |
 |---|---|---|---|---|
-| **Xen / KVM** | General-purpose / cloud / auto hypervisors (millions of LOC, Dom0/Linux host) | No | GPLv2 | **6.7K LOC** EL2 hypervisor with no host OS — small enough for one engineer to audit end-to-end |
+| **Xen / KVM** | General-purpose / cloud / auto hypervisors (millions of LOC, Dom0/Linux host) | No | GPLv2 | **6.1K LOC** EL2 hypervisor with no host OS — small enough for one engineer to audit end-to-end |
 | **Jailhouse / Bao** | Static-partitioning embedded Type-1 hypervisors in lightweight C | No (bring your own guest) | GPLv2 / Apache-2.0 | Ships an integrated, from-scratch **2-vCPU SMP RTOS (`VM0`)** + shared musl userland beside Linux 6.6 |
 | **seL4** | Formally verified microkernel (steep proof/framework curve) | Requires userland OS stack | GPLv2 / BSD | Clean-room C/ASM + **54/54 replayable QEMU gates** runnable in 60s via Docker, under **GPL-2.0-only / BSD-2-Clause** |
 
@@ -63,7 +63,7 @@
 
 ![eshine-os 180/180 verification matrix and 25.7K LOC breakdown](https://www.eshine-os.org/assets/verification-matrix.v1.png)
 
-*Figure shows the `180/180` historical baseline snapshot (`25.7K LOC`); `27.04-dev` mainline consolidated those 181 numbered gates into **54/54** numbered subsystem-named green gates (`<NN>.<subsystem>.<name>`, **0** quarantined, including `54.net.vm0_vm2_udp`) across **27.3K LOC**.*
+*Figure shows the `180/180` historical baseline snapshot (`25.7K LOC`); `27.04-dev` mainline consolidated those 181 numbered gates into **54/54** numbered subsystem-named green gates (`<NN>.<subsystem>.<name>`, **0** quarantined, including `54.net.vm0_vm2_udp`) across **24.4K LOC**.*
 
 ## Quick Start
 
@@ -92,19 +92,19 @@ scripts/container.sh run
 
 ## 5-Minute Code Reading Map
 
-Want to inspect the core mechanism without cloning a multi-million-line repo? Start with these 9 files (`master`, `27.04-dev`):
+Start with these nine files. The four core directories contain 24,383 lines across `.c`, `.h` and `.S` files, including comments and blank lines.
 
 | File | LOC | What It Teaches |
 |---|---:|---|
-| [hypervisor/arch/arm64/start.S](hypervisor/arch/arm64/start.S) | 73 | EL2 boot entry & secondary CPU startup guard |
-| [hypervisor/arch/arm64/mm/el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c) | 223 | 4-core EL2 Stage-1 L3 `W^X` (`RO+X` / `RW+XN`) MMU setup |
+| [hypervisor/arch/arm64/start.S](hypervisor/arch/arm64/start.S) | 71 | EL2 boot entry & secondary CPU startup guard |
+| [hypervisor/arch/arm64/mm/el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c) | 232 | 4-core EL2 Stage-1 L3 `W^X` (`RO+X` / `RW+XN`) MMU setup |
 | [hypervisor/arch/arm64/mm/stage2.c](hypervisor/arch/arm64/mm/stage2.c) | 110 | Per-VM Stage-2 page tables (`SH=IS`, `AF=1`) & `tlbi ipas2e1is` revocation |
-| [hypervisor/kernel/exceptions.c](hypervisor/kernel/exceptions.c) | 517 | EL2 synchronous trap decode, HVC dispatch & host IRQ handling |
-| [hypervisor/kernel/vm.c](hypervisor/kernel/vm.c) | 1,414 | VM lifecycle state machine & fail-closed `xvmacl` table |
-| [hypervisor/drivers/vgic.c](hypervisor/drivers/vgic.c) | 410 | Virtual GICv3 distributor/redistributor & LR injection |
-| [rtos/rt_main.c](rtos/rt_main.c) | 373 | VM0 RTOS bring-up & device self-check chain |
-| [rtos/rt_sched.c](rtos/rt_sched.c) | 504 | 2-vCPU SMP 32-priority bitmap scheduler & cross-CPU SGI wakeups |
-| [rtos/rt_as.c](rtos/rt_as.c) | 921 | Per-process Stage-1 address spaces, ASID bitmap & `W^X` isolation |
+| [hypervisor/kernel/exceptions.c](hypervisor/kernel/exceptions.c) | 381 | EL2 synchronous trap decode, HVC dispatch & host IRQ handling |
+| [hypervisor/kernel/vm.c](hypervisor/kernel/vm.c) | 1,259 | VM lifecycle state machine & fail-closed `xvmacl` table |
+| [hypervisor/drivers/vgic.c](hypervisor/drivers/vgic.c) | 355 | Virtual GICv3 distributor/redistributor & LR injection |
+| [rtos/rt_main.c](rtos/rt_main.c) | 295 | VM0 RTOS bring-up & device self-check chain |
+| [rtos/rt_sched.c](rtos/rt_sched.c) | 482 | 2-vCPU SMP 32-priority bitmap scheduler & cross-CPU SGI wakeups |
+| [rtos/rt_as.c](rtos/rt_as.c) | 823 | Per-process Stage-1 address spaces, ASID bitmap & `W^X` isolation |
 
 ## Honest Scope & Boundaries
 
@@ -125,6 +125,6 @@ Questions, architecture discussions, bug reports, and pull requests (English or 
 
 ## Repository, Releases & AI-Pair Discipline
 
-- **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,675 LOC) · [rtos/](rtos/) (VM0 · 18,935 LOC) · [guest/](guest/) (ABI & VM1 · 1,112 LOC) · [common/](common/) (shared log · 617 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
+- **Layout:** [hypervisor/](hypervisor/) (EL2 · 6,076 LOC) · [rtos/](rtos/) (VM0 · 16,799 LOC) · [guest/](guest/) (ABI & VM1 · 996 LOC) · [common/](common/) (shared log · 512 LOC) · [tools/verify/](tools/verify/) (QEMU gate suite) · [scripts/](scripts/) · [meta-eshine/](meta-eshine/) (Yocto).
 - **AI-Pair Engineering:** Initiated by **Julian Chu**; built with cross-family T3 reviews (`Gemini 4 Neon` ↔ `Codex / GPT-6.2`) alongside `Claude Code`, `GLM-5.3`, and `DeepSeek V4.1` — where replayable QEMU gates judge truth and CI enforces real `Model:` attribution ([check-commit-msg.py](scripts/check-commit-msg.py), [ci.yml](.github/workflows/ci.yml)).
 - **Releases & Mirrors:** `27.04-dev` mainline · **`v26.10`** (`2026-10-21`, [VERSION](VERSION)) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee](https://gitee.com/eshine-os/eshine-os) · **GPL-2.0-only / BSD-2-Clause** ([LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE), [3rd/LEDGER.md](3rd/LEDGER.md); original project code in `v26.10` and `26.11-*` tags remains `Apache-2.0`).

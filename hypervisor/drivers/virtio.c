@@ -1,16 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-/* virtio:virtio-mmio legacy + split virtqueue + virtio-blk(第十站) */
 #include "drivers/include/virtio.h"
 #include "kernel/include/util.h"
 #include "kernel/include/vm.h"
 
 #define PAGE 4096UL
 
-/* virtqueue split 布局(legacy 公式,宿主与 guest 驱动两侧自洽):
- *   desc 表:基址(QueuePFN<<12)起 16N 字节
- *   avail 环:紧随 desc(2 对齐):u16 flags/idx + N x u16 ring + u16 used_event
- *   used 环:avail 后 4096 对齐:u16 flags/idx + N x {u32 id,u32 len} + u16 avail_event */
 struct vq_desc {
     u64 addr;
     u32 len;
@@ -25,9 +20,6 @@ static u64 used_off(u32 num)
     return (avail_off(num) + 6UL + 2UL * num + (PAGE - 1)) & ~(PAGE - 1);
 }
 
-/* 静态磁盘(承接第九站 vblk 的数组,迁移即结构连续:自制协议退役,
- * 行业标准接管,数据一个字节不动)。不经 vm_create 复位——销毁
- * 重建数据保留是结构保证。 */
 static u8 virtio_disk[ESHINE_MAX_VMS][VIRTIO_SECTORS * 512UL];
 
 /* Split used ring. The mapped size is derived from the owning queue. */
@@ -37,9 +29,6 @@ struct vq_used {
     struct { u32 id; u32 len; } e[];
 };
 
-/* 三描述符链服务:header(type/sector) + data(512B) + status(1B)。
- * 参数越界:status=ERR 照常完成(设备级默认拒绝,不杀 guest)。
- * 畸形链(断链/翻译失败):跳过该请求——单 CPU 同步服务,无竞态。 */
 static void virtio_process_avail(struct eshine_vm *vm, u32 vmid)
 {
     struct virtio_mmio *vt = &vm->virtio;
@@ -59,9 +48,8 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid)
     if (desc == NULL || avail == NULL || used == NULL)
         return;
 
-    avail_idx = avail[1];                    /* avail->idx */
+    avail_idx = avail[1];
 
-    /* 门铃语义:把宿主消费点推进到 avail->idx(批量清) */
     while (vt->last_avail != avail_idx) {
         u16 head = avail[2 + (vt->last_avail & (n - 1))];
         struct vq_desc *d;
@@ -69,7 +57,6 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid)
         u32 type, sector, len;
         bool err = false;
 
-        /* ①header 16B(type/rsvd/sector) */
         d = &desc[head];
         if (!(d->flags & VIRTQ_DESC_F_NEXT))
             goto skip;
@@ -79,7 +66,6 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid)
         type = *(u32 *)(void *)hdr;
         sector = *(u32 *)(void *)(hdr + 8);
 
-        /* ②data */
         d = &desc[d->next];
         if (!(d->flags & VIRTQ_DESC_F_NEXT))
             goto skip;
@@ -88,34 +74,31 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid)
             goto skip;
         len = d->len;
 
-        /* ③status 1B */
         d = &desc[d->next];
         stat = (u8 *)vm_ipa_to_pa(vm, d->addr, 1UL);
         if (stat == NULL)
             goto skip;
 
-        /* 扇区 I/O:同一静态磁盘(vblk 时代的数组) */
         if (sector >= VIRTIO_SECTORS || type > 1u) {
             err = true;
         } else {
             u8 *sec = virtio_disk[vmid] + (u64)sector * 512UL;
             u32 m = len < 512u ? len : 512u;
 
-            if (type == 0u)                  /* IN:设备->guest(读) */
+            if (type == 0u)
                 memcpy(data, sec, m);
-            else                            /* OUT:guest->设备(写) */
+            else
                 memcpy(sec, data, m);
         }
         *stat = err ? 1u : 0u;
 
-        /* used 环 append */
         used->e[used->idx & (n - 1)].id = head;
         used->e[used->idx & (n - 1)].len = 512UL;
         used->idx++;
 skip:
         vt->last_avail++;
     }
-    vt->int_pend = 1u;                       /* used 环更新:完成挂起 */
+    vt->int_pend = 1u;
 }
 
 void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
@@ -124,12 +107,12 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
 
     switch (off) {
     case VIRTIO_REG_DRV_FEATURES:
-        vt->drv_features = (u32)val;        /* 本站零特性:接受即记账 */
+        vt->drv_features = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
-        return;                             /* 仅 0 字有效,不记账 */
+        return;
     case VIRTIO_REG_QUEUE_SEL:
-        vt->queue_sel = (u32)val;           /* 单队列:非 0 视无效 */
+        vt->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
         if (((u32)val & ((u32)val - 1u)) == 0u && (u32)val <= VIRTIO_QUEUE_MAX)
@@ -137,8 +120,8 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         else
             vt->status |= VIRTIO_STATUS_FAILED;
         return;
-    case VIRTIO_REG_QUEUE_ALIGN:           /* legacy:布局公式按 4096 固化,
-                                             * 他值即 FAILED(诚实拒绝) */
+    /* The queue layout assumes 4 KiB alignment. */
+    case VIRTIO_REG_QUEUE_ALIGN:
         if ((u32)val == 4096u)
             vt->queue_align = (u32)val;
         else
@@ -146,7 +129,7 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         return;
     case VIRTIO_REG_QUEUE_PFN:
         vt->queue_pfn = (u32)val;
-        vt->last_avail = 0;                 /* 新队列:消费点归零 */
+        vt->last_avail = 0;
         return;
     case VIRTIO_REG_QUEUE_NOTIFY:
         if ((u32)val == 0u)
@@ -156,10 +139,10 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         vt->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
-        vt->status = (u32)val & 0xFFu;      /* guest 写全量:含复位 */
+        vt->status = (u32)val & 0xFFu;
         return;
     default:
-        return;                             /* 只读寄存器写忽略 */
+        return;
     }
 }
 
@@ -170,15 +153,15 @@ u64 virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
     (void)vmid;
     switch (off) {
     case VIRTIO_REG_MAGIC:
-        return 0x74726976UL;                /* 'v','i','r','t' */
+        return 0x74726976UL;
     case VIRTIO_REG_VERSION:
-        return 1UL;                         /* legacy 接口(v1 真身) */
+        return 1UL;
     case VIRTIO_REG_DEVICE_ID:
-        return 2UL;                         /* block */
+        return 2UL;
     case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;                    /* 'ES' */
+        return 0x4553UL;
     case VIRTIO_REG_DEV_FEATURES:
-        return 0UL;                         /* 零特性位(读写已含) */
+        return 0UL;
     case VIRTIO_REG_DEV_FEAT_SEL:
         return 0UL;
     case VIRTIO_REG_QUEUE_SEL:
@@ -195,8 +178,7 @@ u64 virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
         return vt->queue_align;
     default:
         if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + 8) {
-            /* virtio-blk 配置区:capacity(u64 LE,扇区数)。
-             * 越界读移出,防 shift>=64 UB */
+            /* Capacity is in 512-byte sectors. */
             u64 cap = VIRTIO_SECTORS;
             return cap >> ((off - VIRTIO_REG_CONFIG) * 8);
         }
@@ -206,13 +188,10 @@ u64 virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
 
 bool virtio_irq_ready(const struct eshine_vm *vm)
 {
-    /* DRIVER_OK 兼任中断使能(virtio-mmio 无 IMSC) */
     return (vm->virtio.status & VIRTIO_STATUS_DRIVER_OK) != 0u &&
            (vm->virtio.int_pend & 1u) != 0u;
 }
 
-/* Host opt-in selects the VM0–VM2 Ethernet link before either VM boots.
- * Default VM2 operation retains the standalone profile. */
 #define VIRTIO_MAX_FRAME 1526u
 #define VNET_DESC_WRITE  2u
 #define VNET_DESC_FLAGS  (VIRTQ_DESC_F_NEXT | VNET_DESC_WRITE)
@@ -443,15 +422,14 @@ static void vnet_write(struct eshine_vm *vm, u64 off, u64 val)
 {
     struct virtio_net *vn = &vm->vnet;
 
-
     switch (off) {
     case VIRTIO_REG_DRV_FEATURES:
-        vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;  /* 只收 MAC 位 */
+        vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
         return;
     case VIRTIO_REG_QUEUE_SEL:
-        vn->queue_sel = (u32)val;           /* 0 rx/1 tx;他值选不中队 */
+        vn->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
         if (((u32)val & ((u32)val - 1u)) == 0u && (u32)val <= vnet_queue_max() &&
@@ -475,7 +453,7 @@ static void vnet_write(struct eshine_vm *vm, u64 off, u64 val)
     case VIRTIO_REG_QUEUE_NOTIFY:
         if ((u32)val == VIRTIO_NET_TX)
             virtio_net_process_tx(vm);
-        return;                             /* rx kick:v0 无待灌帧 */
+        return;
     case VIRTIO_REG_INT_ACK:
         vn->int_pend &= ~((u32)val & 1u);
         return;
@@ -501,13 +479,13 @@ static u64 vnet_read(struct eshine_vm *vm, u32 vmid, u64 off)
     case VIRTIO_REG_MAGIC:
         return 0x74726976UL;
     case VIRTIO_REG_VERSION:
-        return 1UL;                         /* legacy(v1 真身,与 blk 同律) */
+        return 1UL;
     case VIRTIO_REG_DEVICE_ID:
-        return 1UL;                         /* net(OASIS §5.1.2) */
+        return 1UL;
     case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;                    /* 'ES' */
+        return 0x4553UL;
     case VIRTIO_REG_DEV_FEATURES:
-        return VIRTIO_NET_F_MAC;            /* 唯一特性:配置区 MAC */
+        return VIRTIO_NET_F_MAC;
     case VIRTIO_REG_DEV_FEAT_SEL:
         return 0UL;
     case VIRTIO_REG_QUEUE_SEL:
@@ -525,7 +503,6 @@ static u64 vnet_read(struct eshine_vm *vm, u32 vmid, u64 off)
         return vn->queue_align;
     default:
         if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + 6) {
-            /* net 配置区唯一字段:MAC 6B(OASIS §5.1.4+特性位 5 */
             return (u64)vnet_mac[off - VIRTIO_REG_CONFIG];
         }
         return 0UL;

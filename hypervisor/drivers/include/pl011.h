@@ -10,7 +10,7 @@ struct uart_ops;
 void pl011_init(void);
 void pl011_putc(char c);
 char pl011_getc(void);
-int  pl011_getc_poll(void);   /* 非阻塞:-1=无输入 */
+int  pl011_getc_poll(void);
 
 extern const struct uart_ops pl011_ops;
 

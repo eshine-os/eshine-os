@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/* EL1 向量表:两组当前 EL 的 IRQ 槽共用平衡桩(guest 常驻 EL1h);
- * HVC/WFI/级联页表错皆陷 EL2,不落 guest 表。同步异常落到此表即停机。 */
 .macro VENTRY target
     .align 7
     b       \target
@@ -12,16 +10,16 @@
 .global guest_vectors
 guest_vectors:
     /* Current EL, SP_EL0 */
-    VENTRY guest_park               /* sync */
-    VENTRY guest_irq                /* irq */
-    VENTRY guest_park               /* fiq */
-    VENTRY guest_park               /* serror */
-    /* Current EL, SP_ELx(常驻组) */
-    VENTRY guest_park               /* sync */
-    VENTRY guest_irq                /* irq */
-    VENTRY guest_park               /* fiq */
-    VENTRY guest_park               /* serror */
-    /* Lower EL:guest 是 EL1 终态,此半区永不到达 */
+    VENTRY guest_park
+    VENTRY guest_irq
+    VENTRY guest_park
+    VENTRY guest_park
+    /* Current EL, SP_ELx */
+    VENTRY guest_park
+    VENTRY guest_irq
+    VENTRY guest_park
+    VENTRY guest_park
+    /* This guest never enters a lower EL. */
     VENTRY guest_park
     VENTRY guest_park
     VENTRY guest_park
@@ -35,8 +33,6 @@ guest_park:
     wfi
     b       guest_park
 
-/* 平衡保存桩:guest 栈上压 x0-x30,bl C 处理后对称恢复,eret。
- * LR/SPSR_EL1 硬件管理,eret 直用;EL1 取 IRQ 时 SP 即当前栈,不换行。 */
 guest_irq:
     stp     x29, x30, [sp, #-16]!
     stp     x27, x28, [sp, #-16]!

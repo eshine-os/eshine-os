@@ -1,10 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-# 站三十四:源归档——git archive HEAD 导出提交树 tar。
-# 构建吃提交树非工作树=可复现纪律;
-# 归档落层 files/ 供 bitbake file:// 搜索面(gitignore 工件,层内
-# 不入 git——v0 代价记档 spec §4)。
+# Package HEAD so uncommitted changes cannot affect the Yocto build.
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LAYER="$REPO/meta-eshine/recipes-eshine/eshine-rtos/files"

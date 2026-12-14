@@ -1,11 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-/*
- * Board description for QEMU ARM64 "virt" machine
- * (-machine virt,virtualization=on,gic-version=3 -m 512M).
- *
- * Host RAM, MMIO and VM backing memory used by the QEMU virt build.
- */
+/* QEMU virt requires virtualization, GICv3 and 512 MiB of RAM. */
 #ifndef ESHINE_PLAT_QEMU_VIRT_H
 #define ESHINE_PLAT_QEMU_VIRT_H
 
@@ -20,7 +15,7 @@
 #define PLAT_RAM_BASE            0x40000000UL
 #define PLAT_RAM_SIZE            0x20000000UL
 
-/* Per-VM static RAM placement (non-overlapping physical windows) */
+/* Keep guest backing ranges disjoint. */
 #define PLAT_VM0_RAM_PA          0x50000000UL
 #define PLAT_VM0_RAM_SIZE        0x01000000UL
 
@@ -40,7 +35,6 @@
 #define PLAT_GICR_SGI_OFFSET     0x00010000UL
 #define PLAT_GICR_STRIDE         0x00020000UL
 
-/* Physical console IRQ */
 #define PLAT_IRQ_SPI_UART        33UL
 
 /* Console UART (ARM PL011 @ 24 MHz, 115200 8N1) */
@@ -50,7 +44,6 @@
 #define PLAT_UART_IBRD           13u
 #define PLAT_UART_FBRD           1u
 
-/* Host VirtIO MMIO window. */
 #define PLAT_VIRTIO_MMIO_BASE    0x0A000000UL
 
 #endif /* ESHINE_PLAT_QEMU_VIRT_H */

@@ -21,8 +21,7 @@ run_with_net() {
     local net="$1"
     shift
     mkdir -p "$ESHINE_WORK/home" "$ESHINE_WORK/tmp"
-    # docker run 默认不挂 stdin:make run 的 QEMU 控制台和 shell 都会
-    # "能看不能敲"。调用方是 tty 时补 -i/-t;CI/脚本管道保持现状。
+    # Attach stdin for interactive QEMU sessions only.
     local tty=()
     if [ -t 0 ]; then tty=(-i); fi
     if [ -t 0 ] && [ -t 1 ]; then tty=(-i -t); fi

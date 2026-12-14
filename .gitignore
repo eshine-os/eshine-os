@@ -12,19 +12,14 @@ eshine.elf
 # Generated dependency files (-MMD)
 *.d
 __pycache__/
-# 站31:rootfs 归档为构建产物(Makefile 规则生成;ramfs.o 显式依赖)
 rtos/ramfs.cpio
-# 站34:源归档=层内构建工件(git archive 生成,构建吃提交树)
 meta-eshine/recipes-eshine/eshine-rtos/files/eshine-os-*.tar.gz
 tools/ramfs/bin/busybox
-# 站63:发布件=make-release.sh 产物(可解包即靴,自靴判据在脚本内)
-# 根目录锚定:docs/release/ 是文档目录,不能被同名规则吞掉。
+# Anchor the release directory to keep nested documentation visible.
 /release/
-# 内部工作笔记(不随公开仓发布)
 .claude/
 docs/superpowers/
 docs/baseline-deviations.md
-# 主机无关的单工作根(外部工件/构建态/socket/日志)
 .work/
 
 /tools/ramfs/bin/udpdemo

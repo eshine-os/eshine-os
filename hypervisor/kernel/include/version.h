@@ -4,9 +4,9 @@
 #define ESHINE_VERSION_H
 
 /*
- * ESHINE_VERSION_STR is injected by the build from the repo-root
- * VERSION file (single source of truth, see docs/VERSIONING.md).
- * This fallback only builds when the macro is missing.
+ * ESHINE_VERSION_STR is injected by the build from the repo-root VERSION file
+ * (single source of truth, see docs/VERSIONING.md). This fallback only builds
+ * when the macro is missing.
  */
 #include "platform/platform.h"
 

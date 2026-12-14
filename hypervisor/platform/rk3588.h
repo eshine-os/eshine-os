@@ -1,13 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /*
- * Board description for Rockchip RK3588 (ARMv8.2-A, GIC-600/GICv3, DW-APB UART2).
- *
- * Enter at EL2 with the MMU off and UART2 configured by the loader.
- * Reserve 512 MiB at 0x40000000 for EL2, VM RAM and shared memory.
- * The EL2 image is linked at 0x40200000.
- *
- * NOTE: Compile-verified board configuration; real-silicon bring-up is pending.
+ * Enter EL2 with the MMU off and UART2 configured by the loader.
+ * Reserve 512 MiB at 0x40000000 for EL2, guest RAM and shared memory.
+ * This configuration has only been checked at build time.
  */
 #ifndef ESHINE_PLAT_RK3588_H
 #define ESHINE_PLAT_RK3588_H
@@ -46,7 +42,7 @@
 /* Physical debug console IRQ: UART2 = GIC_SPI 333 -> INTID 365 */
 #define PLAT_IRQ_SPI_UART        365UL
 
-/* Debug console UART2 (Synopsys DW-APB 8250, 32-bit stride; preserve U-Boot baud) */
+/* Preserve the UART2 baud rate set by U-Boot. */
 #define PLAT_UART_HEADER         "drivers/include/uart8250.h"
 #define PLAT_UART_OPS            uart8250_ops
 #define PLAT_UART_BASE           0xFEB50000UL
@@ -54,7 +50,9 @@
 #define PLAT_UART_REG_WIDTH      32u
 #define PLAT_UART_DIVISOR        0u
 
-/* No host VirtIO MMIO hardware on RK3588 (guests still get emulated VirtIO). */
+/*
+ * No host VirtIO MMIO hardware on RK3588 (guests still get emulated VirtIO).
+ */
 #define PLAT_VIRTIO_MMIO_BASE    0UL
 
 #endif /* ESHINE_PLAT_RK3588_H */

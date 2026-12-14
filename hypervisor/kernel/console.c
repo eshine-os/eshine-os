@@ -4,11 +4,6 @@
 #include "drivers/include/uart.h"
 #include "kernel/include/vcpu.h"
 
-/* 站十八D:console 自旋锁(双 CPU 并发打印,判据行不许串字)。
- * 按 owner 递归:同 CPU 嵌套(guest_fault 整段持锁、内层 puts 复入)
- * 计数即可;跨 CPU 互斥用 ldaxr/stxr + WFE(临界区有界=行级)。
- * 持锁期间本 CPU 无嵌套打印的 IRQ 路径(异常进入自带 DAIF 屏),
- * 宿主线程 TCG 轮转下短暂自旋有界。 */
 static volatile unsigned long con_lock;
 static volatile long con_owner = -1;
 static volatile unsigned long con_nest;
@@ -21,14 +16,9 @@ void console_lock(void)
         con_nest++;
         return;
     }
-    /* 站68I:取锁窗 DAIF 屏——station68I 迹环锁同宗竞态(见 vm.c
-     * trail_lock 定谳):stxr 置 lock 与 owner/nest 回写之间的窗口
-     * 若被 IRQ 抢占,ISR 打印面见 owner 仍旧值 → 自旋自己刚取得
-     * 的锁=本核永死+余核连坐。修=屏蔽只罩"试取+owner 回写"一步,
-     * 等锁自旋与打印临界段全程解屏(站24 响应性纪律:等锁期 IRQ
-     * 照服、行级打印期 IRQ 可入,复入走上方 owner==me 递归支;
-     * 解屏后 IRQ 抢入者的取锁尝试要么自获要么规范排队,无人
-     * 持锁离场,无死锁面)。 */
+    /*
+     * Mask local interrupts before taking the lock to prevent IRQ recursion.
+     */
     for (;;) {
         unsigned long v;
 
@@ -74,15 +64,9 @@ void console_init(void)
 
 void console_putc(char c)
 {
-    /* 站22A([54] 三案定谳):原语级持锁。曾以为是"vuart fg 透传"
-     * 一个裸写者,实测(probe-tear)宿主 shell 回显/vmrx dump 同类
-     * ——跨核锁内 emit 拦不住锁外逐字写,两流互嵌撕行
-     * ("spinni[vm2]…n g0.000000"字节级互撕实测定谳)。按 owner
-     * 递归:puts/emit/vuart_tx_emit 复入只增嵌套,行级调用者零影响;
-     * 单字符自身原子,行级原子仍由各调用方的锁窗负责。 */
     console_lock();
     if (c == '\n')
-        uart_putc('\r');              /* 终端换行惯例 */
+        uart_putc('\r');
     uart_putc(c);
     console_unlock();
 }
@@ -106,5 +90,5 @@ void console_puthex(u64 v)
         buf[i] = hex[v & 0xf];
         v >>= 4;
     }
-    console_puts(buf);                 /* 复用 puts 的行级锁 */
+    console_puts(buf);
 }

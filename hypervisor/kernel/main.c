@@ -13,9 +13,6 @@
 
 LOG_MODULE_REGISTER("boot");
 
-/* 站十八D:PSCI CPU_ON 唤起次核(QEMU virt 上电即 PSCI off,探针
- * 实证;conduit=smc——DTB psci 节点 method 字段为准,el2_sync 现形
- * 即改 hvc 一步定谳)。entry 必须物理地址 = EL2 恒等链接地址。 */
 static void psci_cpu_on(u64 mpidr, u64 ctx, u64 *ret)
 {
     u64 entry;
@@ -38,7 +35,7 @@ static void smp_boot_secondary(u64 cpu)
     u64 ret = 0xdeadbeef;
 
     psci_cpu_on(PLAT_CPU_MPIDR(cpu), cpu, &ret);
-    {   /* 站20:三核并发下整行原子(同 smp.c 自报,分段印会互串) */
+    {
         char rep[48];
         unsigned int r = 0, i;
         static const char head[] = "psci cpu_on (";
@@ -63,18 +60,16 @@ void main(void)
 {
     el2_mmu_init();
     console_init();
-    gicv3_init();                     /* GIC 先于解掩(顺序即安全边界) */
+    gicv3_init();
     timer_init();
-    vcpu_init();                       /* SP_EL2 异常栈,越早越稳 */
+    vcpu_init();
     console_puts("\n" ESHINE_BANNER "\n");
     LOG_INF("log core up, mods=%u\n", elog_mod_count());
-    __asm__ volatile("msr daifclr, #2");   /* 解 IRQ:中断面就绪后才可 */
+    __asm__ volatile("msr daifclr, #2");
     for (u32 cpu = 1; cpu < 4; cpu++)
         smp_boot_secondary(cpu);
     {
-        /* 站十八D:有界等次核上线(握手先行)——判据 token 的逐字符
-         * 回显不许被上线打印劈断(实测 d3 败因);~500ms 上限,
-         * PSCI 被拒(-smp 1)时从容放弃。站19D:等 1 与 2;站20:加等 3。 */
+        /* Bound the wait so a failed secondary cannot stall boot. */
         u64 t0, hz;
 
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));

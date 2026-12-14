@@ -1,16 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-/* 站六十:cyclictest 形延迟基线 demo(EL0 消费者)。周期唤起任务
- * 实测唤醒-运行延迟:每拍 clock_gettime→nanosleep(10ms=1 tick)→
- * clock_gettime,超额延迟(实测-名义)入桶。直方图+max/avg 落控制台,
- * 基线数值入 docs/benchmark/(趋势门:数值非硬门,记档对照)。 */
 #include <stdio.h>
 #include <time.h>
 
 #define N_LOOPS 200
-#define PERIOD_NS 10000000L          /* 10ms=1 tick(100Hz 量子) */
-#define NB 11                        /* 桶:0-1..9-10/>10ms(超额面;
-                                     * 拍超睡分布落 9-10ms 桶) */
+#define PERIOD_NS 10000000L
+#define NB 11                        /* Bucket overruns by milliseconds. */
 
 int main(void)
 {
