@@ -179,6 +179,8 @@ CJSONDIR ?= $(if $(ESHINE_CJSON_DIR),$(ESHINE_CJSON_DIR),\
              $(if $(CJSON_BUILD_DIR),$(CJSON_BUILD_DIR),$(ESHINE_WORK)/cjson-build))
 ZLIBDIR ?= $(if $(ESHINE_ZLIB_DIR),$(ESHINE_ZLIB_DIR),\
             $(if $(ZLIB_BUILD_DIR),$(ZLIB_BUILD_DIR),$(ESHINE_WORK)/zlib-build))
+LINK_MAP ?= 0
+MAPFLAG = $(if $(filter 1,$(LINK_MAP)),-Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map)
 EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
@@ -189,19 +191,24 @@ demos: $(RAMFS_DEMO_BINS)
 	@rm -f rtos/ramfs.cpio    # force repack with the freshly built demos
 
 tools/ramfs/bin/jsontest: tools/ramfs-jsontest.c $(CJSONDIR)/libcjson.a
-	$(CROSS)gcc $(EL0FLAGS) -I$(CJSONDIR)/cJSON-1.7.18 -o $@ $< $(CJSONDIR)/libcjson.a -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(CJSONDIR)/cJSON-1.7.18 -o $@ $< $(CJSONDIR)/libcjson.a -lc
 tools/ramfs/bin/ztest: tools/ramfs-ztest.c $(ZLIBDIR)/libz.a
-	$(CROSS)gcc $(EL0FLAGS) -I$(ZLIBDIR)/zlib-1.3.1 -o $@ $< $(ZLIBDIR)/libz.a -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(ZLIBDIR)/zlib-1.3.1 -o $@ $< $(ZLIBDIR)/libz.a -lc
 tools/ramfs/bin/cyclictest: tools/ramfs-cyclictest.c
-	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
 tools/ramfs/bin/coreparse: tools/ramfs-coreparse.c     # 站64:ELF core 离线解析件
-	$(CROSS)gcc $(EL0FLAGS) -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
 
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
 
 tools/ramfs/bin/udpdemo: tools/ramfs-udpdemo.c tools/build-musl-link.lds
-	$(CROSS)gcc $(EL0FLAGS) -Wall -Wextra -o $@ $< -lc
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -Wall -Wextra -o $@ $< -lc
 
 $(RAMFS_DEMO_BINS): tools/build-musl-link.lds
 

@@ -17,7 +17,7 @@ VER=1.3.1
 mkdir -p "$WORK"
 cd "$WORK"
 if [ ! -d zlib-${VER} ]; then
-    tar xf "$REPO/3rd/zlib-${VER}.tar.gz"
+    tar xf "$REPO/3rd/zlib-${VER}-core.tar.gz"
 fi
 cd zlib-${VER}
 

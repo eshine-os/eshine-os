@@ -45,9 +45,14 @@ fi
 
 echo "== 链接 hello(窗口链接脚本 0x40C00000)=="
 cd "$REPO"
+LINK_MAP=${LINK_MAP:-0}
+map_flag() {
+    [ "$LINK_MAP" = "1" ] && printf '%s' "-Wl,-Map=$ESHINE_LOG_DIR/$1.map"
+}
 ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
     -isystem "$WORK/inst/include" \
     -specs "$WORK/inst/lib/musl-gcc.specs" \
+    $(map_flag hello) \
     -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
     -o tools/ramfs/bin/hello tools/ramfs-hello.c -lc
 LC_ALL=C ${CROSS}readelf -lW tools/ramfs/bin/hello | head -12
@@ -57,6 +62,7 @@ echo "== 链接 pt(站35 pthread demo,同窗口脚本)=="
 ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
     -isystem "$WORK/inst/include" \
     -specs "$WORK/inst/lib/musl-gcc.specs" \
+    $(map_flag pt) \
     -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
     -o tools/ramfs/bin/pt tools/ramfs-pt.c -lpthread -lc
 echo "== 产物: tools/ramfs/bin/pt =="
@@ -67,6 +73,7 @@ for prog in initmark beat; do
     ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
         -isystem "$WORK/inst/include" \
         -specs "$WORK/inst/lib/musl-gcc.specs" \
+        $(map_flag "$prog") \
         -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
         -o "tools/ramfs/bin/$prog" "tools/ramfs-$prog.c" -lc
 done
@@ -76,6 +83,7 @@ echo "== 链接 sockdemo(站57:AF_UNIX 八门真号判据件)=="
 ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
     -isystem "$WORK/inst/include" \
     -specs "$WORK/inst/lib/musl-gcc.specs" \
+    $(map_flag sockdemo) \
     -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
     -o tools/ramfs/bin/sockdemo tools/ramfs-sockdemo.c -lc
 echo "== 产物: tools/ramfs/bin/sockdemo =="
@@ -89,6 +97,7 @@ ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
     -isystem "$WORK/inst/include" \
     -I"$ESHINE_CJSON_DIR/cJSON-1.7.18" \
     -specs "$WORK/inst/lib/musl-gcc.specs" \
+    $(map_flag jsontest) \
     -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
     -o tools/ramfs/bin/jsontest tools/ramfs-jsontest.c \
     "$ESHINE_CJSON_DIR/libcjson.a" -lc
@@ -96,6 +105,7 @@ ${CROSS}gcc -static -O2 -fno-asynchronous-unwind-tables \
     -isystem "$WORK/inst/include" \
     -I"$ESHINE_ZLIB_DIR/zlib-1.3.1" \
     -specs "$WORK/inst/lib/musl-gcc.specs" \
+    $(map_flag ztest) \
     -T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000 \
     -o tools/ramfs/bin/ztest tools/ramfs-ztest.c \
     "$ESHINE_ZLIB_DIR/libz.a" -lc
