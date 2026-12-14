@@ -14,7 +14,7 @@ recipe: eshine.elf (EL2 hypervisor) + rtos.bin (VM0) + guest2.bin (bare-metal gu
 LICENSE = "GPL-2.0-only & BSD-2-Clause & MIT & Zlib"
 LIC_FILES_CHKSUM = " \
     file://LICENSES/GPL-2.0-only.txt;md5=3d26203303a722dedc6bf909d95ba815 \
-    file://LICENSES/BSD-2-Clause.txt;md5=d0f280d1058e77e66264a9b9e10e6c89 \
+    file://LICENSES/BSD-2-Clause.txt;md5=9e16594a228301089d759b4f178db91f \
     file://LICENSES/MIT.txt;md5=3912d958d00bac4a6b550f75d7c806bb \
     file://LICENSES/Zlib.txt;md5=f280d30a16e2d9de7ef0e99da64c78fd \
 "
@@ -33,7 +33,7 @@ S = "${WORKDIR}/eshine-os-${PV}"
 INHIBIT_DEFAULT_DEPS = "1"
 DEPENDS = ""
 
-EXTRA_OEMAKE = "CROSS=aarch64-linux-gnu-"
+EXTRA_OEMAKE = "CROSS=aarch64-linux-gnu- RAMFS_ALLOWLIST=tools/ramfs-release.allowlist"
 
 do_compile () {
     # 构建吃提交树(archive-source.sh 的 git archive HEAD),非工作树
@@ -47,6 +47,12 @@ do_deploy () {
     install -m 0644 rtos.bin    ${DEPLOYDIR}/rtos.bin
     install -m 0644 guest2.bin  ${DEPLOYDIR}/guest2.bin
     install -m 0644 rtos/ramfs.cpio ${DEPLOYDIR}/eshine-ramfs.cpio
+    install -d ${DEPLOYDIR}/compliance/LICENSES ${DEPLOYDIR}/compliance/3rd/notices ${DEPLOYDIR}/source
+    install -m 0644 LICENSE LICENSING.md NOTICE ${DEPLOYDIR}/compliance/
+    install -m 0644 tools/ramfs-release.allowlist ${DEPLOYDIR}/compliance/ramfs-release.allowlist
+    install -m 0644 LICENSES/*.txt ${DEPLOYDIR}/compliance/LICENSES/
+    install -m 0644 3rd/notices/*.txt ${DEPLOYDIR}/compliance/3rd/notices/
+    install -m 0644 ${WORKDIR}/eshine-os-${PV}.tar.gz ${DEPLOYDIR}/source/eshine-os-${PV}-src.tar.gz
 }
 addtask deploy after do_compile before do_build
 

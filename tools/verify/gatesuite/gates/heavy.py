@@ -151,7 +151,11 @@ def gate_177(ctx):
     if not imgdir:
         raise AssertionError("yocto build output missing IMAGE=")
     for f in ("boot/eshine.elf", "boot/rtos.bin", "boot/guest2.bin",
-              "boot/eshine-ramfs.cpio", "run.sh", "manifest.json"):
+              "boot/eshine-ramfs.cpio", "run.sh", "manifest.json",
+              "LICENSE", "LICENSING.md", "NOTICE", "ramfs-release.allowlist",
+              "LICENSES/GPL-2.0-only.txt", "LICENSES/BSD-2-Clause.txt",
+              "3rd/notices/musl-COPYRIGHT.txt",
+              "3rd/notices/arm-musl-aarch64-MIT.txt"):
         if not os.path.isfile(os.path.join(imgdir, f)):
             raise AssertionError("image missing %s" % f)
     with open(os.path.join(imgdir, "manifest.json"), encoding="utf-8") as mf:
@@ -159,6 +163,23 @@ def gate_177(ctx):
     if man.get("machine") != "eshine-qemu-a57-type1":
         raise AssertionError("manifest machine wrong: %r"
                              % man.get("machine"))
+    for key in ("payload_licenses", "corresponding_source"):
+        if key not in man:
+            raise AssertionError("manifest missing %s" % key)
+    src_path = os.path.join(imgdir, man["corresponding_source"]["path"])
+    if not os.path.isfile(src_path):
+        raise AssertionError("corresponding source missing: %s" % src_path)
+    cpio_path = os.path.join(imgdir, "boot/eshine-ramfs.cpio")
+    rtos_path = os.path.join(imgdir, "boot/rtos.bin")
+    with open(cpio_path, "rb") as cf, open(rtos_path, "rb") as rf:
+        cpio_bytes = cf.read()
+        if not cpio_bytes or cpio_bytes not in rf.read():
+            raise AssertionError("eshine-ramfs.cpio not embedded in rtos.bin")
+    cpio_list = subprocess.check_output(
+        ["cpio", "-it", "--quiet"], input=cpio_bytes
+    ).decode("utf-8", errors="replace").splitlines()
+    if any("busybox" in ln for ln in cpio_list):
+        raise AssertionError("busybox must not be in release eshine-ramfs.cpio")
     for art in man["artifacts"]:
         path = os.path.join(imgdir, "boot", art["name"])
         with open(path, "rb") as af:

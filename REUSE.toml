@@ -7,6 +7,7 @@ path = [
     "VERSION",
     ".dockerignore",
     "tools/artifacts.json",
+    "tools/ramfs-release.allowlist",
     "tools/ramfs/etc/**",
     "tools/verify/baselines/**",
     "tools/verify/quarantine.txt",

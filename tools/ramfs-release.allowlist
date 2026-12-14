@@ -1,0 +1,13 @@
+bin/beat
+bin/coreparse
+bin/cyclictest
+bin/hello
+bin/initmark
+bin/jsontest
+bin/pt
+bin/sockdemo
+bin/ztest
+etc/inittab
+etc/motd
+etc/services.json
+etc/version

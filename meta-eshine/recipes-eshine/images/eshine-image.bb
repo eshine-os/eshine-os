@@ -11,6 +11,9 @@ DESCRIPTION = "Aggregates eshine-rtos deployed artifacts (eshine.elf \
 hypervisor, rtos.bin VM0, guest2.bin bare-metal guest, ramfs.cpio) into \
 an image directory with a generated run.sh boot entry and manifest.json \
 artifact ledger. Boot params come from the machine definition."
+# Image metadata/assembly recipe is BSD-2-Clause; deployed payloads carry
+# their own SPDX licenses (see payload_licenses in manifest.json and
+# LICENSING.md).
 LICENSE = "BSD-2-Clause"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/BSD-2-Clause;md5=cb641bc04cda31daea161b1bc15da69f"
 
@@ -38,12 +41,20 @@ ARTIFACTS = "eshine.elf rtos.bin guest2.bin eshine-ramfs.cpio"
 
 do_deploy () {
     IMG="${DEPLOYDIR}/eshine-image"
-    install -d "$IMG/boot"
+    install -d "$IMG/boot" "$IMG/LICENSES" "$IMG/3rd/notices" "$IMG/source"
     for a in ${ARTIFACTS}; do
         install -m 0644 "${DEPLOY_DIR_IMAGE}/$a" "$IMG/boot/$a"
     done
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/LICENSE" "$IMG/LICENSE"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/LICENSING.md" "$IMG/LICENSING.md"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/NOTICE" "$IMG/NOTICE"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/ramfs-release.allowlist" "$IMG/ramfs-release.allowlist"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/LICENSES/"*.txt "$IMG/LICENSES/"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/3rd/notices/"*.txt "$IMG/3rd/notices/"
+    install -m 0644 "${DEPLOY_DIR_IMAGE}/source/eshine-os-${PV}-src.tar.gz" "$IMG/source/eshine-os-${PV}-src.tar.gz"
 
-    # manifest.json:工件账(版本+机器+sha256;数值=记录面非门)
+    src_sha=$(sha256sum "$IMG/source/eshine-os-${PV}-src.tar.gz" | cut -d' ' -f1)
+    # manifest.json:工件账(版本+机器+sha256+载荷许可+对应源码;数值=记录面非门)
     {
         printf '{\n'
         printf '  "version": "${PV}",\n'
@@ -56,7 +67,18 @@ do_deploy () {
             first=0
             printf '    {"name": "%s", "sha256": "%s"}' "$a" "$h"
         done
-        printf '\n  ]\n}\n'
+        printf '\n  ],\n'
+        printf '  "payload_licenses": {\n'
+        printf '    "eshine.elf": "GPL-2.0-only",\n'
+        printf '    "rtos.bin": "GPL-2.0-only (embeds eshine-ramfs.cpio)",\n'
+        printf '    "guest2.bin": "BSD-2-Clause",\n'
+        printf '    "eshine-ramfs.cpio": "BSD-2-Clause AND MIT AND Zlib"\n'
+        printf '  },\n'
+        printf '  "corresponding_source": {\n'
+        printf '    "path": "source/eshine-os-${PV}-src.tar.gz",\n'
+        printf '    "sha256": "%s"\n' "$src_sha"
+        printf '  }\n'
+        printf '}\n'
     } > "$IMG/manifest.json"
 
     # run.sh:终装入口(启动参数=机器定义;串口 socket 路径可入参)
