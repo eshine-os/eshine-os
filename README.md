@@ -3,7 +3,7 @@
 
 # eshine-os
 
-**[Quick start](#quick-start) · [QEMU demos](#qemu-demos) · [Website](https://www.eshine-os.org/) · [中文官网](https://www.eshine-os.org/zh/) · [Blog](https://www.eshine-os.org/blog/) · [Contributing](CONTRIBUTING.md) · [Licensing](LICENSING.md)**
+**[Quick start](#quick-start) · [Demos](#qemu-demos) · [Architecture](#system-architecture) · [中文快速体验](https://www.eshine-os.org/zh/#quickstart) · [Community](#contributing-and-licensing)**
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 
@@ -11,9 +11,19 @@ eshine-os is an open-source ARM64 Type-1 hypervisor with its own 2-vCPU SMP RTOS
 
 > 底层之光，守护生命 · The light beneath, guarding life.
 
+## QEMU demos
+
+[One ELF, two operating systems](https://www.eshine-os.org/#panel-boot) · [Fault isolation](#revoke-vm1-access-and-observe-the-fault)
+
+![VM0 and VM2 run the same /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v3.gif)
+
+The RTOS shell uses `run /bin/hello`. The Linux shell runs `/bin/hello` directly. The [RTOS](tools/verify/gatesuite/gates/userland.py) and [Linux](tools/verify/gatesuite/gates/linux.py) checks exercise both paths.
+
 ## Quick start
 
 ### 1. Boot QEMU without downloading Linux
+
+**Start from [master](https://github.com/eshine-os/eshine-os/tree/master) · [27.04-dev](VERSION).**
 
 Choose one path. Both start the EL2 console at `hypervisor>`. You start the guests from there.
 
@@ -31,8 +41,6 @@ git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
 make run-lite
 ```
 
-On a fresh checkout, `Linux Image absent` and `initramfs absent` are expected. They affect VM2 only.
-
 ### 2. Run the RTOS example
 
 Enter each command at the indicated prompt. Press Enter after switching consoles if the prompt is hidden by boot messages.
@@ -42,11 +50,36 @@ Enter each command at the indicated prompt. Press Enter after switching consoles
 | `hypervisor>` | `vmcreate 0` | `vm0: CREATED` |
 | `hypervisor>` | `vmrun 0` | Wait for `init: inittab processed` |
 | `hypervisor>` | `vmconsole 0` | `rtos>` |
-| `rtos>` | `run /bin/hello` | `musl: hello from /bin/hello` |
+| `rtos>` | `run /bin/hello` | `run: exited code=0` |
+
+Boot also prints the greeting. Check the exit code immediately after **your** command.
 
 Press **Ctrl+]** to return to `hypervisor>`. Run `vmls` to see `[0] VM_RUNNING`. Press **Ctrl+A**, then **x** to exit QEMU.
 
-### 3. Run the same binary on Linux
+### 3. Check your setup
+
+Run the smoke suite from the repository root. It checks the host, EL2 MMU and VM0 boot without requiring Linux guest artifacts.
+
+| Docker | Native Linux |
+|---|---|
+| `scripts/container.sh make verify-fast` | `make verify-fast` |
+
+Expect **4/4 passing**.
+
+<details>
+<summary>Troubleshooting boot and smoke tests</summary>
+
+- If <code>run-lite</code> or <code>scripts/container.sh</code> is missing, check your branch. These examples use master. The first release, v26.10, predates both.
+- <code>Linux Image absent</code> and <code>initramfs absent</code> are expected on a fresh lightweight boot. Only VM2 needs these files.
+- If boot output covers the prompt, press Enter. Wait for <code>init: inittab processed</code> before switching to VM0.
+- If Ubuntu QEMU cannot find <code>efi-virtio.rom</code>, install <code>ipxe-qemu</code>.
+- If a long checkout path causes <code>AF_UNIX path too long</code>, run <code>ESHINE_RUN_DIR=.work/run make verify-fast</code> from the repository root on native Linux.
+
+</details>
+
+See [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) for results by commit. The [gate suite](tools/verify/) separates the 54 regular checks from two heavy release checks. Use `python3 tools/verify/gate_suite.py --list` to inspect the current list.
+
+### 4. Optional — run the same binary on Linux
 
 From the repository root, start a new session with **one** of the commands below. The first full run downloads sources and builds Linux 6.6, musl, BusyBox and the initramfs. Allow time for the build. Later runs reuse artifacts in `.work/`.
 
@@ -65,31 +98,15 @@ Repeat step 2 through **Ctrl+]** and leave VM0 running. The [initramfs builder](
 
 Press **Ctrl+]**, then run `vmls`. Both `[0]` and `[2]` should show `VM_RUNNING`. Exit with **Ctrl+A**, then **x**.
 
-### 4. Verify the build
-
-Run the smoke suite from the repository root. It checks the host, EL2 MMU and VM0 boot without requiring Linux guest artifacts.
-
-| Docker | Native Linux |
-|---|---|
-| `scripts/container.sh make verify-fast` | `make verify-fast` |
-
-See [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) for results by commit. The [gate suite](tools/verify/) separates the 54 regular checks from two heavy release checks. Use `python3 tools/verify/gate_suite.py --list` to inspect the current list.
-
-## QEMU demos
-
-### One ELF, two operating systems
-
-![VM0 and VM2 run the same /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v3.gif)
-
-The RTOS shell uses `run /bin/hello`. The Linux shell runs `/bin/hello` directly. The [RTOS](tools/verify/gatesuite/gates/userland.py) and [Linux](tools/verify/gatesuite/gates/linux.py) checks exercise both paths.
-
-### Revoke VM1 access and observe the fault
+## Revoke VM1 access and observe the fault
 
 ![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v2.gif)
 
 At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM1 triggers a Stage-2 fault. Check `vmls` for `[1] VM_DEAD` and `[0] VM_RUNNING`. See [24.dual.stage2_acl](tools/verify/gatesuite/gates/dual.py) for the fault address and syndrome checks.
 
 ## System architecture
+
+ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third-party certification has not started.
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v5.png)
 
@@ -102,7 +119,7 @@ At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM
 
 **Memory protection.** EL2 and the RTOS separate executable code from writable data (`W^X`). [19.rtos.uaccess_wx](tools/verify/gatesuite/gates/rtos.py) checks the faults raised when EL0 writes to executable code or executes writable data.
 
-**Hardware and certification.** The [board abstraction](hypervisor/platform/) includes an RK3588 build configuration. Hardware bring-up and on-board timing measurements remain open. ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third-party certification has not started.
+**Hardware.** The [board abstraction](hypervisor/platform/) includes an RK3588 build configuration. Hardware bring-up and on-board timing measurements remain open.
 
 ## 5-minute code reading map
 
@@ -115,7 +132,7 @@ At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM
 
 ## Contributing and licensing
 
-Julian Chu started eshine-os. The project uses cross-model code review and replayable QEMU tests. Join [Discussions](https://github.com/eshine-os/eshine-os/discussions) or [report an issue](https://github.com/eshine-os/eshine-os/issues) in English or Chinese. For a pull request, run `make verify-fast` and follow the [DCO sign-off instructions](CONTRIBUTING.md).
+Julian Chu started eshine-os. The project uses cross-model code review and replayable QEMU tests. Start with [Discussion #8](https://github.com/eshine-os/eshine-os/discussions/8), browse [open good first issues](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [report an issue](https://github.com/eshine-os/eshine-os/issues) in English or Chinese. For a pull request, run `make verify-fast` and follow the [DCO sign-off instructions](CONTRIBUTING.md).
 
 The hypervisor and RTOS use `GPL-2.0-only`. The shared ABI (`common/` and `guest/*.h`) uses `GPL-2.0-only OR BSD-2-Clause`. Project tools, scripts and examples use `BSD-2-Clause`. See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and the [third-party ledger](3rd/LEDGER.md).
 
