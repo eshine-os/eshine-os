@@ -300,8 +300,9 @@ def gate_obs_af_unix_sock(ctx):
 def gate_obs_third_party(ctx):
     s = ctx.s
     p = _line(s, "run /bin/jsontest")
-    s.expect("jsontest: services=3", 120.0, start=p)
+    s.expect("jsontest: services=4", 120.0, start=p)
     s.expect("jsontest: beater mode=respawn max=2", 120.0, start=p)
+    s.expect("jsontest: probe mode=probe max=1", 120.0, start=p)
 
     p = _line(s, "logctrl flush")
     s.expect("logctrl: flushed, kcursor ", 120.0, start=p)
