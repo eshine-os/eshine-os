@@ -1,0 +1,374 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+#include "rtos.h"
+#include "sys_internal.h"
+
+static struct rt_ptimer ptimer_pool[8];
+/* Serialize syscall-side slot selection, publication, and retirement. */
+static unsigned long ptimer_slots_lock;
+/* Protected by ptimer_slots_lock. Detect replacement or rearming during copyout. */
+static u64 timer_generation[8];
+static u64 timer_retired[8];
+
+int rt_ptimer_in_pool(void *tm)
+{
+    u64 v = (u64)tm;
+
+    return v >= (u64)ptimer_pool &&
+           v < (u64)(ptimer_pool + 8) &&
+           (v - (u64)ptimer_pool) % sizeof(struct rt_ptimer) == 0;
+}
+
+static void ptimer_fire(void *arg)
+{
+    struct rt_ptimer *pt = arg;
+    struct rt_proc *p = pt->owner;
+    rt_task_t *t;
+    unsigned int idx;
+
+    if (!p || !p->used || p->state == RT_PROC_EXITING ||
+        p->state == RT_PROC_ZOMBIE) {
+        rt_timer_stop(&pt->tm);
+        return;
+    }
+    if (pt->target_tid) {
+        for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
+            if (t->state != RT_FREE && t->state != RT_DEAD &&
+                t->state != RT_CREATING && t->tid && t->tid == pt->target_tid)
+                break;
+    } else {
+        t = p->leader;
+    }
+    if (!t)
+        return;
+    if (t->sig_pending & (1u << pt->signo)) {
+        pt->overrun++;
+        return;
+    }
+    rt_sig_queueinfo_ctx((long)(pt->target_tid ? pt->target_tid : t->tid),
+                         (u32)pt->signo, pt->value);
+}
+
+void sys_ptimer_exit_all(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    u32 i;
+
+    for (i = 0; i < 8; i++)
+        if (ptimer_pool[i].owner == p) {
+            rt_timer_stop(&ptimer_pool[i].tm);
+            ptimer_pool[i].owner = NULL;
+            timer_generation[i]++;
+            timer_retired[i]++;
+        }
+    rt_spin_unlock(&ptimer_slots_lock, d);
+}
+
+long sys_clock_gettime(u64 *frame)
+{
+    u64 ts[2], ns;
+
+    if (FR(0) > 1u)
+        return -ES_EINVAL;
+    ns = FR(0) == 0 ? rt_time_real_ns() : rt_time_mono_ns();
+    ts[0] = ns / 1000000000ULL;
+    ts[1] = ns % 1000000000ULL;
+    return sys_copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
+}
+
+long sys_clock_getres(u64 *frame)
+{
+    const u64 ts[2] = { 0, 1 };
+
+    if (FR(0) > 1u)
+        return -ES_EINVAL;
+    return sys_copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
+}
+
+long sys_nanosleep(u64 *frame)
+{
+    u64 ts[2], ns, period = 1000000000ULL / RT_HZ;
+
+    if (sys_copy_from_user_checked(ts, (const void *)FR(0), sizeof(ts)))
+        return -ES_EFAULT;
+    ns = ts[0] * 1000000000ULL + ts[1];
+    if (ns == 0)
+        return 0;
+    rt_sleep_ticks((ns + period - 1) / period + 1);
+    return 0;
+}
+
+long sys_gettimeofday(u64 *frame)
+{
+    void *utv = (void *)FR(0);
+    u64 tv[2], ns;
+
+    if (!utv)
+        return 0;
+    ns = rt_time_real_ns();
+    tv[0] = ns / 1000000000ULL;
+    tv[1] = (ns % 1000000000ULL) / 1000ULL;
+    return sys_copy_to_user_checked(utv, tv, sizeof(tv));
+}
+
+static struct rt_ptimer *ptimer_find(struct rt_proc *p, u64 id)
+{
+    if (id == 0 || id > 8u || ptimer_pool[id - 1].owner != p)
+        return NULL;
+    return &ptimer_pool[id - 1];
+}
+
+static struct rt_ptimer *ptimer_free_slot(void)
+{
+    u32 i;
+
+    for (i = 0; i < 8; i++)
+        if (!ptimer_pool[i].owner)
+            return &ptimer_pool[i];
+    return NULL;
+}
+
+static struct rt_ptimer *itimer_find(struct rt_proc *p)
+{
+    u32 i;
+
+    for (i = 0; i < 8; i++)
+        if (ptimer_pool[i].owner == p && ptimer_pool[i].is_itimer)
+            return &ptimer_pool[i];
+    return NULL;
+}
+
+static void ptimer_snapshot(const struct rt_ptimer *pt, u64 spec[4])
+{
+    u64 now = rt_ticks;
+    u64 interval = pt ? pt->interval_ns : 0;
+    u64 deadline = pt ? pt->tm.deadline : 0;
+    u64 remaining = deadline > now ? (deadline - now) * 10000000ULL : 0;
+
+    spec[0] = interval / 1000000000ULL;
+    spec[1] = interval % 1000000000ULL;
+    spec[2] = remaining / 1000000000ULL;
+    spec[3] = remaining % 1000000000ULL;
+}
+
+static void ptimer_arm(struct rt_ptimer *pt, const u64 spec[4])
+{
+    u64 interval = spec[0] * 1000000000ULL + spec[1];
+    u64 value = spec[2] * 1000000000ULL + spec[3];
+
+    rt_timer_stop(&pt->tm);
+    pt->interval_ns = interval;
+    if (value) {
+        u64 ticks = (value + 9999999ULL) / 10000000ULL;
+
+        rt_timer_start(&pt->tm, ticks ? ticks : 1, interval != 0);
+    }
+}
+
+long sys_timer_create(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    struct {
+        u64 value;
+        u32 signo, notify, tid, pad;
+    } ev;
+    struct rt_ptimer *pt;
+    u64 d, id;
+    long status;
+
+    if (!p || FR(0) > 1u)
+        return -ES_EINVAL;
+    if (sys_copy_from_user_checked(&ev, (const void *)FR(1), sizeof(ev)) ||
+        !sys_access_ok((void *)FR(2), sizeof(id)))
+        return -ES_EFAULT;
+    if (ev.notify != 4 || ev.signo == 0 || ev.signo >= RT_SIG_MAX)
+        return -ES_EINVAL;
+
+    /* No slot is published until its ID has reached user space. */
+    d = rt_spin_lock(&ptimer_slots_lock);
+select_slot:
+    if (p->state != RT_PROC_RUN) {
+        status = -ES_ESRCH;
+        goto out;
+    }
+    pt = ptimer_free_slot();
+    if (!pt) {
+        status = -ES_ENOMEM;
+        goto out;
+    }
+    id = (u64)(pt - ptimer_pool) + 1;
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    if (sys_copy_to_user_checked((void *)FR(2), &id, sizeof(id)))
+        return -ES_EFAULT;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    if (pt->owner || p->state != RT_PROC_RUN)
+        goto select_slot;
+    status = 0;
+    timer_generation[id - 1]++;
+    pt->slot = (int)(id - 1);
+    pt->interval_ns = 0;
+    pt->overrun = 0;
+    pt->is_itimer = 0;
+    pt->value = ev.value;
+    pt->signo = (int)ev.signo;
+    pt->target_tid = ev.tid;
+    rt_timer_init(&pt->tm, ptimer_fire, pt);
+    pt->owner = p;
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
+}
+
+long sys_timer_delete(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+
+    if (pt) {
+        rt_timer_stop(&pt->tm);
+        pt->owner = NULL;
+        timer_generation[pt - ptimer_pool]++;
+        timer_retired[pt - ptimer_pool]++;
+    }
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return pt ? 0 : -ES_EINVAL;
+}
+
+long sys_timer_settime(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    void *uold = (void *)FR(3);
+    u64 id = FR(0), d, spec[4], old[4];
+    struct rt_ptimer *pt;
+
+    if (!p || !id || id > 8)
+        return -ES_EINVAL;
+    if (sys_copy_from_user_checked(spec, (const void *)FR(2), sizeof(spec)))
+        return -ES_EFAULT;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    pt = ptimer_find(p, id);
+    if (!pt) {
+        rt_spin_unlock(&ptimer_slots_lock, d);
+        return -ES_EINVAL;
+    }
+    while (uold) {
+        u64 generation = timer_generation[id - 1];
+        u64 retired = timer_retired[id - 1];
+
+        ptimer_snapshot(pt, old);
+        rt_spin_unlock(&ptimer_slots_lock, d);
+        if (sys_copy_to_user_checked(uold, old, sizeof(old)))
+            return -ES_EFAULT;
+        d = rt_spin_lock(&ptimer_slots_lock);
+        if (generation == timer_generation[id - 1])
+            break;
+        /* Refresh the snapshot on rearm, never follow a recycled ID. */
+        if (retired != timer_retired[id - 1]) {
+            rt_spin_unlock(&ptimer_slots_lock, d);
+            return -ES_EINVAL;
+        }
+    }
+    ptimer_arm(pt, spec);
+    timer_generation[id - 1]++;
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return 0;
+}
+
+long sys_timer_gettime(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+    u64 spec[4];
+
+    if (pt)
+        ptimer_snapshot(pt, spec);
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    if (!pt)
+        return -ES_EINVAL;
+    return sys_copy_to_user_checked((void *)FR(1), spec, sizeof(spec));
+}
+
+long sys_timer_getoverrun(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
+    long status = -ES_EINVAL;
+
+    if (pt) {
+        status = (long)pt->overrun;
+        pt->overrun = 0;
+    }
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
+}
+
+long sys_setitimer(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    struct rt_ptimer *pt;
+    void *uold = (void *)FR(2);
+    u64 d, spec[4], old[4];
+    long status = 0;
+
+    if (!p || (long)FR(0) != 0)
+        return -ES_EINVAL;
+    if (sys_copy_from_user_checked(spec, (const void *)FR(1), sizeof(spec)))
+        return -ES_EFAULT;
+
+    d = rt_spin_lock(&ptimer_slots_lock);
+snapshot_again:
+    if (p->state != RT_PROC_RUN) {
+        status = -ES_ESRCH;
+        goto out;
+    }
+    pt = itimer_find(p);
+    if (uold)
+        ptimer_snapshot(pt, old);
+    if (!pt)
+        pt = ptimer_free_slot();
+    if (!pt) {
+        status = -ES_ENOMEM;
+        goto out;
+    }
+    if (uold) {
+        u64 generation = timer_generation[pt - ptimer_pool];
+
+        rt_spin_unlock(&ptimer_slots_lock, d);
+        if (sys_copy_to_user_checked(uold, old, sizeof(old)))
+            return -ES_EFAULT;
+        d = rt_spin_lock(&ptimer_slots_lock);
+        if (generation != timer_generation[pt - ptimer_pool] ||
+            p->state != RT_PROC_RUN || (!pt->owner && itimer_find(p)))
+            goto snapshot_again;
+    }
+    if (!pt->owner) {
+        pt->is_itimer = 1;
+        pt->signo = 14;
+        pt->target_tid = 0;
+        pt->value = 0;
+        pt->overrun = 0;
+        rt_timer_init(&pt->tm, ptimer_fire, pt);
+        pt->owner = p;
+    }
+    ptimer_arm(pt, spec);
+    timer_generation[pt - ptimer_pool]++;
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return status;
+}
+
+long sys_getitimer(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d, spec[4];
+
+    if (!p || (long)FR(0) != 0)
+        return -ES_EINVAL;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    ptimer_snapshot(itimer_find(p), spec);
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return sys_copy_to_user_checked((void *)FR(1), spec, sizeof(spec));
+}

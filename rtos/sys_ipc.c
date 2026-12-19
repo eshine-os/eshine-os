@@ -1,0 +1,213 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+#include "rtos.h"
+#include "sys_internal.h"
+
+long sys_ch_create(u64 *frame)
+{
+    return rt_msg_ch_create((u32)FR(0));
+}
+
+long sys_ch_destroy(u64 *frame)
+{
+    return rt_msg_ch_destroy((int)FR(0));
+}
+
+long sys_name_attach(u64 *frame)
+{
+    char kpath[48];
+
+    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+        return -ES_EFAULT;
+    return rt_msg_name_attach(kpath, (int)FR(1));
+}
+
+long sys_name_detach(u64 *frame)
+{
+    char kpath[48];
+
+    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+        return -ES_EFAULT;
+    return rt_msg_name_detach(kpath);
+}
+
+long sys_name_open(u64 *frame)
+{
+    char kpath[48];
+
+    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+        return -ES_EFAULT;
+    return rt_msg_name_open(kpath);
+}
+
+long sys_conn_detach(u64 *frame)
+{
+    return rt_msg_conn_detach((int)FR(0));
+}
+
+/*
+ * IPC holds its queue lock while moving kernel buffers. User copies occur
+ * outside the lock and can fail through the uaccess fixups.
+ */
+long sys_msg_send(u64 *frame)
+{
+    const void *sbuf = (const void *)FR(1);
+    void *rbuf = (void *)FR(3);
+    u32 slen = (u32)FR(2), rlen = (u32)FR(4), copied = 0;
+    char request[RT_MSG_LONG], reply[RT_MSG_BYTES];
+    long r;
+
+    if (slen > sizeof(request) || rlen > sizeof(reply))
+        return -ES_EINVAL;
+    if ((slen && (!sys_access_ok(sbuf, slen) || rt_copy_from_user(request, sbuf, slen))) ||
+        (rlen && !sys_access_ok(rbuf, rlen)))
+        return -ES_EFAULT;
+    r = rt_msg_send_user((int)FR(0), request, slen, reply, rlen, FR(5), &copied);
+    if (copied && rt_copy_to_user(rbuf, reply, copied))
+        return -ES_EFAULT;
+    return r;
+}
+
+long sys_msg_recv(u64 *frame)
+{
+    int chid = (int)FR(0);
+    void *buf = (void *)FR(1);
+    u32 buflen = (u32)FR(2), copied;
+    struct rt_recvinfo ki, *uinfo = (struct rt_recvinfo *)FR(4);
+    char request[RT_MSG_LONG];
+    long r;
+
+    if ((buflen && !sys_access_ok(buf, buflen)) || !sys_access_ok(uinfo, sizeof(ki)))
+        return -ES_EFAULT;
+    r = rt_msg_recv(chid, request, buflen, FR(3), &ki);
+    if (r < 0)
+        return r;
+    ki.from_user = 0;
+    copied = ki.len < buflen ? ki.len : buflen;
+    if ((ki.rcvid && copied && rt_copy_to_user(buf, request, copied)) ||
+        rt_copy_to_user(uinfo, &ki, sizeof(ki))) {
+        if (ki.rcvid)
+            rt_msg_reply(chid, ki.rcvid, NULL, 0, -ES_EFAULT);
+        return -ES_EFAULT;
+    }
+    return 0;
+}
+
+long sys_msg_reply(u64 *frame)
+{
+    const void *rbuf = (const void *)FR(2);
+    u32 rlen = (u32)FR(3);
+    char reply[RT_MSG_BYTES];
+
+    if (rlen > sizeof(reply))
+        return -ES_EINVAL;
+    if (rlen && (!sys_access_ok(rbuf, rlen) || rt_copy_from_user(reply, rbuf, rlen)))
+        return -ES_EFAULT;
+    return rt_msg_reply((int)FR(0), FR(1), reply, rlen, (long)FR(4));
+}
+
+long sys_msg_pulse(u64 *frame)
+{
+    return rt_msg_pulse((int)FR(0), (s64)FR(1), FR(2));
+}
+
+long sys_mq_open(u64 *frame)
+{
+    char kpath[32];
+
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    if (!(rt_cur->proc->caps & CAP_MM))
+        return -1;
+    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+        return -ES_EFAULT;
+    return rt_mq_open(kpath);
+}
+
+long sys_mq_send(u64 *frame)
+{
+    return rt_mq_send((long)FR(0), FR(1), (u32)FR(2));
+}
+
+long sys_mq_receive(u64 *frame)
+{
+    void *uval = (void *)FR(0);
+
+    if (!sys_access_ok(uval, sizeof(u64)))
+        return -ES_EFAULT;
+    return rt_mq_receive_user((long)FR(1), uval, FR(2));
+}
+
+long sys_mq_close(u64 *frame)
+{
+    return rt_mq_close((long)FR(0));
+}
+
+long sys_mq_unlink(u64 *frame)
+{
+    char kpath[32];
+
+    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+        return -ES_EFAULT;
+    return rt_mq_unlink(kpath);
+}
+
+long sys_msg_read(u64 *frame)
+{
+    void *dst = (void *)FR(3);
+    u32 len = (u32)FR(4);
+    char data[RT_MSG_LONG];
+    long r;
+
+    if (!sys_access_ok(dst, len))
+        return -ES_EFAULT;
+    r = rt_msg_read((int)FR(0), FR(1), FR(2), data, len);
+    if (r > 0 && rt_copy_to_user(dst, data, (u64)r))
+        return -ES_EFAULT;
+    return r;
+}
+
+long sys_pipe(u64 *frame)
+{
+    long r;
+
+    (void)frame;
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    if (!(rt_cur->proc->caps & CAP_MM))
+        return -1;
+    r = rt_pipe_create(rt_cur->proc);
+    if (r < 0)
+        return r;
+    return r;
+}
+
+long sys_futex(u64 *frame)
+{
+    u64 uaddr = FR(0);
+    u32 op = (u32)FR(1) & ~RT_FUTEX_PRIVATE_FLAG;
+    u64 tmo = FR(3);
+    u64 ticks = RT_WAIT_FOREVER;
+
+    /* A null FUTEX_WAIT timeout means wait indefinitely. */
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    if (op == RT_FUTEX_WAIT_BITSET)
+        op = RT_FUTEX_WAIT;
+    if (op == RT_FUTEX_WAIT) {
+        if (uaddr & (sizeof(u32) - 1))
+            return -ES_EINVAL;
+        if (!sys_access_ok((const void *)uaddr, sizeof(u32)))
+            return -ES_EFAULT;
+        if (tmo) {
+            u64 ts[2];
+
+            if (sys_copy_from_user_checked(ts, (const void *)tmo, sizeof(ts)))
+                return -ES_EFAULT;
+            ticks = ts[0] * RT_HZ + ts[1] / (1000000000ULL / RT_HZ);
+            if (!ticks)
+                return -110;
+        }
+    }
+    return rt_futex(rt_cur->proc, uaddr, op, (u32)FR(2), ticks);
+}
