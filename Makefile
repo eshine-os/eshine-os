@@ -143,8 +143,10 @@ guest2.bin: guest2.elf
 
 RT_CFLAGS := $(CFLAGS) -Iguest
 RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
-	rtos/rt_mm0.o rtos/rt_syscall.o \
-          rtos/rt_uart.o rtos/rt_shell.o rtos/rt_main.o rtos/rt_fp.o \
+	rtos/rt_mm0.o rtos/rt_syscall.o rtos/sys_proc.o rtos/sys_mm.o \
+	rtos/sys_ipc.o rtos/sys_fs.o rtos/sys_time.o \
+          rtos/rt_uart.o rtos/rt_shell.o rtos/ux_elf.o rtos/ux_svc_gov.o \
+          rtos/rt_main.o rtos/rt_fp.o \
           rtos/rt_sync.o rtos/rt_ipc.o rtos/rt_demo.o rtos/rt_timer.o \
           rtos/rt_as.o rtos/rt_msg.o rtos/rt_fsrv.o rtos/ramfs.o \
           rtos/rt_sig.o rtos/rt_shm.o rtos/rt_mq.o rtos/rt_pipe.o rtos/rt_blk.o \

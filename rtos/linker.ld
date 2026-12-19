@@ -18,11 +18,15 @@ SECTIONS
     .user 0x40200000 : {
         __user_start = .;
         rtos/rt_shell.o(.text* .rodata*)
+        rtos/ux_elf.o(.text* .rodata*)
+        rtos/ux_svc_gov.o(.text* .rodata*)
         . = ALIGN(4096);
     } :user
     .user.data : {
         __user_rw_start = .;
         rtos/rt_shell.o(.data* .bss* COMMON)
+        rtos/ux_elf.o(.data* .bss* COMMON)
+        rtos/ux_svc_gov.o(.data* .bss* COMMON)
         . = ALIGN(4096);
         __user_end = .;
     } :user_data
