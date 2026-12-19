@@ -69,6 +69,21 @@ static int starts(const char *s, const char *pfx)
     return 1;
 }
 
+/* The instruction immediately after SMC must execute exactly once. */
+static int smc_check(u64 fid, int nonzero_imm, u64 expected)
+{
+    register u64 result __asm__("x0") = fid;
+    u64 steps = 0;
+
+    if (nonzero_imm)
+        __asm__ volatile("smc #1\n\tadd %1, %1, #1"
+                         : "+r"(result), "+r"(steps) :: "memory");
+    else
+        __asm__ volatile("smc #0\n\tadd %1, %1, #1"
+                         : "+r"(result), "+r"(steps) :: "memory");
+    return result == expected && steps == 1;
+}
+
 void guest_main(void)
 {
     unsigned int idx = 0;
@@ -111,6 +126,17 @@ void guest_main(void)
                 puts_uart("yielding...\n");
                 hvc_yield();
                 puts_uart("resumed\n");
+            } else if (streq(linebuf, "smctest")) {
+                puts_uart(smc_check(0x84000000UL, 0, 0x10001UL) ?
+                          "smc version OK\n" : "smc version FAIL\n");
+                puts_uart(smc_check(0xc2000000UL, 0, ~0UL) ?
+                          "smc sip OK\n" : "smc sip FAIL\n");
+                puts_uart(smc_check(0xc3000000UL, 0, ~0UL) ?
+                          "smc oem OK\n" : "smc oem FAIL\n");
+                puts_uart(smc_check(0x8000ffffUL, 0, ~0UL) ?
+                          "smc unknown OK\n" : "smc unknown FAIL\n");
+                puts_uart(smc_check(0x84000000UL, 1, ~0UL) ?
+                          "smc imm OK\n" : "smc imm FAIL\n");
             } else if (streq(linebuf, "selftest")) {
                 u64 sum = 0;
                 unsigned int i;
