@@ -10,25 +10,89 @@ int sys_mmap_prot_ok(u64 prot)
     return prot <= (ES_PROT_READ | wx) && (prot & wx) != wx;
 }
 
+#define MMAP_FILE_MAX_PAGES 32u
+
+static long sys_mmap_file(struct rt_proc *p, u64 hint, u64 len, u32 prot,
+                          u32 flags, long sfd, u64 offset)
+{
+    u64 pages[MMAP_FILE_MAX_PAGES];
+    u64 aligned;
+    u32 npages, filled = 0;
+    long rc;
+
+    if (prot & ES_PROT_WRITE)
+        return -ES_EACCES;
+    if (sfd < 0 || sfd >= (long)RT_FD_MAX)
+        return -ES_EBADF;
+    if ((offset & 4095UL) || offset > 0x7FFFFFFFUL)
+        return -ES_EINVAL;
+    if (len > MMAP_FILE_MAX_PAGES * 4096UL)
+        return -ES_ENOMEM;
+    aligned = (len + 4095UL) & ~4095UL;
+    npages = (u32)(aligned / 4096UL);
+    if (offset + aligned > 0x7FFFFFFFUL)
+        return -ES_EINVAL;
+    for (u32 i = 0; i < npages; i++) {
+        u64 pg = rt_as_page_alloc();
+
+        if (!pg) {
+            rc = -ES_ENOMEM;
+            goto fail;
+        }
+        pages[filled++] = pg;
+        rc = rt_fd_ramfs_mmap_page(p, (int)sfd,
+                                   (u32)(offset + (u64)i * 4096UL),
+                                   pg, i == 0);
+        if (rc < 0)
+            goto fail;
+    }
+    rc = rt_as_mmap_file_pages(p, hint, aligned, prot, flags, pages, npages);
+    if (rc < 0)
+        goto fail;
+    return rc;
+
+fail:
+    for (u32 i = 0; i < filled; i++)
+        rt_as_page_free(pages[i]);
+    return rc;
+}
+
 long sys_mmap(u64 *frame)
 {
+    struct rt_proc *p = rt_cur->proc;
     u64 hint = FR(0);
     u64 len = FR(1);
     u64 prot = FR(2);
-    u64 va;
+    u64 flags = FR(3);
+    long fd = (long)FR(4);
+    u64 offset = FR(5);
 
-    if (!rt_cur->proc || !len || !sys_mmap_prot_ok(prot))
+    if (!p || !len || !sys_mmap_prot_ok(prot))
         return -ES_EINVAL;
-    if (!(rt_cur->proc->caps & CAP_MM))
+    if (!(p->caps & CAP_MM))
         return -1;
-    va = rt_as_mmap_prot(rt_cur->proc, hint, len, (u32)prot);
-    return va ? (long)va : -ES_ENOMEM;
+    /* Backward-compatible 3-argument callers pass flags == 0. */
+    if (flags == 0) {
+        flags = ES_MAP_PRIVATE | ES_MAP_ANONYMOUS;
+        fd = -1;
+        offset = 0;
+    } else {
+        u64 share = flags & (ES_MAP_SHARED | ES_MAP_PRIVATE);
+
+        if ((flags & ~ES_MAP_ALLOWED) ||
+            (share != ES_MAP_SHARED && share != ES_MAP_PRIVATE))
+            return -ES_EINVAL;
+    }
+    if (flags & ES_MAP_ANONYMOUS)
+        return rt_as_mmap_flags(p, hint, len, (u32)prot, (u32)flags);
+    return sys_mmap_file(p, hint, len, (u32)prot, (u32)flags, fd, offset);
 }
 
 long sys_mprotect(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
     u64 prot = FR(2);
+    int rc;
 
     if (!p || !sys_mmap_prot_ok(prot))
         return -ES_EINVAL;
@@ -36,7 +100,10 @@ long sys_mprotect(u64 *frame)
         return -1;
     if (!FR(1))
         return 0;
-    if (rt_as_mprotect(p, FR(0), FR(1), (u32)prot) < 0)
+    rc = rt_as_mprotect(p, FR(0), FR(1), (u32)prot);
+    if (rc == -ES_EACCES)
+        return -ES_EACCES;
+    if (rc < 0)
         return -ES_EINVAL;
     return 0;
 }

@@ -35,6 +35,7 @@
 #define AS_PROT_READ    1u
 #define AS_PROT_WRITE   2u
 #define AS_PROT_EXEC    4u
+#define AS_VMA_FILE     3u
 #define AS_PAGE_DESC(pa) \
     ((pa) | 0x3UL | (AS_ATTRIDX_NORM << 2) | AS_PXN | \
      AS_SH_INNER | AS_AF)
@@ -46,6 +47,7 @@
 #define AS_TABLE_DESC(pa) ((pa) | 0x3UL)
 
 static void as_tlb_flush(void);
+static void as_sync_icache(u64 start, u64 end);
 static void as_zero(void *dst, u64 n)
 {
     u8 *d = dst;
@@ -70,6 +72,8 @@ static u64 l2_pool[AS_L2_SLOTS][512] __attribute__((aligned(4096)));
 static u32 l2_used;
 static int  l2_owner[AS_L2_SLOTS];
 static u64 page_pool[AS_POOL_PAGES / 64];
+static u8  page_ref[AS_POOL_PAGES];
+static unsigned long as_pool_lock;
 static unsigned long as_mmap_lock;
 
 extern u64 *rt_mm0_l1_dev;
@@ -126,17 +130,22 @@ static void as_l2_free(struct rt_proc *p)
 
 static u64 as_pool_alloc(void)
 {
+    u64 daif = rt_spin_lock(&as_pool_lock);
     u32 i, j;
 
     for (i = 0; i < AS_POOL_PAGES / 64; i++) {
         if (page_pool[i] != ~0UL)
             for (j = 0; j < 64; j++)
                 if (!(page_pool[i] & (1UL << j))) {
+                    u64 idx = (u64)i * 64 + j;
+
                     page_pool[i] |= 1UL << j;
-                    return AS_POOL_BASE +
-                           ((u64)i * 64 + j) * AS_PAGE;
+                    page_ref[idx] = 1u;
+                    rt_spin_unlock(&as_pool_lock, daif);
+                    return AS_POOL_BASE + idx * AS_PAGE;
                 }
     }
+    rt_spin_unlock(&as_pool_lock, daif);
     return 0;
 }
 
@@ -146,14 +155,44 @@ static int as_pool_owned(u64 pa)
            pa < AS_POOL_BASE + AS_POOL_PAGES * AS_PAGE;
 }
 
+int rt_as_pool_owned_pa(u64 pa)
+{
+    return (pa & (AS_PAGE - 1)) == 0 && as_pool_owned(pa);
+}
+
+static int as_pool_ref(u64 pa)
+{
+    u64 daif;
+    u64 idx;
+
+    if (!as_pool_owned(pa))
+        return -1;
+    idx = (pa - AS_POOL_BASE) / AS_PAGE;
+    daif = rt_spin_lock(&as_pool_lock);
+    if (!page_ref[idx] || page_ref[idx] == 255u) {
+        rt_spin_unlock(&as_pool_lock, daif);
+        return -1;
+    }
+    page_ref[idx]++;
+    rt_spin_unlock(&as_pool_lock, daif);
+    return 0;
+}
+
 static void as_pool_free_if_owned(u64 desc)
 {
     u64 pa = desc & AS_PAGE_ADDR;
 
     if (as_pool_owned(pa)) {
         u64 idx = (pa - AS_POOL_BASE) / AS_PAGE;
+        u64 daif = rt_spin_lock(&as_pool_lock);
 
-        page_pool[idx / 64] &= ~(1UL << (idx % 64));
+        if (page_ref[idx] > 1u) {
+            page_ref[idx]--;
+        } else {
+            page_ref[idx] = 0;
+            page_pool[idx / 64] &= ~(1UL << (idx % 64));
+        }
+        rt_spin_unlock(&as_pool_lock, daif);
     }
 }
 
@@ -204,6 +243,7 @@ static int as_map_page(struct rt_proc *p, u64 va, u64 pa, u64 perms)
 
 u32 rt_as_pages_used(void)
 {
+    u64 daif = rt_spin_lock(&as_pool_lock);
     u32 used = 0, i;
 
     for (i = 0; i < AS_POOL_PAGES / 64; i++) {
@@ -214,6 +254,7 @@ u32 rt_as_pages_used(void)
             w >>= 1;
         }
     }
+    rt_spin_unlock(&as_pool_lock, daif);
     return used;
 }
 
@@ -366,19 +407,25 @@ void rt_as_declare(struct rt_proc *p, u64 start, u64 end)
         p->vma[p->nvma].start = start;
         p->vma[p->nvma].end = end;
         p->vma[p->nvma].pool = 0;
+        p->vma[p->nvma].shm_id = 0;
+        p->vma[p->nvma].flags = 0;
         p->nvma++;
     }
 }
 
-static int as_declare_pool(struct rt_proc *p, u64 start, u64 end)
+static int as_declare_vma(struct rt_proc *p, u64 start, u64 end,
+                          u32 pool, u32 flags)
 {
     if (p->nvma >= RT_AS_VMA_MAX || start >= end)
         return -1;
     p->vma[p->nvma].start = start;
     p->vma[p->nvma].end = end;
-    p->vma[p->nvma].pool = 1;
+    p->vma[p->nvma].pool = pool;
+    p->vma[p->nvma].shm_id = 0;
+    p->vma[p->nvma].flags = flags;
     p->nvma++;
-    if (rt_mpart_charge(p, (u32)((end - start) / AS_PAGE)) < 0) {
+    if ((pool == 1u || pool == AS_VMA_FILE) &&
+        rt_mpart_charge(p, (u32)((end - start) / AS_PAGE)) < 0) {
         p->nvma--;
         return -1;
     }
@@ -505,8 +552,9 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
                           parent->vma[i].end);
             continue;
         }
-        if (as_declare_pool(child, parent->vma[i].start,
-                            parent->vma[i].end) < 0)
+        if (as_declare_vma(child, parent->vma[i].start,
+                           parent->vma[i].end, parent->vma[i].pool,
+                           parent->vma[i].flags) < 0)
             return -1;
     }
     rt_shm_fork(child);
@@ -518,6 +566,7 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
         for (pi = 0; pi < 512; pi++) {
             u64 desc = parent->l2[bi][pi];
             u64 sva, pg;
+            struct rt_vma *v;
 
             if (!desc)
                 continue;
@@ -528,6 +577,19 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
                 if (!pte)
                     return -1;
                 *pte = desc;
+                continue;
+            }
+            v = as_vma_find(parent, sva);
+            if (v && (v->pool == AS_VMA_FILE ||
+                      (v->pool == 1u && (v->flags & ES_MAP_SHARED)))) {
+                u64 pa = desc & AS_PAGE_ADDR;
+
+                if (as_pool_ref(pa) < 0)
+                    return -1;
+                if (as_map_page(child, sva, pa, desc & AS_PAGE_PERMS) < 0) {
+                    as_pool_free_if_owned(pa);
+                    return -1;
+                }
                 continue;
             }
             pg = as_pool_alloc();
@@ -546,9 +608,18 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
 int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
 {
     u32 i;
-    u64 end = start + len;
-    u64 daif = rt_spin_lock(&as_mmap_lock);
+    u64 aligned, end;
+    u64 daif;
     int rc = -1;
+
+    if (!len || (start & (AS_PAGE - 1)) || start < AS_MMAP_BASE ||
+        start >= AS_MMAP_END || len > AS_MMAP_END - start)
+        return -1;
+    aligned = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
+    if (aligned > AS_MMAP_END - start)
+        return -1;
+    end = start + aligned;
+    daif = rt_spin_lock(&as_mmap_lock);
 
     for (i = 0; i < p->nvma; i++) {
         if (p->vma[i].pool == 2)
@@ -571,7 +642,7 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
                     p->l2[bi][pi] = 0;
                 }
             }
-            if (p->vma[i].pool == 1)
+            if (p->vma[i].pool == 1u || p->vma[i].pool == AS_VMA_FILE)
                 rt_mpart_uncharge(p,
                     (u32)((p->vma[i].end - p->vma[i].start) / AS_PAGE));
             for (; i + 1 < p->nvma; i++)
@@ -595,38 +666,167 @@ static int as_vma_hits(struct rt_proc *p, u64 s, u64 e)
     return 0;
 }
 
-u64 rt_as_mmap_prot(struct rt_proc *p, u64 hint, u64 len, u32 prot)
+static u64 as_scan_free(struct rt_proc *p, u64 start, u64 limit, u64 len)
 {
-    u64 va, end, *pte, daif, result = 0;
+    u64 cand = start;
 
-    if (!len || len > AS_MMAP_END - AS_MMAP_BASE)
+    while (cand <= limit && len <= limit - cand) {
+        u64 next = 0;
+        u32 i;
+
+        for (i = 0; i < p->nvma; i++) {
+            if (p->vma[i].start < cand + len && cand < p->vma[i].end) {
+                if (p->vma[i].end > next)
+                    next = p->vma[i].end;
+            }
+        }
+        if (!next)
+            return cand;
+        cand = next;
+    }
+    return 0;
+}
+
+static long as_select_va(struct rt_proc *p, u64 hint, u64 len, u32 flags,
+                         u64 *va_out)
+{
+    u64 va;
+
+    if (flags & ES_MAP_FIXED) {
+        if (!hint || (hint & (AS_PAGE - 1)) || hint < AS_MMAP_BASE ||
+            hint >= AS_MMAP_END || len > AS_MMAP_END - hint)
+            return -ES_EINVAL;
+        if (as_vma_hits(p, hint, hint + len))
+            return -ES_EEXIST;
+        *va_out = hint;
         return 0;
-    len = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
-    daif = rt_spin_lock(&as_mmap_lock);
+    }
     /*
      * Honor aligned hints in free space so the loader can place ELF segments.
      */
     if (hint >= AS_MMAP_BASE && hint <= AS_MMAP_END - len &&
         (hint & (AS_PAGE - 1)) == 0 && !as_vma_hits(p, hint, hint + len)) {
-        va = hint;
-        end = va + len;
-    } else {
-        if (p->mmap_next + len > AS_MMAP_END)
-            goto out;
-        va = p->mmap_next;
-        end = va + len;
+        *va_out = hint;
+        return 0;
     }
-    pte = as_pte(p, va);
-    if (!pte || as_declare_pool(p, va, end) < 0)
+    va = as_scan_free(p, p->mmap_next, AS_MMAP_END, len);
+    if (!va)
+        va = as_scan_free(p, AS_MMAP_BASE, AS_MMAP_END, len);
+    if (!va)
+        return -ES_ENOMEM;
+    *va_out = va;
+    return 0;
+}
+
+long rt_as_mmap_flags(struct rt_proc *p, u64 hint, u64 len, u32 prot,
+                      u32 flags)
+{
+    u64 va, end, *pte, daif;
+    long rc;
+
+    if (!p || !len || len > AS_MMAP_END - AS_MMAP_BASE)
+        return (flags & ES_MAP_FIXED) ? -ES_EINVAL : -ES_ENOMEM;
+    if (prot > (AS_PROT_READ | AS_PROT_WRITE | AS_PROT_EXEC) ||
+        (prot & (AS_PROT_WRITE | AS_PROT_EXEC)) ==
+        (AS_PROT_WRITE | AS_PROT_EXEC))
+        return -ES_EINVAL;
+    len = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
+    daif = rt_spin_lock(&as_mmap_lock);
+    rc = as_select_va(p, hint, len, flags, &va);
+    if (rc < 0)
         goto out;
-    for (u64 a = va; a < end; a += AS_PAGE)
-        *pte++ = AS_LAZY_MARK | ((u64)prot << AS_LAZY_SHIFT);
-    if (p->mmap_next < end)
+    end = va + len;
+    pte = as_pte(p, va);
+    if (!pte || as_declare_vma(p, va, end, 1u, flags) < 0) {
+        rc = -ES_ENOMEM;
+        goto out;
+    }
+    if (flags & ES_MAP_SHARED) {
+        u64 perms = as_page_perms(prot);
+        u64 a;
+
+        for (a = va; a < end; a += AS_PAGE) {
+            u64 pg = as_pool_alloc();
+
+            if (!pg) {
+                for (u64 r = va; r < a; r += AS_PAGE) {
+                    u32 bi = (u32)((r >> 21) & 511);
+                    u32 pi = (u32)((r >> 12) & 511);
+
+                    as_pool_free_if_owned(p->l2[bi][pi]);
+                    p->l2[bi][pi] = 0;
+                }
+                p->nvma--;
+                rt_mpart_uncharge(p, (u32)(len / AS_PAGE));
+                rc = -ES_ENOMEM;
+                goto out;
+            }
+            as_zero((void *)pg, AS_PAGE);
+            if (prot & AS_PROT_EXEC)
+                as_sync_icache(pg, pg + AS_PAGE);
+            *pte++ = AS_PAGE_DESC(pg) | perms;
+        }
+        as_tlb_flush();
+    } else {
+        for (u64 a = va; a < end; a += AS_PAGE)
+            *pte++ = AS_LAZY_MARK | ((u64)prot << AS_LAZY_SHIFT);
+    }
+    if ((!(flags & ES_MAP_FIXED) || va == p->mmap_next) && p->mmap_next < end)
         p->mmap_next = end;
-    result = va;
+    rc = (long)va;
 out:
     rt_spin_unlock(&as_mmap_lock, daif);
-    return result;
+    return rc;
+}
+
+long rt_as_mmap_file_pages(struct rt_proc *p, u64 hint, u64 len, u32 prot,
+                           u32 flags, const u64 *pages, u32 npages)
+{
+    u64 va, end, *pte, perms, daif;
+    long rc;
+
+    if (!p || !len || !pages || !npages || len > AS_MMAP_END - AS_MMAP_BASE)
+        return -ES_EINVAL;
+    if (prot > (AS_PROT_READ | AS_PROT_WRITE | AS_PROT_EXEC) ||
+        (prot & (AS_PROT_WRITE | AS_PROT_EXEC)) ==
+        (AS_PROT_WRITE | AS_PROT_EXEC))
+        return -ES_EINVAL;
+    if (prot & AS_PROT_WRITE)
+        return -ES_EACCES;
+    len = (len + AS_PAGE - 1) & ~(AS_PAGE - 1);
+    if (len != (u64)npages * AS_PAGE)
+        return -ES_EINVAL;
+    perms = as_page_perms(prot);
+    daif = rt_spin_lock(&as_mmap_lock);
+    rc = as_select_va(p, hint, len, flags, &va);
+    if (rc < 0)
+        goto out;
+    end = va + len;
+    pte = as_pte(p, va);
+    if (!pte || as_declare_vma(p, va, end, AS_VMA_FILE, flags) < 0) {
+        rc = -ES_ENOMEM;
+        goto out;
+    }
+    for (u32 i = 0; i < npages; i++) {
+        if (prot & AS_PROT_EXEC)
+            as_sync_icache(pages[i], pages[i] + AS_PAGE);
+        *pte++ = AS_PAGE_DESC(pages[i]) | perms;
+    }
+    as_tlb_flush();
+    if ((!(flags & ES_MAP_FIXED) || va == p->mmap_next) && p->mmap_next < end)
+        p->mmap_next = end;
+    rc = (long)va;
+out:
+    rt_spin_unlock(&as_mmap_lock, daif);
+    return rc;
+}
+
+u64 rt_as_mmap_prot(struct rt_proc *p, u64 hint, u64 len, u32 prot)
+{
+    long rc = rt_as_mmap_flags(p, hint, len, prot,
+                               ES_MAP_PRIVATE | ES_MAP_ANONYMOUS);
+
+    return rc > 0 ? (u64)rc : 0;
 }
 
 u64 rt_as_mmap(struct rt_proc *p, u64 hint, u64 len)
@@ -661,8 +861,12 @@ int rt_as_mprotect(struct rt_proc *p, u64 start, u64 len, u32 prot)
     end = start + ((len + AS_PAGE - 1) & ~(AS_PAGE - 1));
     daif = rt_spin_lock(&as_mmap_lock);
     v = as_vma_find(p, start);
-    if (!v || v->pool != 1 || end > v->end)
+    if (!v || (v->pool != 1u && v->pool != AS_VMA_FILE) || end > v->end)
         goto out;
+    if (v->pool == AS_VMA_FILE && (prot & AS_PROT_WRITE)) {
+        rc = -ES_EACCES;
+        goto out;
+    }
     pte = as_pte(p, start);
     if (!pte)
         goto out;

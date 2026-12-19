@@ -98,11 +98,13 @@ typedef unsigned char u8;
 #define RT_FDOP_UDP_OPEN 18u
 #define RT_FDOP_UDP_SEND 19u
 #define RT_FDOP_UDP_RECV 20u
+#define RT_FDOP_MMAP_PAGE 21u
 #define RT_UDP_OCB      0x10000u
 #define RT_UDP_SEND_LOCAL (1u << 16)
 
 enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
-       RT_WSRC_FUTX, RT_WSRC_MSG, RT_WSRC_SLEEP, RT_WSRC_HRTIMER };
+       RT_WSRC_FUTX, RT_WSRC_FPI, RT_WSRC_MSG, RT_WSRC_SLEEP,
+       RT_WSRC_HRTIMER };
 
 #define RT_FD_DATA      44u
 #define RT_FD_RDATA     64u
@@ -131,10 +133,23 @@ struct rt_fdreq {
 #define ES_NR_rt_sigaction 134
 #define ES_NR_rt_sigreturn 139
 #define RT_SIG_MAX          32u
-#define RT_FUTEX_WAIT       0
-#define RT_FUTEX_PRIVATE_FLAG 128u
+#define RT_FUTEX_WAIT       0u
+#define RT_FUTEX_WAKE       1u
+#define RT_FUTEX_REQUEUE    3u
+#define RT_FUTEX_LOCK_PI    6u
+#define RT_FUTEX_UNLOCK_PI  7u
 #define RT_FUTEX_WAIT_BITSET  9u
-#define RT_FUTEX_WAKE       1
+#define RT_FUTEX_PRIVATE_FLAG 128u
+#define RT_FUTEX_TID_MASK   0x3FFFFFFFu
+#define RT_FUTEX_OWNER_DIED 0x40000000u
+#define RT_FUTEX_WAITERS    0x80000000u
+
+#define ES_MAP_SHARED       0x01u
+#define ES_MAP_PRIVATE      0x02u
+#define ES_MAP_FIXED        0x10u
+#define ES_MAP_ANONYMOUS    0x20u
+#define ES_MAP_ALLOWED      (ES_MAP_SHARED | ES_MAP_PRIVATE | \
+                             ES_MAP_FIXED | ES_MAP_ANONYMOUS)
 
 #define ES_NR_ioctl         29
 #define ES_NR_lseek         62
@@ -199,6 +214,9 @@ struct rt_fdreq {
 #define ES_EWOULDBLOCK ES_EAGAIN
 #define ES_ENOTCONN    107
 #define ES_EFAULT        14
+#define ES_EEXIST        17
+#define ES_EACCES        13
+#define ES_EDEADLK       35
 #define ES_ENAMETOOLONG  36
 #define ES_EPERM          1
 #define CAP_VFS    0x1ULL
@@ -269,6 +287,7 @@ enum {
     RT_U_PSCIDEMO, RT_U_PSCIOFF, RT_U_PSCIRESET,
     RT_U_SMPSTAT,
     RT_U_HAM_ARM, RT_U_HAM_POLL, RT_U_HAM_EXIT,
+    RT_U_TASK_PRIO,
 };
 
 void k_logdemo(u64 n);
@@ -384,7 +403,12 @@ long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,
                          u64 a0, u64 a1, u64 a2, u64 a3);
 void rt_proc_boot_shell(rt_task_t *shell);
 u64  rt_as_mmap(struct rt_proc *p, u64 hint, u64 len);
+long rt_as_mmap_flags(struct rt_proc *p, u64 hint, u64 len,
+                      u32 prot, u32 flags);
+long rt_as_mmap_file_pages(struct rt_proc *p, u64 hint, u64 len,
+                           u32 prot, u32 flags, const u64 *pages, u32 npages);
 int  rt_as_munmap(struct rt_proc *p, u64 start, u64 len);
+int  rt_as_pool_owned_pa(u64 pa);
 long rt_shm_create(u32 len_bytes);
 long rt_shm_attach(struct rt_proc *p, long seg, u64 va);
 long rt_shm_detach(struct rt_proc *p, long seg);
@@ -480,6 +504,11 @@ void rt_wake_sleeping(rt_task_t *t);
 void rt_rdy_leave(rt_task_t *t, u32 state);
 void rt_pi_refresh(rt_task_t *t, u32 base);
 void rt_mutex_timeout(rt_task_t *t);
+void rt_futex_timeout(rt_task_t *t);
+bool rt_timeout_unpend_checked(rt_task_t *t);
+void rt_futex_pi_owner_exit(struct rt_proc *p, rt_task_t *dying,
+                            bool in_addr_space);
+void rt_futex_pi_robust_handle(struct rt_proc *p, rt_task_t *dying, u64 va);
 bool rt_rdy_orphan(rt_task_t *t);
 int  rt_higher_ready_than(rt_task_t *cur);
 int  rt_rdy_audit(int *c, int *p, unsigned long *v1, unsigned long *v2);

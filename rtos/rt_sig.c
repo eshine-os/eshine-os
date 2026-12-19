@@ -2,137 +2,6 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-#define RT_FUTEX_BUCKETS 16u
-
-struct rt_futex_q {
-    rt_task_t *head;
-    rt_task_t *tail;
-};
-
-static struct rt_futex_q futex_q[RT_FUTEX_BUCKETS];
-
-static struct rt_futex_q *fx_bucket(struct rt_proc *p, u64 va)
-{
-    u64 h = (u64)(unsigned long)p ^ (va >> 2);
-
-    return &futex_q[h & (RT_FUTEX_BUCKETS - 1u)];
-}
-
-static void fx_disarm(void)
-{
-    rt_pend_disarm(rt_cur);
-    rt_cur->fut_proc = NULL;
-    rt_cur->fut_va = 0;
-    rt_cur->fut_woken = 0;
-    rt_cur->sig_intr = 0;
-}
-
-static long rt_futex_wait(struct rt_proc *p, u64 va, u32 expect, u64 ticks)
-{
-    struct rt_futex_q *b = fx_bucket(p, va);
-    const void *word = (const void *)va;
-    u64 deadline = (ticks == RT_WAIT_FOREVER) ? 0 : rt_ticks + ticks;
-    u32 value;
-
-    if (rt_get_user_u32(&value, word))
-        return -14;
-    if (value != expect)
-        return -11;
-    if (ticks == 0)
-        return -11;
-    for (;;) {
-        u64 d = rt_daif_save();
-
-        if (rt_get_user_u32(&value, word)) {
-            fx_disarm();
-            rt_daif_load(d);
-            return -14;
-        }
-        /* Recheck before publishing the waiter. */
-        if (value != expect) {
-            fx_disarm();
-            rt_daif_load(d);
-            return 0;
-        }
-        rt_cur->timed_out = 0;
-        rt_cur->sig_intr = 0;
-        rt_cur->fut_woken = 0;
-        rt_cur->wait_src = RT_WSRC_FUTX;
-        rt_cur->pend_deadline = deadline;
-        rt_cur->pend_qh = &b->head;
-        rt_cur->pend_qt = &b->tail;
-        __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-        rt_cur->fut_proc = p;
-        rt_cur->fut_va = va;
-        rt_wq_push(&b->head, &b->tail, rt_cur);
-        rt_rdy_leave(rt_cur, RT_BLOCK);
-        rt_daif_load(d);
-        rt_sched();
-        if (rt_cur->timed_out) {
-            fx_disarm();
-            return -110;
-        }
-        if (rt_cur->fut_woken) {
-            fx_disarm();
-            return 0;
-        }
-        if (rt_cur->sig_intr) {
-            fx_disarm();
-            return ES_ERESTARTSYS;
-        }
-    }
-}
-
-long rt_futex_wake_key(struct rt_proc *p, u64 va, u32 n)
-{
-    struct rt_futex_q *b = fx_bucket(p, va);
-    rt_task_t *w, *pred = NULL, *hit = NULL;
-    u32 cnt = 0;
-    u64 d = rt_daif_save();
-
-    w = b->head;
-    while (w && cnt < n) {
-        rt_task_t *nx = w->wq_next;
-
-        if (w->state == RT_BLOCK && w->fut_proc == p &&
-            w->fut_va == va) {
-            if (pred)
-                pred->wq_next = nx;
-            else
-                b->head = nx;
-            if (b->tail == w)
-                b->tail = pred;
-            w->wq_next = NULL;
-            w->pend_deadline = 0;
-            w->fut_woken = 1;
-            rt_ready_push(w);
-            cnt++;
-            hit = w;
-        } else {
-            pred = w;
-        }
-        w = nx;
-    }
-    rt_daif_load(d);
-    if (hit && hit->prio < rt_cur->prio)
-        rt_sched();
-    return (long)cnt;
-}
-
-long rt_futex(struct rt_proc *p, u64 uaddr, u32 op, u32 val, u64 ticks)
-{
-    if (!p)
-        return -22;
-    switch (op) {
-    case RT_FUTEX_WAIT:
-        return rt_futex_wait(p, uaddr, val, ticks);
-    case RT_FUTEX_WAKE:
-        return rt_futex_wake_key(p, uaddr, val);
-    default:
-        return -38;
-    }
-}
-
 int rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer)
 {
     if (!p || sig == 0 || sig >= RT_SIG_MAX)
@@ -150,10 +19,11 @@ static void sig_wake_task_i(rt_task_t *t, int do_sched)
         return;
     d = rt_daif_save();
     if (t->pend_qh && t->wait_src != RT_WSRC_MSG) {
-        rt_timeout_unpend(t);
-        t->pend_deadline = 0;
-        t->sig_intr = 1;
-        rt_ready_push(t);
+        if (rt_timeout_unpend_checked(t)) {
+            t->pend_deadline = 0;
+            t->sig_intr = 1;
+            rt_ready_push(t);
+        }
     } else if (t->wait_mask) {
         t->wait_mask = 0;
         rt_ready_push(t);

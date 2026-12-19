@@ -65,10 +65,17 @@ long ux_sys3(long nr, long a, long b, long c)
     register long x0 __asm__("x0") = a;
     register long x1 __asm__("x1") = b;
     register long x2 __asm__("x2") = c;
+    register long x3 __asm__("x3") = 0;
+    register long x4 __asm__("x4") = 0;
+    register long x5 __asm__("x5") = 0;
     register long x8 __asm__("x8") = nr;
 
     __asm__ volatile("svc #0" : "+r"(x0)
-                     : "r"(x1), "r"(x2), "r"(x8) : ES_CLOBBERS);
+                     : "r"(x1), "r"(x2), "r"(x3), "r"(x4),
+                       "r"(x5), "r"(x8)
+                     : "x6", "x7", "x9", "x10", "x11", "x12",
+                       "x13", "x14", "x15", "x16", "x17", "x18",
+                       "memory");
     return x0;
 }
 
@@ -78,13 +85,16 @@ long ux_sys4(long nr, long a, long b, long c, long d)
     register long x1 __asm__("x1") = b;
     register long x2 __asm__("x2") = c;
     register long x3 __asm__("x3") = d;
+    register long x4 __asm__("x4") = 0;
+    register long x5 __asm__("x5") = 0;
     register long x8 __asm__("x8") = nr;
 
     __asm__ volatile("svc #0" : "+r"(x0)
-                     : "r"(x1), "r"(x2), "r"(x3), "r"(x8)
-                     : "x4", "x5", "x6", "x7", "x9", "x10", "x11",
-                       "x12", "x13", "x14", "x15", "x16", "x17",
-                       "x18", "memory");
+                     : "r"(x1), "r"(x2), "r"(x3), "r"(x4),
+                       "r"(x5), "r"(x8)
+                     : "x6", "x7", "x9", "x10", "x11", "x12",
+                       "x13", "x14", "x15", "x16", "x17", "x18",
+                       "memory");
     return x0;
 }
 
@@ -212,6 +222,193 @@ static void cmd_mmapdemo(void)
         ux_puts("mmap: rw FAIL\n");
     ux_sys2(ES_NR_munmap, va, 4096);
     ux_puts("mmapdemo: unmapped\n");
+}
+
+static void cmd_mmapflagsdemo(void)
+{
+    long pid = ux_sys0(ES_NR_fork), st = 1;
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
+        const long wx = UX_PROT_WRITE | UX_PROT_EXEC;
+        const long rwx = UX_PROT_READ | UX_PROT_WRITE | UX_PROT_EXEC;
+        const long fixed_va = 0x40D80000L;
+        long va, priv, shrd, fva, fd, rva, cpid, cst = 1;
+        int ok;
+
+        /* 1. Legacy 3-argument flags == 0 compatibility. */
+        va = ux_sys3(ES_NR_mmap, 0, 4096, rw);
+        ok = va > 0 && *(volatile u64 *)va == 0;
+        if (ok) {
+            *(volatile u64 *)va = 0xCAFEBABE12345678ULL;
+            ok = *(volatile u64 *)va == 0xCAFEBABE12345678ULL &&
+                 ux_sys2(ES_NR_munmap, va, 4096) == 0;
+        }
+        ux_puts(ok ? "mmapflags: legacy flags=0 ok\n"
+                   : "mmapflags: legacy flags=0 FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 2. Strict W^X and invalid flag rejection. */
+        ok = ux_sys3(ES_NR_mmap, 0, 4096, wx) == -ES_EINVAL &&
+             ux_sys3(ES_NR_mmap, 0, 4096, rwx) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, wx,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rwx,
+                     ES_MAP_SHARED | ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, fixed_va, 4096, rwx,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                     -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_PRIVATE | ES_MAP_SHARED | ES_MAP_ANONYMOUS,
+                     -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | 0x8000,
+                     -1, 0) == -ES_EINVAL;
+        ux_puts(ok ? "mmapflags: wx and flags reject ok\n"
+                   : "mmapflags: wx and flags reject FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 3. MAP_PRIVATE vs MAP_SHARED visibility across fork(). */
+        priv = ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                       ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0);
+        shrd = ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                       ES_MAP_SHARED | ES_MAP_ANONYMOUS, -1, 0);
+        ok = priv > 0 && shrd > 0 && priv != shrd;
+        if (ok) {
+            *(volatile u64 *)priv = 0x1111222233334444ULL;
+            *(volatile u64 *)shrd = 0x5555666677778888ULL;
+            cpid = ux_sys0(ES_NR_fork);
+            if (cpid == (long)RT_FORK_MAGIC) {
+                *(volatile u64 *)priv = 0xAAAAAAAAAAAAAAAAULL;
+                *(volatile u64 *)shrd = 0xBBBBBBBBBBBBBBBBULL;
+                ux_sys1(ES_NR_exit, 0);
+            }
+            ok = cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+                 cst == 0 &&
+                 *(volatile u64 *)priv == 0x1111222233334444ULL &&
+                 *(volatile u64 *)shrd == 0xBBBBBBBBBBBBBBBBULL &&
+                 ux_sys2(ES_NR_munmap, priv, 4096) == 0 &&
+                 ux_sys2(ES_NR_munmap, shrd, 4096) == 0;
+        }
+        ux_puts(ok ? "mmapflags: private/shared fork ok\n"
+                   : "mmapflags: private/shared fork FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 4. MAP_FIXED strict bounds and non-clobbering checks. */
+        {
+            static const long bad_fixed[] = {
+                0x00000000L, 0x40000000L, 0x40200000L, 0x40400000L,
+                0x40E00000L, 0x41000000L, 0x40D80001L
+            };
+            u32 i;
+
+            ok = 1;
+            for (i = 0; i < sizeof(bad_fixed) / sizeof(bad_fixed[0]); i++) {
+                long r = ux_sys6(ES_NR_mmap, bad_fixed[i], 4096, rw,
+                                 ES_MAP_PRIVATE | ES_MAP_ANONYMOUS |
+                                 ES_MAP_FIXED, -1, 0);
+
+                ok &= (r == -ES_EINVAL);
+            }
+            ok &= ux_sys6(ES_NR_mmap, 0x40DFF000L, 8192, rw,
+                          ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                          -1, 0) == -ES_EINVAL;
+            fva = ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                          ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                          -1, 0);
+            ok &= (fva == fixed_va);
+            if (ok) {
+                *(volatile u64 *)fva = 0x13579BDF2468ACE0ULL;
+                ok &= ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0) == -17;
+                ok &= ux_sys6(ES_NR_mmap, fixed_va - 4096, 8192, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0) == -17;
+                ok &= *(volatile u64 *)fva == 0x13579BDF2468ACE0ULL;
+                ok &= ux_sys2(ES_NR_munmap, fixed_va, 4096) == 0;
+                fva = ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0);
+                ok &= (fva == fixed_va && *(volatile u64 *)fva == 0);
+                ok &= ux_sys2(ES_NR_munmap, fixed_va, 4096) == 0;
+            }
+        }
+        ux_puts(ok ? "mmapflags: map_fixed bounds+noclub ok\n"
+                   : "mmapflags: map_fixed bounds+noclub FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 5. Read-only ramfs file page mapping and write-fault enforcement. */
+        fd = ux_sys1(ES_NR_fdopen, (long)"/etc/motd");
+        ok = fd >= 0 &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rwx, ES_MAP_PRIVATE, fd, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw, ES_MAP_PRIVATE, fd, 0) == -ES_EACCES &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw, ES_MAP_SHARED, fd, 0) == -ES_EACCES &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, fd, 7) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, 7, 0) == -ES_EBADF &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, 1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, fd, 4096) == -ES_EINVAL;
+        rva = ok ? ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ,
+                           ES_MAP_PRIVATE, fd, 0) : -1;
+        if (ok && rva > 0) {
+            const char *txt = (const char *)rva;
+            const char want[] = "eshine-os ramfs v0";
+            u32 i;
+
+            for (i = 0; want[i]; i++)
+                ok &= (txt[i] == want[i]);
+            ok &= (txt[4095] == '\0');
+            ok &= ux_sys3(UX_NR_MPROTECT, rva, 4096, rw) == -ES_EACCES;
+            ok &= ux_sys1(ES_NR_fdclose, fd) == 0;
+            ok &= (txt[0] == 'e' && txt[1] == 's');
+            cpid = ux_sys0(ES_NR_fork);
+            if (cpid == (long)RT_FORK_MAGIC) {
+                *(volatile u8 *)rva = 'X';
+                ux_sys1(ES_NR_exit, 0);
+            }
+            cst = 0;
+            ok &= cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+                  cst == 139;
+            ok &= ux_sys2(ES_NR_munmap, rva, 4096) == 0;
+        } else {
+            if (fd >= 0)
+                ux_sys1(ES_NR_fdclose, fd);
+            ok = 0;
+        }
+        ux_puts(ok ? "mmapflags: ramfs ro map+fault ok\n"
+                   : "mmapflags: ramfs ro map+fault FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 6. CAP_MM capability check remains enforced. */
+        cpid = ux_sys0(ES_NR_fork);
+        if (cpid == (long)RT_FORK_MAGIC) {
+            int cok = ux_sys1(ES_NR_cap_drop, CAP_MM) == 0 &&
+                      ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0) == -1;
+            ux_sys1(ES_NR_exit, cok ? 0 : 1);
+        }
+        cst = 1;
+        ok = cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+             cst == 0;
+        ux_puts(ok ? "mmapflags: cap_mm enforce ok\n"
+                   : "mmapflags: cap_mm enforce FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        ux_puts("mmapflags: all ok\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid > 0)
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (st != 0)
+        ux_puts("mmapflags: FAIL\n");
 }
 
 /*
@@ -1491,6 +1688,343 @@ static void cmd_robustdemo(void)
     ux_puts("robustdemo: done\n");
 }
 
+static u64 fpi_stacks[3][256] __attribute__((aligned(16)));
+static volatile u32 fpi_ctid[3];
+static volatile u32 fpi_word;
+static volatile u32 fpi_ready;
+static volatile u32 fpi_order[2];
+static volatile u32 fpi_order_idx;
+static volatile long fpi_tmo_rc;
+static volatile u32 fpi_tmo_done;
+static volatile u32 fpi_dead_word;
+static volatile u32 fpi_dead_ready;
+static u64 fpi_rob_node[2];
+static volatile u32 fpi_dead_word2;
+static u64 fpi_rob_node2[2];
+static volatile u32 fpi_rq_src;
+static volatile u32 fpi_rq_dst;
+static volatile u32 fpi_rq_waiters;
+static volatile u32 fpi_rq_done;
+
+static u32 ux_atomic_inc32(volatile u32 *p)
+{
+    u32 old, tmp, ok;
+
+    do {
+        __asm__ volatile("ldaxr %w0, [%3]\n\t"
+                         "add   %w1, %w0, #1\n\t"
+                         "stlxr %w2, %w1, [%3]"
+                         : "=&r"(old), "=&r"(tmp), "=&r"(ok)
+                         : "r"(p)
+                         : "memory");
+    } while (ok);
+    return old;
+}
+
+static void fpi_join(volatile u32 *ctid)
+{
+    for (;;) {
+        u32 v = __atomic_load_n(ctid, __ATOMIC_ACQUIRE);
+
+        if (!v)
+            return;
+        ux_sys4(ES_NR_futex, (long)ctid, RT_FUTEX_WAIT, (long)v, 0);
+    }
+}
+
+static void __attribute__((noinline)) fpi_waiter_mid(void)
+{
+    u32 pr = 10;
+
+    ux_sys2(ES_NR_sched_setparam, 0, (long)&pr);
+    ux_atomic_inc32(&fpi_ready);
+    if (ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI, 0, 0) == 0) {
+        u32 idx = ux_atomic_inc32(&fpi_order_idx);
+
+        if (idx < 2)
+            fpi_order[idx] = 10u;
+        ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_UNLOCK_PI, 0, 0);
+    }
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void __attribute__((noinline)) fpi_waiter_high(void)
+{
+    u32 pr = 6;
+
+    ux_sys2(ES_NR_sched_setparam, 0, (long)&pr);
+    ux_atomic_inc32(&fpi_ready);
+    if (ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI, 0, 0) == 0) {
+        u32 idx = ux_atomic_inc32(&fpi_order_idx);
+
+        if (idx < 2)
+            fpi_order[idx] = 6u;
+        ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_UNLOCK_PI, 0, 0);
+    }
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void __attribute__((noinline)) fpi_waiter_tmo(void)
+{
+    u32 pr = 4;
+    struct { long sec, nsec; } ts = { 0, 150000000L };
+
+    ux_sys2(ES_NR_sched_setparam, 0, (long)&pr);
+    fpi_tmo_rc = ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI,
+                         0, (long)&ts);
+    __atomic_store_n(&fpi_tmo_done, 1u, __ATOMIC_RELEASE);
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void __attribute__((noinline)) fpi_dead_holder(void)
+{
+    if (ux_sys4(ES_NR_futex, (long)&fpi_dead_word, RT_FUTEX_LOCK_PI, 0, 0) == 0) {
+        fpi_rob_node[0] = (u64)(unsigned long)&fpi_dead_word;
+        fpi_rob_node[1] = 0;
+        ux_sys2(ES_NR_set_robust_list, (long)fpi_rob_node, sizeof(fpi_rob_node));
+        __atomic_store_n(&fpi_dead_ready, 1u, __ATOMIC_RELEASE);
+        ux_sleep_ticks(15);
+    }
+    /* Exit abnormally without calling FUTEX_UNLOCK_PI. */
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void __attribute__((noinline)) fpi_dead_holder_fast(void)
+{
+    long tid = ux_sys0(ES_NR_gettid);
+
+    fpi_dead_word2 = (u32)tid & RT_FUTEX_TID_MASK;
+    fpi_rob_node2[0] = (u64)(unsigned long)&fpi_dead_word2;
+    fpi_rob_node2[1] = 0;
+    ux_sys2(ES_NR_set_robust_list, (long)fpi_rob_node2, sizeof(fpi_rob_node2));
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void __attribute__((noinline)) fpi_rq_worker(void)
+{
+    ux_atomic_inc32(&fpi_rq_waiters);
+    ux_sys4(ES_NR_futex, (long)&fpi_rq_src, RT_FUTEX_WAIT, 0, 0);
+    ux_atomic_inc32(&fpi_rq_done);
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void cmd_futexpidemo(void)
+{
+    long pid = ux_sys0(ES_NR_fork), st = 1;
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        const long cflags = (long)(RT_CLONE_VM | RT_CLONE_THREAD |
+                                   RT_CLONE_FS | RT_CLONE_FILES |
+                                   RT_CLONE_SIGHAND | RT_CLONE_SYSVSEM |
+                                   RT_CLONE_PARENT_SETTID |
+                                   RT_CLONE_CHILD_CLEARTID);
+        long my_tid = ux_sys0(ES_NR_gettid);
+        long ro_text = ((long)(unsigned long)cmd_futexpidemo) & ~3L;
+        int ok;
+
+        /* 1. .ex_table uaccess validation for PI and REQUEUE. */
+        fpi_word = 0;
+        fpi_rq_src = 0;
+        fpi_rq_dst = 0;
+        ok = ux_sys4(ES_NR_futex, 0, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys4(ES_NR_futex, 0x40000000L, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys4(ES_NR_futex, 0x40D80000L, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys4(ES_NR_futex, ro_text, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys4(ES_NR_futex, (long)&fpi_word + 1, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EINVAL &&
+             ux_sys4(ES_NR_futex, 0, RT_FUTEX_UNLOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys4(ES_NR_futex, 0x40D80000L, RT_FUTEX_UNLOCK_PI, 0, 0) == -ES_EFAULT &&
+             ux_sys6(ES_NR_futex, 0, RT_FUTEX_REQUEUE, 1, 1, (long)&fpi_rq_dst, 0) == -ES_EFAULT &&
+             ux_sys6(ES_NR_futex, (long)&fpi_rq_src, RT_FUTEX_REQUEUE, 1, 1, 0x40D80000L, 0) == -ES_EFAULT &&
+             ux_sys6(ES_NR_futex, (long)&fpi_rq_src, RT_FUTEX_REQUEUE, 1, 1, (long)&fpi_rq_dst + 1, 0) == -ES_EINVAL;
+        ux_puts(ok ? "futexpi: uaccess checks ok\n"
+                   : "futexpi: uaccess checks FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 2. Basic LOCK_PI / -EDEADLK / UNLOCK_PI / -EPERM. */
+        ok = ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI, 0, 0) == 0 &&
+             (fpi_word & RT_FUTEX_TID_MASK) == ((u32)my_tid & RT_FUTEX_TID_MASK) &&
+             ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI, 0, 0) == -ES_EDEADLK &&
+             ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_UNLOCK_PI, 0, 0) == 0 &&
+             fpi_word == 0 &&
+             ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_UNLOCK_PI, 0, 0) == -ES_EPERM;
+        ux_puts(ok ? "futexpi: basic lock/deadlk/unlock ok\n"
+                   : "futexpi: basic lock/deadlk/unlock FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 3. Priority inheritance boost, timeout unpend, priority order & restore. */
+        {
+            u32 pr14 = 14;
+            long p_base, p_boost_c = 99, p_boost_b, p_restored;
+            long t0, t1, t2;
+
+            fpi_word = 0;
+            fpi_ready = 0;
+            fpi_order[0] = 0;
+            fpi_order[1] = 0;
+            fpi_order_idx = 0;
+            fpi_tmo_rc = 0;
+            fpi_tmo_done = 0;
+            fpi_ctid[0] = 0;
+            fpi_ctid[1] = 0;
+            fpi_ctid[2] = 0;
+
+            ux_sys2(ES_NR_sched_setparam, 0, (long)&pr14);
+            ok = ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_LOCK_PI, 0, 0) == 0;
+            p_base = ux_sys2(ES_NR_demo, RT_U_TASK_PRIO, 0);
+
+            t0 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[0] + 256),
+                         (long)&fpi_ctid[0], 0, (long)&fpi_ctid[0], 0);
+            if (t0 == 0) {
+                fpi_waiter_mid();
+                __builtin_unreachable();
+            }
+            t1 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[1] + 256),
+                         (long)&fpi_ctid[1], 0, (long)&fpi_ctid[1], 0);
+            if (t1 == 0) {
+                fpi_waiter_high();
+                __builtin_unreachable();
+            }
+            t2 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[2] + 256),
+                         (long)&fpi_ctid[2], 0, (long)&fpi_ctid[2], 0);
+            if (t2 == 0) {
+                fpi_waiter_tmo();
+                __builtin_unreachable();
+            }
+            ok &= (t0 > 0 && t1 > 0 && t2 > 0);
+            for (u32 tries = 0; tries < 60 && !__atomic_load_n(&fpi_tmo_done, __ATOMIC_ACQUIRE); tries++) {
+                long curp = ux_sys2(ES_NR_demo, RT_U_TASK_PRIO, 0);
+
+                if (curp < p_boost_c)
+                    p_boost_c = curp;
+                ux_sleep_ticks(2);
+            }
+            for (u32 tries = 0; tries < 50 && __atomic_load_n(&fpi_ready, __ATOMIC_ACQUIRE) < 2; tries++)
+                ux_sleep_ticks(1);
+            ux_sleep_ticks(3);
+            p_boost_b = ux_sys2(ES_NR_demo, RT_U_TASK_PRIO, 0);
+            ok &= ux_sys4(ES_NR_futex, (long)&fpi_word, RT_FUTEX_UNLOCK_PI, 0, 0) == 0;
+            p_restored = ux_sys2(ES_NR_demo, RT_U_TASK_PRIO, 0);
+            fpi_join(&fpi_ctid[0]);
+            fpi_join(&fpi_ctid[1]);
+            fpi_join(&fpi_ctid[2]);
+            ok &= (p_base == 14 && p_boost_c == 4 && fpi_tmo_rc == -ES_ETIMEDOUT &&
+                   p_boost_b == 6 && p_restored == 14 &&
+                   fpi_order[0] == 6u && fpi_order[1] == 10u &&
+                   fpi_word == 0);
+        }
+        ux_puts(ok ? "futexpi: pi boost/timeout/order/restore ok\n"
+                   : "futexpi: pi boost/timeout/order/restore FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 4. Lock-holder abnormal exit (contended + robust list fastpath). */
+        {
+            struct { long sec, nsec; } ts = { 2, 0 };
+            long t0, r1, r2;
+
+            fpi_dead_word = 0;
+            fpi_dead_ready = 0;
+            fpi_ctid[0] = 0;
+            t0 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[0] + 256),
+                         (long)&fpi_ctid[0], 0, (long)&fpi_ctid[0], 0);
+            if (t0 == 0) {
+                fpi_dead_holder();
+                __builtin_unreachable();
+            }
+            ok = t0 > 0;
+            for (u32 tries = 0; tries < 50 && !__atomic_load_n(&fpi_dead_ready, __ATOMIC_ACQUIRE); tries++)
+                ux_sleep_ticks(1);
+            r1 = ux_sys4(ES_NR_futex, (long)&fpi_dead_word, RT_FUTEX_LOCK_PI,
+                         0, (long)&ts);
+            ok &= (r1 == 0 && (fpi_dead_word & RT_FUTEX_OWNER_DIED) != 0 &&
+                   (fpi_dead_word & RT_FUTEX_TID_MASK) == ((u32)my_tid & RT_FUTEX_TID_MASK));
+            ok &= ux_sys4(ES_NR_futex, (long)&fpi_dead_word, RT_FUTEX_UNLOCK_PI, 0, 0) == 0 &&
+                  fpi_dead_word == 0;
+            fpi_join(&fpi_ctid[0]);
+
+            fpi_dead_word2 = 0;
+            fpi_ctid[0] = 0;
+            t0 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[0] + 256),
+                         (long)&fpi_ctid[0], 0, (long)&fpi_ctid[0], 0);
+            if (t0 == 0) {
+                fpi_dead_holder_fast();
+                __builtin_unreachable();
+            }
+            ok &= t0 > 0;
+            fpi_join(&fpi_ctid[0]);
+            r2 = ux_sys4(ES_NR_futex, (long)&fpi_dead_word2, RT_FUTEX_LOCK_PI,
+                         0, (long)&ts);
+            ok &= (r2 == 0 && (fpi_dead_word2 & RT_FUTEX_OWNER_DIED) != 0 &&
+                   (fpi_dead_word2 & RT_FUTEX_TID_MASK) == ((u32)my_tid & RT_FUTEX_TID_MASK));
+            ok &= ux_sys4(ES_NR_futex, (long)&fpi_dead_word2, RT_FUTEX_UNLOCK_PI, 0, 0) == 0 &&
+                  fpi_dead_word2 == 0;
+        }
+        ux_puts(ok ? "futexpi: owner-died robust recovery ok\n"
+                   : "futexpi: owner-died robust recovery FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 5. FUTEX_REQUEUE wakes 1 and moves 2 waiters to dst. */
+        {
+            long t0, t1, t2, r1, r2, r3;
+
+            fpi_rq_src = 0;
+            fpi_rq_dst = 0;
+            fpi_rq_waiters = 0;
+            fpi_rq_done = 0;
+            fpi_ctid[0] = 0;
+            fpi_ctid[1] = 0;
+            fpi_ctid[2] = 0;
+            t0 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[0] + 256),
+                         (long)&fpi_ctid[0], 0, (long)&fpi_ctid[0], 0);
+            if (t0 == 0) {
+                fpi_rq_worker();
+                __builtin_unreachable();
+            }
+            t1 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[1] + 256),
+                         (long)&fpi_ctid[1], 0, (long)&fpi_ctid[1], 0);
+            if (t1 == 0) {
+                fpi_rq_worker();
+                __builtin_unreachable();
+            }
+            t2 = ux_sys6(ES_NR_clone, cflags, (long)(fpi_stacks[2] + 256),
+                         (long)&fpi_ctid[2], 0, (long)&fpi_ctid[2], 0);
+            if (t2 == 0) {
+                fpi_rq_worker();
+                __builtin_unreachable();
+            }
+            ok = (t0 > 0 && t1 > 0 && t2 > 0);
+            for (u32 tries = 0; tries < 50 && __atomic_load_n(&fpi_rq_waiters, __ATOMIC_ACQUIRE) < 3; tries++)
+                ux_sleep_ticks(1);
+            ux_sleep_ticks(5);
+            r1 = ux_sys6(ES_NR_futex, (long)&fpi_rq_src, RT_FUTEX_REQUEUE,
+                         1, 2, (long)&fpi_rq_dst, 0);
+            ux_sleep_ticks(5);
+            ok &= (r1 == 3 && __atomic_load_n(&fpi_rq_done, __ATOMIC_ACQUIRE) == 1u);
+            r2 = ux_sys4(ES_NR_futex, (long)&fpi_rq_src, RT_FUTEX_WAKE, 10, 0);
+            r3 = ux_sys4(ES_NR_futex, (long)&fpi_rq_dst, RT_FUTEX_WAKE, 10, 0);
+            fpi_join(&fpi_ctid[0]);
+            fpi_join(&fpi_ctid[1]);
+            fpi_join(&fpi_ctid[2]);
+            ok &= (r2 == 0 && r3 == 2 &&
+                   __atomic_load_n(&fpi_rq_done, __ATOMIC_ACQUIRE) == 3u);
+        }
+        ux_puts(ok ? "futexpi: requeue wake+move ok\n"
+                   : "futexpi: requeue wake+move FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        ux_puts("futexpi: all ok\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid > 0)
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (st != 0)
+        ux_puts("futexpi: FAIL\n");
+}
+
 static void cmd_pgiddemo(void)
 {
     long pid, st = 0;
@@ -2178,6 +2712,10 @@ ham_usage:
         cmd_gcore(line + 6);
     } else if (streq(line, "futexdemo")) {
         cmd_futexdemo();
+    } else if (streq(line, "mmapflagsdemo")) {
+        cmd_mmapflagsdemo();
+    } else if (streq(line, "futexpidemo")) {
+        cmd_futexpidemo();
     } else if (streq(line, "sigdemo")) {
         cmd_sigdemo();
     } else if (streq(line, "shmdemo")) {

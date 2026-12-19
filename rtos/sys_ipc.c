@@ -186,28 +186,47 @@ long sys_futex(u64 *frame)
 {
     u64 uaddr = FR(0);
     u32 op = (u32)FR(1) & ~RT_FUTEX_PRIVATE_FLAG;
+    u64 val = FR(2);
     u64 tmo = FR(3);
-    u64 ticks = RT_WAIT_FOREVER;
+    u64 uaddr2 = FR(4);
+    u64 arg3 = RT_WAIT_FOREVER;
 
-    /* A null FUTEX_WAIT timeout means wait indefinitely. */
+    /* A null FUTEX_WAIT / FUTEX_LOCK_PI timeout means wait indefinitely. */
     if (!rt_cur->proc)
         return -ES_EINVAL;
     if (op == RT_FUTEX_WAIT_BITSET)
         op = RT_FUTEX_WAIT;
-    if (op == RT_FUTEX_WAIT) {
-        if (uaddr & (sizeof(u32) - 1))
-            return -ES_EINVAL;
-        if (!sys_access_ok((const void *)uaddr, sizeof(u32)))
-            return -ES_EFAULT;
+    if (op != RT_FUTEX_WAIT && op != RT_FUTEX_WAKE &&
+        op != RT_FUTEX_REQUEUE && op != RT_FUTEX_LOCK_PI &&
+        op != RT_FUTEX_UNLOCK_PI)
+        return -ES_ENOSYS;
+    if (uaddr & (sizeof(u32) - 1))
+        return -ES_EINVAL;
+    if (!sys_access_ok((const void *)uaddr, sizeof(u32)))
+        return -ES_EFAULT;
+    if (op == RT_FUTEX_WAIT || op == RT_FUTEX_LOCK_PI) {
         if (tmo) {
             u64 ts[2];
 
             if (sys_copy_from_user_checked(ts, (const void *)tmo, sizeof(ts)))
                 return -ES_EFAULT;
-            ticks = ts[0] * RT_HZ + ts[1] / (1000000000ULL / RT_HZ);
-            if (!ticks)
-                return -110;
+            arg3 = ts[0] * RT_HZ + ts[1] / (1000000000ULL / RT_HZ);
+            if (!arg3)
+                return -ES_ETIMEDOUT;
         }
+    } else if (op == RT_FUTEX_REQUEUE) {
+        u32 probe1, probe2;
+
+        if ((long)val < 0 || (long)tmo < 0)
+            return -ES_EINVAL;
+        if (uaddr2 & (sizeof(u32) - 1))
+            return -ES_EINVAL;
+        if (!sys_access_ok((const void *)uaddr2, sizeof(u32)))
+            return -ES_EFAULT;
+        if (rt_get_user_u32(&probe1, (const void *)uaddr) ||
+            rt_get_user_u32(&probe2, (const void *)uaddr2))
+            return -ES_EFAULT;
+        arg3 = tmo;
     }
-    return rt_futex(rt_cur->proc, uaddr, op, (u32)FR(2), ticks);
+    return rt_futex(rt_cur->proc, uaddr, op, (u32)val, arg3, uaddr2);
 }

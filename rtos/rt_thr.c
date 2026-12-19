@@ -121,6 +121,7 @@ void rt_thr_group_kill(struct rt_proc *p)
         rt_rdy_leave(t, RT_BLOCK);
         rt_msg_abandon_task(t);
         rt_fd_abandon_task(t);
+        rt_futex_pi_owner_exit(p, t, false);
         if (t->pend_qh)
             rt_timeout_unpend(t);
         t->pend_deadline = 0;

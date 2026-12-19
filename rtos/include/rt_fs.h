@@ -59,6 +59,8 @@ long rt_fd_udp(struct rt_open_file *file, struct rt_fdreq *req,
                struct rt_udp_packet *reply);
 long rt_fd_read_file(struct rt_open_file *file, char *kbuf, u32 len);
 long rt_fd_write_file(struct rt_open_file *file, const char *kbuf, u32 len);
+long rt_fd_ramfs_mmap_page(struct rt_proc *p, int fd, u32 file_off,
+                           u64 dst_pa, bool check_eof);
 long rt_fd_bind_file(struct rt_open_file *file, const char *path);
 long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply);
 long rt_fd_listen(struct rt_proc *p, int fd, long backlog);

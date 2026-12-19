@@ -49,6 +49,7 @@ void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t)
 
     if (!p || !t)
         return;
+    rt_futex_pi_owner_exit(p, t, true);
     node = t->robust_head;
     t->robust_head = 0;
     t->robust_len = 0;
@@ -59,6 +60,7 @@ void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t)
             !sys_access_ok((const void *)node, sizeof(next)) ||
             rt_load_user_u64(&next, (const void *)node))
             break;
+        rt_futex_pi_robust_handle(p, t, node);
         rt_futex_wake_key(p, node, 1);
         node = next;
     }
@@ -622,6 +624,24 @@ long sys_demo(u64 *frame)
     case RT_U_MPART_FREE:
         rt_mpart_free((int)FR(1));
         break;
+    case RT_U_TASK_PRIO: {
+        struct rt_proc *p = rt_cur->proc;
+        u64 who = FR(1);
+        unsigned int idx;
+        rt_task_t *cand;
+
+        if (!p)
+            return -ES_EINVAL;
+        if (!who)
+            return (long)__atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED);
+        for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
+            if (cand->state != RT_FREE && cand->state != RT_DEAD &&
+                cand->state != RT_CREATING && cand->proc == p &&
+                cand->tid == who)
+                return (long)__atomic_load_n(&cand->prio, __ATOMIC_RELAXED);
+        }
+        return -ES_ESRCH;
+    }
     case RT_U_LOGDEMO:    k_logdemo(FR(1)); break;
     case RT_U_LOGMODS:    k_logmods();      break;
     case RT_U_LOGDUMP:    k_logdump();      break;
@@ -661,14 +681,29 @@ static rt_task_t *sched_target(long pid, struct rt_proc **pp)
     if (pid <= 0) {
         if (pp)
             *pp = p;
-        return p->leader;
+        return rt_cur;
     }
     p = rt_proc_lookup((int)pid);
-    if (!p)
-        return NULL;
-    if (pp)
-        *pp = p;
-    return p->leader;
+    if (p) {
+        if (pp)
+            *pp = p;
+        return p->leader;
+    }
+    {
+        unsigned int idx;
+        rt_task_t *cand;
+
+        for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
+            if (cand->state != RT_FREE && cand->state != RT_DEAD &&
+                cand->state != RT_CREATING && cand->proc &&
+                cand->tid == (u64)pid) {
+                if (pp)
+                    *pp = cand->proc;
+                return cand;
+            }
+        }
+    }
+    return NULL;
 }
 
 static void sched_apply_prio(rt_task_t *t, u32 np)
