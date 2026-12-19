@@ -77,7 +77,7 @@ Expect **4/4 passing**.
 
 </details>
 
-See [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) for results by commit. The [gate suite](tools/verify/) separates the 54 regular checks from two heavy release checks. Use `python3 tools/verify/gate_suite.py --list` to inspect the current list.
+See [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) for results by commit. The [gate suite](tools/verify/) separates the 69 regular checks from two heavy release checks. Use `python3 tools/verify/gate_suite.py --list` to inspect the current list.
 
 ### 4. Optional — run the same binary on Linux
 
@@ -104,6 +104,14 @@ Press **Ctrl+]**, then run `vmls`. Both `[0]` and `[2]` should show `VM_RUNNING`
 
 At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM1 triggers a Stage-2 fault. Check `vmls` for `[1] VM_DEAD` and `[0] VM_RUNNING`. See [24.dual.stage2_acl](tools/verify/gatesuite/gates/dual.py) for the fault address and syndrome checks.
 
+**Watchdog recovery.** [Gate 60](tools/verify/gatesuite/gates/fault_recover.py) arms VM1's watchdog, waits for EL2 to recreate VM1, then checks that both VM0 and VM1 report `VM_RUNNING`.
+
+After the lightweight build, run both tests from the repository root. Expect **2/2 passing**.
+
+```bash
+python3 tools/verify/gate_suite.py --gates 24,60 --strict-artifacts
+```
+
 ## System architecture
 
 ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third-party certification has not started.
@@ -112,14 +120,20 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 | Component | Role on QEMU `virt` |
 |---|---|
-| EL2 hypervisor | Runs directly on four virtual cores. Manages per-VM Stage-2 mappings, virtual GICv3, timers and virtio devices. |
-| VM0 · RTOS | Schedules two vCPUs, isolates processes with Stage-1 page tables and provides IPC, a RAM filesystem and a shell. |
+| EL2 hypervisor | Enforces per-VM CPU budgets and Stage-2 mappings on four cores. Virtualizes GICv3 interrupts and per-vCPU timers. |
+| VM0 · RTOS | Runs on two vCPUs with Stage-1 process isolation, high-resolution timers, priority inheritance for futexes and queued real-time signals. |
 | VM1 · Test guest | Exercises fault isolation in the slot reserved for a future cockpit guest. |
-| VM2 · Linux | Runs upstream Linux 6.6 with a BusyBox initramfs. A private virtio-net link supports UDP exchanges with VM0. |
+| VM2 · Linux | Runs upstream Linux 6.6 with a BusyBox initramfs. Supports a persistent virtio-blk partition and separate virtio-net interfaces for private UDP traffic with VM0 and external traffic. |
 
 **Memory protection.** EL2 and the RTOS separate executable code from writable data (`W^X`). [19.rtos.uaccess_wx](tools/verify/gatesuite/gates/rtos.py) checks the faults raised when EL0 writes to executable code or executes writable data.
 
-**Hardware.** The [board abstraction](hypervisor/platform/) includes an RK3588 build configuration. Hardware bring-up and on-board timing measurements remain open.
+**RTOS diagnostics.** VM0 can capture thread state in an [ELF core dump](rtos/rt_crash.c) and retain a kernel panic summary across a guest restart.
+
+**Service recovery.** VM0 can limit how often a failing service restarts. [Gate 63](tools/verify/gatesuite/gates/ham_policy.py) forces the probe service to fail twice. The supervisor restarts it once, then stops retrying.
+
+**Linux I/O.** [Gate 64](tools/verify/gatesuite/gates/vm2_io.py) writes to a virtual disk and reads the data back after a cold boot. Gate 65 checks whether the private interface stays idle during an external gateway ping. In a 2026-12-19 run of gate 65 on QEMU 8.2.2, Linux reported a paging fault during SMP startup, before the ping ran.
+
+**Hardware.** The [RK3588 bring-up guide](docs/rk3588.md) covers the board build, boot bundle and loader requirements. On-board boot and latency measurements remain open.
 
 ## 5-minute code reading map
 
