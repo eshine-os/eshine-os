@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/reboot_record.h"
 #include "arch/arm64/include/mm.h"
 #include "platform/platform.h"
 
@@ -15,6 +16,14 @@
 #define PG_4K         0x1000UL
 #define RAM_IPA_BASE  PLAT_GUEST_RAM_IPA
 #define RAM_IPA_END   PLAT_GUEST_RAM_IPA_END
+
+static bool guest_range(u64 pa, u64 size)
+{
+    u64 page = (u64)__reboot_page;
+
+    return pa < (1ULL << 48) && size <= (1ULL << 48) - pa &&
+           (pa >= page + PG_4K || pa + size <= page);
+}
 
 /* Map RAM in 2 MiB blocks and devices one page at a time. */
 int stage2_build(struct vm_space *sp, u64 vmid,
@@ -37,7 +46,7 @@ int stage2_build(struct vm_space *sp, u64 vmid,
         const struct mem_region *r = &mem[i];
         u64 base = (r->ipa - RAM_IPA_BASE) >> 21;
 
-        if (r->size == 0 || (r->size & (BLK_2M - 1)) ||
+        if (!guest_range(r->pa, r->size) || r->size == 0 || (r->size & (BLK_2M - 1)) ||
             (r->ipa & (BLK_2M - 1)) || (r->pa & (BLK_2M - 1)))
             return -1;
         if (r->ipa < RAM_IPA_BASE || r->ipa >= RAM_IPA_END ||
@@ -59,7 +68,7 @@ int stage2_build(struct vm_space *sp, u64 vmid,
             return -1;
         if (d->attr == S2_ATTR_EMULATED)
             continue;   /* Leave the hole for the MMIO fault handler. */
-        if (d->size != PG_4K)
+        if (d->size != PG_4K || !guest_range(d->pa, d->size))
             return -1;
         if (d->pa & (PG_4K - 1))
             return -1;
@@ -84,6 +93,7 @@ int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
 
     if (window->size != BLK_2M || window->attr != S2_ATTR_NORMAL ||
         ipa < RAM_IPA_BASE || ipa >= RAM_IPA_END ||
+        !guest_range(window->pa, BLK_2M) ||
         ((ipa | window->pa) & (BLK_2M - 1)))
         return -1;
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/err_handler.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "drivers/include/vuart.h"
@@ -185,7 +186,7 @@ void guest_fault(struct vcpu *v, u64 esr)
 {
     u64 far, hpfar;
 
-    v->exit_reason = VCPU_FAULT;
+    err_guest_fault(v, esr);
     __asm__ volatile("mrs %0, far_el2" : "=r"(far));
     __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
     console_puts("fault: ESR=0x");
@@ -265,16 +266,14 @@ static void smccc_dispatch(struct vcpu *v)
         console_puts("vm");
         console_putc((char)('0' + vm_of_vcpu(v)->vmid));
         console_puts(": system off (psci)\n");
-        v->exit_reason = VCPU_EXIT;
-        vcpu_exit();
+        err_system(v, false);
     } else if (fn == 0x84000009UL) {  /* SYSTEM_RESET */
         u32 rid = vm_of_vcpu(v)->vmid;
 
         console_puts("vm");
         console_putc((char)('0' + rid));
         console_puts(": system reset (psci)\n");
-        v->exit_reason = VCPU_RESET;
-        vcpu_exit();
+        err_system(v, true);
     } else if (fn == 0x84000010UL) {  /* PSCI_FEATURES */
         v->gprs[0] = SMCCC_NOT_SUPPORTED;
     } else if (fn == 0xc4000001UL) {  /* CPU_SUSPEND */

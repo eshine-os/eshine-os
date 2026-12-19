@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/err_handler.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
 #include "kernel/include/dtb.h"
@@ -267,7 +268,7 @@ static int start_reserved(u32 id)
         __asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
         sctlr &= ~1UL;
         __asm__ volatile("msr sctlr_el1, %0" :: "r"(sctlr));
-        vcpu_flush_all_tables();
+        vcpu_flush_tables(vm->space.vttbr);
     }
     console_lock();
     vm_id_label(id);
@@ -318,6 +319,11 @@ static int manage_slot(u32 id, bool start)
     vm_life[id].reserved = true;
     vm_slot_unlock(id, flags);
     ret = start ? start_reserved(id) : create_reserved(id);
+    if (!start && !ret) {
+        flags = vm_slot_lock(id);
+        err_clear_budget_locked(id);
+        vm_slot_unlock(id, flags);
+    }
     publish_slot(id, start && !ret);
     return ret;
 }
@@ -342,8 +348,9 @@ void vm_finish_drain(u32 id, u64 reason)
     }
     if (reason != VCPU_YIELD)
         virtio_net_reset(vm);
-    vcpu_flush_all_tables();
+    vcpu_flush_tables(vm->space.vttbr);
     flags = vm_slot_lock(id);
+    reason = err_drain_locked(id, reason);
     if (reason != VCPU_YIELD)
         vm_transition(vm, VM_DEAD);
     vm_life[id].reserved = reason == VCPU_RESET;

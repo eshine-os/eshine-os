@@ -55,14 +55,16 @@ void vcpu_exit(void)
     vcpu_return_host(cur_vcpu);
 }
 
-/* Invalidate cached VTTBR values on every CPU before reusing a VM slot. */
-void vcpu_flush_all_tables(void)
+/* The host has already cleared VTTBR. Select the drained VMID explicitly. */
+void vcpu_flush_tables(u64 target)
 {
-    unsigned int i;
+    u64 saved;
 
-    for (i = 0; i < 4; i++)
-        last_vttbr[i] = 0UL;
-    __asm__ volatile("tlbi vmalls12e1is; dsb sy; isb");
+    __asm__ volatile("mrs %0, vttbr_el2\n\t"
+                     "msr vttbr_el2, %1\n\tisb\n\tdsb ishst\n\t"
+                     "tlbi vmalls12e1is\n\tdsb ish\n\tisb\n\t"
+                     "msr vttbr_el2, %0\n\tisb"
+                     : "=&r"(saved) : "r"(target) : "memory");
 }
 
 void fpsimd_save(struct vcpu *v)
