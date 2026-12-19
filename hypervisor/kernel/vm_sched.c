@@ -214,6 +214,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         return false;
     if (v->wait_state == 1UL) {
         if (vgic_sgi_pending(&vm->vgic, vi) ||
+            vgic_spi_pending_for(&vm->vgic, vi) ||
+            vgic_vcpu_has_pending(v) ||
             (vi == 0 && (v->wait_reason != VCPU_WAIT_TIMER ||
                          sched_console_owner == v ||
                          (vuart_rx_irq_ready(&vm->vu) &&
@@ -262,11 +264,12 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     v->slice_left = (rem_ticks < SCHED_QUANTUM_TICKS) ? rem_ticks
                                                       : SCHED_QUANTUM_TICKS;
     /*
-     * Restore the virtual interface first so it cannot overwrite new
-     * injections.
+     * Mask IRQs before loading the virtual interface so host interrupts cannot
+     * race with per-vCPU LR restore, queue drain, or timer setup.
      */
-    __asm__ volatile("msr ich_lr0_el2, %0" :: "r"(v->lr_vtimer));
-    __asm__ volatile("msr ich_vmcr_el2, %0" :: "r"(v->vmcr));
+    __asm__ volatile("msr daifset, #2");
+    cur_vcpu = v;
+    vgic_vcpu_load(v);
     if (v->wait_state == 2UL) {
         if (v->wait_reason == VCPU_WAIT_TIMER) {
             if (vgic_ppi_enabled(&vm->vgic, GIC_PPI_VTIMER)) {
@@ -282,8 +285,16 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         u32 sintid;
         u8 sprio;
 
-        if (vgic_sgi_take(&vm->vgic, vi, &sintid, &sprio)) {
+        while (vgic_sgi_take(&vm->vgic, vi, &sintid, &sprio)) {
             vgic_inject_sgi(sintid, sprio);
+        }
+    }
+    {
+        u32 spi_id;
+        u8 spi_prio;
+
+        while (vgic_spi_take(&vm->vgic, vi, &spi_id, &spi_prio)) {
+            vgic_vcpu_inject_spi(v, spi_id, spi_prio);
         }
     }
     if (vi == 0 && vuart_rx_irq_ready(&vm->vu) &&
@@ -300,7 +311,6 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         vgic_inject_vnet();
     }
     /* Load the guest timer last to minimize the interval before entry. */
-    __asm__ volatile("msr daifset, #2");
     __asm__ volatile("msr vmpidr_el2, %0" :: "r"(0x80000000UL | v->idx));
     fpsimd_load(v);
     __asm__ volatile("msr vbar_el1, %0" :: "r"(v->vbar));
@@ -330,11 +340,10 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     __asm__ volatile("mrs %0, tcr_el1" : "=r"(v->tcr));
     __asm__ volatile("mrs %0, vbar_el1" : "=r"(v->vbar));
     __asm__ volatile("mrs %0, cpacr_el1" : "=r"(v->cpacr));
-    __asm__ volatile("mrs %0, ich_lr0_el2" : "=r"(v->lr_vtimer));
-    __asm__ volatile("mrs %0, ich_vmcr_el2" : "=r"(v->vmcr));
+    vgic_vcpu_save(v);
     fpsimd_save(v);
-    __asm__ volatile("msr daifclr, #2");
     cur_vcpu = NULL;
+    __asm__ volatile("msr daifclr, #2");
     if (reason == VCPU_PREEMPT) {
         sched_preempts++;
         vm_preempt_tick(id);
@@ -344,19 +353,15 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         v->wait_reason = (v->vtimer_ctl & 1UL) ? VCPU_WAIT_TIMER
                                                : VCPU_WAIT_RX;
         trail_add(1, v->wait_reason, v->vtimer_cval);
-        /*
-         * Pair with the producer barrier in shell.c. Recheck only deliverable
-         * interrupts to avoid spinning on masked RX data.
-         */
-        if (sched_console_owner == v) {
-            __asm__ volatile("dmb ish");
-            if (vuart_rx_irq_ready(&vm->vu) &&
-                vgic_spi_enabled(&vm->vgic, GIC_SPI_UART)) {
-                v->wait_state = 0UL;
-                trail_add(16, ((u64)id << 4) | vi, v->wait_reason);
-            }
+        __asm__ volatile("dmb ish");
+        if (vgic_vcpu_has_pending(v) || vgic_spi_pending_for(&vm->vgic, vi)) {
+            v->wait_state = 0UL;
+        } else if (sched_console_owner == v &&
+                   vuart_rx_irq_ready(&vm->vu) &&
+                   vgic_spi_enabled(&vm->vgic, GIC_SPI_UART)) {
+            v->wait_state = 0UL;
+            trail_add(16, ((u64)id << 4) | vi, v->wait_reason);
         }
-        (void)0;
     } else {
         *result = reason;
     }

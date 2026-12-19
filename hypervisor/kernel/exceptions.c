@@ -78,14 +78,15 @@ void el2_irq_host(void)
 
             gicv3_eoi_drop(GIC_PPI_VTIMER);
             if (ovm && vgic_ppi_enabled(&ovm->vgic, GIC_PPI_VTIMER)) {
-                vgic_inject_vtimer(vgic_ppi_prio(&ovm->vgic,
-                                                 GIC_PPI_VTIMER));
-                __asm__ volatile("mrs %0, ich_lr0_el2"
-                                 : "=r"(ov->lr_vtimer));
+                vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
+                    vgic_ppi_prio(&ovm->vgic, GIC_PPI_VTIMER)));
                 trail_add(16, 1, 0);
             }
             vm_slot_unlock(slot, flags);
         }
+    } else if (intid == GIC_PPI_MI) {
+        vgic_mi_disarm();
+        gicv3_eoi_dir(GIC_PPI_MI);
     } else if (intid != IAR_SPURIOUS) {
         gicv3_eoi_dir(intid);
     }
@@ -121,12 +122,15 @@ u64 el2_irq_guest(void)
                 vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic,
                                                  GIC_PPI_VTIMER));
             } else if (ov) {
-                ov->lr_vtimer = vgic_make_vtimer_lr(
-                    vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER));
+                vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
+                    vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER)));
                 trail_add(17, 1, 0);
             }
             vm_slot_unlock(slot, flags);
         }
+    } else if (intid == GIC_PPI_MI) {
+        vgic_handle_mi(cur_vcpu);
+        gicv3_eoi_dir(GIC_PPI_MI);
     } else if (intid != IAR_SPURIOUS) {
         gicv3_eoi_dir(intid);
     }

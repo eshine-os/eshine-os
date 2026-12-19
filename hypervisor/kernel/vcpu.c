@@ -48,6 +48,7 @@ u64 vcpu_run(struct vcpu *v, u64 vttbr)
 
 void vcpu_exit(void)
 {
+    vgic_mi_disarm();
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_EL2_HOST));
     __asm__ volatile("msr mdcr_el2, xzr");
     __asm__ volatile("msr vttbr_el2, xzr");
