@@ -571,6 +571,9 @@ void rt_pipe_boot(void);
 void rt_blk_boot(void);
 void rt_blk_srv_boot(void);
 int  rt_blk_rw(u32 type, u64 sector, void *buf512, u32 ticks);
+enum rt_rng_quality { RT_RNG_DEGRADED, RT_RNG_HARDWARE };
+/* Only trusted providers with 32 fresh hardware bytes may claim HARDWARE. */
+void rt_rng_entropy_add(const u8 seed[32], enum rt_rng_quality quality);
 void rt_rng_boot(void);
 void rt_rng_fill(char *buf, u32 len);
 void rt_procfs_boot(void);

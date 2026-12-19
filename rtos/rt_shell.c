@@ -856,9 +856,6 @@ struct ux_shdr {
 
 static struct ux_phdr ux_phs[8];
 
-static const u8 ux_rand[16] = { 0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 4,
-                               5, 6, 7, 8, 9, 10, 11, 12 };
-
 #define UX_STACK_HINT 0x40D00000UL
 #define UX_STACK_LEN  0x20000UL
 #define UX_ARGC_MAX   8u
@@ -955,7 +952,25 @@ static int ux_legacy_split(long fd, const struct ux_ehdr *eh,
     return exec_end > base && exec_end <= *split ? 0 : -1;
 }
 
-static void ux_exec(const char *path, int argc, char *const *argv)
+/* The probe runs after exec_setup on the new stack. Its single argument
+ * is the initial SP. Keep the samples off the serial console. */
+static long probe_fd;
+
+static void ux_random_entry(const u64 *stack)
+{
+    if (stack[0] == 1 && !stack[2] && !stack[3]) {
+        for (u32 i = 4; i < 20 && stack[i]; i += 2) {
+            if (stack[i] == 25) {
+                long n = sys3(ES_NR_fdwrite, probe_fd, (long)stack[i + 1], 16);
+
+                sys1(ES_NR_exit, n == 16 ? 0 : 1);
+            }
+        }
+    }
+    sys1(ES_NR_exit, 1);
+}
+
+static void ux_exec(const char *path, int argc, char *const *argv, long probe)
 {
     struct ux_ehdr eh;
     u64 stk, top, sp, randp, argvp[UX_ARGC_MAX];
@@ -1083,12 +1098,19 @@ static void ux_exec(const char *path, int argc, char *const *argv)
     }
     top -= 16;
     randp = top;
-    for (i = 0; i < 16; i++)
-        ((u8 *)(unsigned long)randp)[i] = ux_rand[i];
+    if (sys3(ES_NR_getrandom, (long)randp, 16, 0) != 16) {
+        sys_puts("run: AT_RANDOM failed\n");
+        goto fail;
+    }
     top &= ~15UL;
     sp = top - 8 * (u64)(1 + (u32)argc + 2 + 20);
     ux_write_block(sp, argc, argvp, randp, eh.entry, eh.phnum);
-    sys3(ES_NR_exec_setup, (long)eh.entry, (long)sp, 0);
+    if (probe >= 0) {
+        probe_fd = probe;
+        sys3(ES_NR_exec_setup, (long)ux_random_entry, (long)sp, (long)sp);
+    } else {
+        sys3(ES_NR_exec_setup, (long)eh.entry, (long)sp, 0);
+    }
     sys_puts("run: exec returned?!\n");
 fail:
     sys1(ES_NR_exit, 1);
@@ -1117,8 +1139,46 @@ static long spawn_exec(const char *path, int argc, char *const *argv)
     long pid = sys0(ES_NR_fork);
 
     if (pid == (long)RT_FORK_MAGIC)
-        ux_exec(path, argc, argv);
+        ux_exec(path, argc, argv, -1);
     return pid;
+}
+
+static int ux_random_sample(u8 sample[16])
+{
+    long fds = sys0(ES_NR_pipe);
+    long status = -1, n = -1;
+
+    if (fds < 0)
+        return -1;
+    long rd = fds & 0xffff, wr = (fds >> 16) & 0xffff;
+    long pid = sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC)
+        ux_exec("/bin/hello", 1, NULL, wr);
+    sys1(ES_NR_fdclose, wr);
+    if (pid > 0 && sys3(ES_NR_wait4, pid, (long)&status, 0) == pid && !status)
+        n = sys3(ES_NR_fdread, rd, (long)sample, 16);
+    sys1(ES_NR_fdclose, rd);
+    return n == 16 ? 0 : -1;
+}
+
+static void cmd_atrandom(void)
+{
+    u8 a[16], b[16];
+    u32 first = 0, second = 0, diff = 0;
+
+    if (ux_random_sample(a) || ux_random_sample(b)) {
+        sys_puts("AT_RANDOM: exec sample failed\n");
+        return;
+    }
+    for (u32 i = 0; i < 16; i++) {
+        first |= a[i];
+        second |= b[i];
+        diff |= a[i] ^ b[i];
+    }
+    sys_puts(first && second && diff ?
+             "AT_RANDOM: two execs nonzero and distinct\n" :
+             "AT_RANDOM: zero or repeated sample\n");
 }
 
 #define INIT_RESPAWN_MAX 2
@@ -2330,6 +2390,8 @@ static void shell_line(char *line)
         cmd_bsh(NULL);
     } else if (starts(line, "bsh ")) {
         cmd_bsh(line + 4);
+    } else if (streq(line, "atrandom")) {
+        cmd_atrandom();
     } else if (streq(line, "rngdemo")) {
         cmd_rngdemo();
     } else if (streq(line, "clockdemo")) {
