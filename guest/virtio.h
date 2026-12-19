@@ -3,12 +3,14 @@
 #ifndef GUEST_VIRTIO_H
 #define GUEST_VIRTIO_H
 
+#include "ipa.h"
+
 typedef unsigned long long u64;
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define VIRTIO_BASE 0x0A000000UL
+#define VIRTIO_BASE PLAT_GUEST_VIRTIO_BLK_IPA
 
 #define VR_MAGIC          0x00u
 #define VR_VERSION        0x04u

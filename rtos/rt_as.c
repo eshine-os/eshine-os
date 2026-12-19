@@ -12,10 +12,10 @@
 #define AS_BLK_DTB       7UL
 #define AS_BLK_XSPACE    8UL
 #define AS_BLK_COUNT     9UL
-#define AS_POOL_BASE     0x40400000UL
+#define AS_POOL_BASE     (RT_RAM_BASE + 0x00400000UL)
 #define AS_POOL_PAGES    2048UL
-#define AS_MMAP_BASE     0x40C00000UL
-#define AS_MMAP_END      0x40E00000UL
+#define AS_MMAP_BASE     (RT_RAM_BASE + 0x00C00000UL)
+#define AS_MMAP_END      (RT_RAM_BASE + 0x00E00000UL)
 
 #define AS_L2_SLOTS      24UL
 
@@ -336,12 +336,12 @@ static void as_build_tables(struct rt_proc *p)
     as_zero(p->l1, 512 * 8);
     p->l0[0] = AS_TABLE_DESC((u64)rt_mm0_l1_dev);
     p->l0[1] = AS_TABLE_DESC((u64)p->l1);
-    p->l1[0] = AS_BLOCK_EL1_DESC(0x40000000UL + 0 * AS_BLOCK);
+    p->l1[0] = AS_BLOCK_EL1_DESC(RT_RAM_BASE);
     for (b = AS_BLK_POOL_LO; b <= AS_BLK_POOL_HI; b++)
-        p->l1[b] = AS_BLOCK_EL1_DESC(0x40000000UL + b * AS_BLOCK) | AS_PXN;
-    p->l1[AS_BLK_DTB] = AS_BLOCK_EL1_RO(0x40000000UL +
+        p->l1[b] = AS_BLOCK_EL1_DESC(RT_RAM_BASE + b * AS_BLOCK) | AS_PXN;
+    p->l1[AS_BLK_DTB] = AS_BLOCK_EL1_RO(RT_RAM_BASE +
                                         AS_BLK_DTB * AS_BLOCK) | AS_PXN;
-    p->l1[9] = AS_BLOCK_EL1_DESC(0x40000000UL + 9 * AS_BLOCK) | AS_PXN;
+    p->l1[9] = AS_BLOCK_EL1_DESC(RT_XVM_BASE) | AS_PXN;
 }
 
 int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
@@ -570,7 +570,7 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
 
             if (!desc)
                 continue;
-            sva = 0x40000000UL + ((u64)bi << 21) + ((u64)pi << 12);
+            sva = RT_RAM_BASE + ((u64)bi << 21) + ((u64)pi << 12);
             if (!(desc & AS_DESC_VALID)) {
                 u64 *pte = as_pte(child, sva);
 

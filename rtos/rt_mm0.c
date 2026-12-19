@@ -3,8 +3,6 @@
 #include "rtos.h"
 
 #define MM0_BLOCK (2UL << 20)
-#define MM0_KERN_BASE 0x40000000UL
-#define MM0_USER_BASE 0x40200000UL
 
 #define MM0_ATTRIDX_NORMAL 0UL
 #define MM0_ATTRIDX_DEVICE 1UL
@@ -52,18 +50,18 @@ void rt_mm0_init(void)
         mm0_l0[0] = MM0_DESC_TABLE((u64)mm0_l1_dev);
         mm0_l0[1] = MM0_DESC_TABLE((u64)mm0_l1_ram);
 
-        mm0_l1_dev[0x08000000UL >> 21] = MM0_DESC_DEVICE_EL1(0x08000000UL);
-        mm0_l1_dev[0x09000000UL >> 21] = MM0_DESC_DEVICE_EL1(0x09000000UL);
-        mm0_l1_dev[0x0A000000UL >> 21] = MM0_DESC_DEVICE_EL1(0x0A000000UL);
+        mm0_l1_dev[RT_GICD_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_GICD_BASE);
+        mm0_l1_dev[RT_UART_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_UART_BASE);
+        mm0_l1_dev[RT_VIRTIO_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_VIRTIO_BASE);
 
         /*
          * Only EL1 may access the shared VM window. Neither EL may execute
          * it.
          */
-        mm0_l1_ram[9] = MM0_DESC_NORMAL_EL1(0x41200000UL) | MM0_UXN | MM0_PXN;
+        mm0_l1_ram[9] = MM0_DESC_NORMAL_EL1(RT_XVM_BASE) | MM0_UXN | MM0_PXN;
 
         for (i = 0; i < 8; i++) {
-            u64 pa = MM0_KERN_BASE + (u64)i * MM0_BLOCK;
+            u64 pa = RT_RAM_BASE + (u64)i * MM0_BLOCK;
 
             if (i == 0)
                 mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa) | MM0_UXN;

@@ -9,7 +9,7 @@
  * Socket server owns both queues and the port table. Used rings are polled
  * from the receive syscall. The peer uses the Linux virtio-net IRQ.
  */
-#define NET_BASE (VIRTIO_BASE + 0x1000UL)
+#define NET_BASE PLAT_GUEST_VIRTIO_NET_IPA
 #define NET_QUEUE_SEL 0x30u
 #define NET_HEADER 10u
 #define NET_FRAME 1526u

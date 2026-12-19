@@ -18,21 +18,6 @@
 /* Aff0 for virt, Aff1 for the first four RK3588 cores. */
 #define PLAT_CPU_MPIDR(cpu) ((cpu) << PLAT_CPU_AFF_SHIFT)
 
-/*
- * Guest virtual machine IPA contract (matches tools/dtb/eshine-*.dts).
- * Distinct from host physical addresses so guests remain portable across
- * boards.
- */
-#define PLAT_GUEST_RAM_IPA         0x40000000UL
-#define PLAT_GUEST_RAM_IPA_END     0x80000000UL
-#define PLAT_GUEST_UART_IPA        0x09000000UL
-#define PLAT_GUEST_GICD_IPA        0x08000000UL
-#define PLAT_GUEST_GICR_IPA        0x080A0000UL
-#define PLAT_GUEST_VIRTIO_BLK_IPA    0x0A000000UL
-#define PLAT_GUEST_VIRTIO_NET_IPA    0x0A001000UL
-#define PLAT_GUEST_VIRTIO_RNG_IPA    0x0A003000UL
-#define PLAT_GUEST_VIRTIO_CON_IPA    0x0A004000UL
-#define PLAT_GUEST_VIRTIO_VSOCK_IPA  0x0A005000UL
-#define PLAT_XVM_SHM_IPA             0x41200000UL
+#include "../../guest/ipa.h"
 
 #endif /* ESHINE_PLATFORM_H */

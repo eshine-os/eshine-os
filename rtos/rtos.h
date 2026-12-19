@@ -4,6 +4,7 @@
 #define RTOS_H
 
 #include <stdbool.h>
+#include "include/rt_board.h"
 
 typedef unsigned long long u64;
 typedef long long s64;
@@ -73,7 +74,7 @@ typedef unsigned char u8;
 #define ES_NR_shm_destroy  563
 #define RT_SHM_MAX         8
 #define RT_SHM_SEG_PAGES   16
-#define RT_XSPACE_BASE     0x41000000UL
+#define RT_XSPACE_BASE     (RT_RAM_BASE + 0x01000000UL)
 #define RT_XSPACE_SPAN     (RT_SHM_SEG_PAGES * 4096UL)
 
 #define RT_FDOP_OPEN    1u

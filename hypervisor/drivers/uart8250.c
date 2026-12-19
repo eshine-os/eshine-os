@@ -72,12 +72,17 @@ static inline u32 rd(u32 idx)
 #endif
 }
 
-void uart8250_init(void)
+static void select_data_registers(void)
 {
     /* DLAB selects the divisor latches instead of THR/RBR and IER. */
     u32 lcr = rd(UART8250_LCR);
     if (lcr & LCR_DLAB)
         wr(UART8250_LCR, lcr & ~LCR_DLAB);
+}
+
+void uart8250_init(void)
+{
+    select_data_registers();
     wr(UART8250_IER, 0);
     if (PLAT_UART_DIVISOR > 0u) {
         wr(UART8250_LCR, LCR_WLEN_8N1 | LCR_DLAB);
@@ -99,9 +104,8 @@ void uart8250_putc(char c)
 /* Lockless physical-base polling write preserving bootloader baud configuration. */
 void uart8250_early_putc(char c)
 {
-    while ((rd(UART8250_LSR) & LSR_THRE) == 0u)
-        ;
-    wr(UART8250_THR, (u8)c);
+    select_data_registers();
+    uart8250_putc(c);
 }
 
 char uart8250_getc(void)
