@@ -213,11 +213,20 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     if (!sched_frt_admit(id, &rem_ticks))
         return false;
     if (v->wait_state == 1UL) {
+        bool ext_virtio_irq =
+            (virtio_rng_irq_ready(vm) &&
+             vgic_spi_enabled(&vm->vgic, GIC_SPI_VRNG)) ||
+            (virtio_con_irq_ready(vm) &&
+             vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON)) ||
+            (virtio_vsock_irq_ready(vm) &&
+             vgic_spi_enabled(&vm->vgic, GIC_SPI_VSOCK));
+
         if (vgic_sgi_pending(&vm->vgic, vi) ||
             vgic_spi_pending_for(&vm->vgic, vi) ||
             vgic_vcpu_has_pending(v) ||
             (vi == 0 && (v->wait_reason != VCPU_WAIT_TIMER ||
                          sched_console_owner == v ||
+                         ext_virtio_irq ||
                          (vuart_rx_irq_ready(&vm->vu) &&
                           vgic_spi_enabled(&vm->vgic, GIC_SPI_UART))) &&
              ((vuart_rx_irq_ready(&vm->vu) &&
@@ -225,7 +234,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
               (virtio_irq_ready(vm) &&
                vgic_spi_enabled(&vm->vgic, GIC_SPI_VIRTIO)) ||
               (virtio_net_irq_ready(vm) &&
-               vgic_spi_enabled(&vm->vgic, GIC_SPI_VNET)))))
+               vgic_spi_enabled(&vm->vgic, GIC_SPI_VNET)) ||
+              ext_virtio_irq)))
             v->wait_state = 0UL;
         else if (v->wait_reason == VCPU_WAIT_TIMER &&
                  (v->vtimer_ctl & 1UL)) {
@@ -309,6 +319,18 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     if (vi == 0 && virtio_net_irq_ready(vm) &&
         vgic_spi_enabled(&vm->vgic, GIC_SPI_VNET)) {
         vgic_inject_vnet();
+    }
+    if (vi == 0 && virtio_rng_irq_ready(vm) &&
+        vgic_spi_enabled(&vm->vgic, GIC_SPI_VRNG)) {
+        vgic_inject_virtio_spi(GIC_SPI_VRNG);
+    }
+    if (vi == 0 && virtio_con_irq_ready(vm) &&
+        vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON)) {
+        vgic_inject_virtio_spi(GIC_SPI_VCON);
+    }
+    if (vi == 0 && virtio_vsock_irq_ready(vm) &&
+        vgic_spi_enabled(&vm->vgic, GIC_SPI_VSOCK)) {
+        vgic_inject_virtio_spi(GIC_SPI_VSOCK);
     }
     /* Load the guest timer last to minimize the interval before entry. */
     __asm__ volatile("msr vmpidr_el2, %0" :: "r"(0x80000000UL | v->idx));

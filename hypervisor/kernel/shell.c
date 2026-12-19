@@ -15,6 +15,9 @@
 #include "drivers/include/gicv3.h"
 #include "drivers/include/uart.h"
 #include "drivers/include/timer.h"
+#include "drivers/include/virtio_rng.h"
+#include "drivers/include/virtio_con.h"
+#include "drivers/include/virtio_vsock.h"
 #include "platform/platform.h"
 
 #define SHELL_BUF_MAX 64
@@ -59,6 +62,8 @@ static const struct shell_command command_help[] = {
     { "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
         "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
+    { "vdev", 0, 4, "Usage: vdev [stat|test|con <vm> <port> <msg>]\n"
+        "  Inspect or test VirtIO RNG, Console, and vsock devices.\n" },
     { "logmods", 0, 0, "Usage: logmods\n  List log modules and their levels.\n" },
     { "loglevel", 1, 2, "Usage: loglevel [<module>] <level>\n"
         "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n" },
@@ -87,7 +92,7 @@ static void cmd_help(const char *args)
         console_puts(
             "Hypervisor commands\n"
             "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet\n"
-            "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump\n"
+            "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump  vdev\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
             "\n"
@@ -497,6 +502,54 @@ static void dispatch(char *line)
                 console_puts(" ");
             }
             console_puts("\n");
+        }
+    } else if (strncmp(line, "vdev", 64) == 0) {
+        if (!*args || strncmp(args, "stat", 64) == 0) {
+            console_puts("vdev:\n");
+            for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
+                virtio_rng_dump(id);
+                virtio_con_dump(id);
+            }
+            virtio_vsock_dump();
+        } else if (strncmp(args, "test", 64) == 0) {
+            virtio_ext_selftest();
+        } else if (strncmp(args, "con ", 4) == 0) {
+            const char *p = args + 4;
+            u64 vmid, port;
+
+            while (*p == ' ')
+                p++;
+            if (!parse_uint(&p, 10, &vmid) || vmid >= ESHINE_MAX_VMS) {
+                console_puts(cmd->text);
+                return;
+            }
+            while (*p == ' ')
+                p++;
+            if (!parse_uint(&p, 10, &port) || port >= VIRTIO_CON_MAX_PORTS) {
+                console_puts(cmd->text);
+                return;
+            }
+            while (*p == ' ')
+                p++;
+            if (!*p) {
+                console_puts(cmd->text);
+                return;
+            }
+            {
+                u8 buf[64];
+                u32 n = 0;
+                struct eshine_vm *vm = vm_of_vcpu(vm_vcpu((u32)vmid));
+
+                while (*p && n + 1u < sizeof(buf))
+                    buf[n++] = (u8)*p++;
+                buf[n++] = '\n';
+                if (virtio_con_push_rx(vm, (u32)port, buf, n))
+                    console_puts("vdev: con rx queued\n");
+                else
+                    console_puts("vdev: con rx full\n");
+            }
+        } else {
+            console_puts(cmd->text);
         }
     } else if (strncmp(line, "logdemo", 64) == 0) {
         elog_logdemo();

@@ -16,48 +16,19 @@ static u8 ext_frame[VIRTIO_MAX_FRAME];
 
 static u64 io_lock(unsigned long *word)
 {
-    u64 daif;
-
-    __asm__ volatile("mrs %0, daif" : "=r"(daif));
-    __asm__ volatile("msr daifset, #0xf" ::: "memory");
-    for (;;) {
-        unsigned long value;
-        unsigned int busy;
-
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(value)
-                         : "r"(word) : "memory");
-        if (!value) {
-            __asm__ volatile("stxr %w0, %1, [%2]" : "=&r"(busy)
-                             : "r"(1UL), "r"(word) : "memory");
-            if (!busy)
-                return daif;
-        }
-        __asm__ volatile("yield");
-    }
+    return virtio_spin_lock(word);
 }
 
 static void io_unlock(unsigned long *word, u64 daif)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(word)
-                     : "memory");
-    __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
+    virtio_spin_unlock(word, daif);
 }
 
-static u64 desc_off(void)     { return 0UL; }
-static u64 avail_off(u32 num) { return 16UL * num; }
-static u64 used_off(u32 num)
-{
-    return (avail_off(num) + 6UL + 2UL * num + (PAGE - 1)) & ~(PAGE - 1);
-}
+static u64 desc_off(void)     { return virtq_desc_off(); }
+static u64 avail_off(u32 num) { return virtq_avail_off(num); }
+static u64 used_off(u32 num)  { return virtq_used_off(num); }
 
 static u8 virtio_disk[ESHINE_MAX_VMS][VIRTIO_SECTORS * 512UL];
-
-/* Split used ring. The mapped size is derived from the owning queue. */
-struct vq_used {
-    u16 flags;
-    u16 idx;
-    struct { u32 id; u32 len; } e[];
-};
 
 #define VIRTIO_BLK_S_IOERR 1u
 
@@ -309,14 +280,24 @@ static u32 vnet_queue_max(void)
 void virtio_net_attach(struct eshine_vm *vm)
 {
     if (vm->vmid == 2) {
+        bool has_ext = false;
+
         host_io_start();
         memset(&ext, 0, sizeof(ext));
         ext.attached = host_has_net();
+        for (u32 i = 0; i < vm->n_dev; i++) {
+            if (vm->devices[i].dev == VM_DEV_EXT) {
+                has_ext = true;
+                break;
+            }
+        }
         /* Both trapped pages remain unmapped in Stage-2. */
-        vm->devices[5] = vm->devices[4];
-        vm->devices[5].ipa = VIRTIO_EXT_BASE;
-        vm->devices[5].dev = VM_DEV_EXT;
-        vm->n_dev = 6;
+        if (!has_ext && vm->n_dev < ESHINE_MAX_DEV) {
+            u32 slot = vm->n_dev++;
+            vm->devices[slot] = vm->devices[4];
+            vm->devices[slot].ipa = VIRTIO_EXT_BASE;
+            vm->devices[slot].dev = VM_DEV_EXT;
+        }
     }
     u64 daif = vnet_lock();
     vm->vnet.attached = true;

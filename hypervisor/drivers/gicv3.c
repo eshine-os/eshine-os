@@ -675,6 +675,11 @@ void vgic_dump_stats(void)
     }
 }
 
+void vgic_inject_virtio_spi(u32 intid)
+{
+    vgic_vcpu_inject_lr(cur_vcpu, (u64)intid | ICH_LR_GROUP1 | ICH_LR_PENDING);
+}
+
 u64 gicv3_claim(void)
 {
     u64 v;

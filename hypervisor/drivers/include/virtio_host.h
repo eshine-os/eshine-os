@@ -14,13 +14,6 @@ static inline u32 net_hdr_len(u32 features)
     return VIRTIO_NET_HDR + ((features & VIRTIO_NET_F_MRG_RXBUF) ? sizeof(u16) : 0);
 }
 
-struct vq_desc {
-    u64 addr;
-    u32 len;
-    u16 flags;
-    u16 next;
-};
-
 void host_io_start(void);
 bool host_has_disk(void);
 bool host_block(u32 type, u64 sector, u8 *data, u32 len);

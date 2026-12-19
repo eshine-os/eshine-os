@@ -110,6 +110,9 @@ static int create_reserved(u32 id)
     }
 
     virtio_net_reset(vm);
+    virtio_rng_reset(vm);
+    virtio_con_reset(vm);
+    virtio_vsock_reset(vm);
     sched_frt_reset_vm(id);
     vm->vmid = id;
     vm->n_mem = 1;
@@ -175,12 +178,33 @@ static int create_reserved(u32 id)
      * Linux discovers the NIC from its DTB; VM0 probes the fixed MMIO address
      * on socket open. VM1 has no network device mapping.
      */
-    vm->devices[4].ipa  = VIRTIO_NET_BASE;
-    vm->devices[4].pa   = 0;
-    vm->devices[4].size = 0x1000UL;
-    vm->devices[4].attr = S2_ATTR_EMULATED;
-    vm->devices[4].dev  = VM_DEV_VIRTIO_NET;
-    vm->n_dev = id == 1 ? 4 : 5;
+    vm->n_dev = 4;
+    if (id != 1) {
+        vm->devices[vm->n_dev].ipa  = VIRTIO_NET_BASE;
+        vm->devices[vm->n_dev].pa   = 0;
+        vm->devices[vm->n_dev].size = 0x1000UL;
+        vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
+        vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_NET;
+        vm->n_dev++;
+    }
+    vm->devices[vm->n_dev].ipa  = VIRTIO_RNG_BASE;
+    vm->devices[vm->n_dev].pa   = 0;
+    vm->devices[vm->n_dev].size = 0x1000UL;
+    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
+    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_RNG;
+    vm->n_dev++;
+    vm->devices[vm->n_dev].ipa  = VIRTIO_CON_BASE;
+    vm->devices[vm->n_dev].pa   = 0;
+    vm->devices[vm->n_dev].size = 0x1000UL;
+    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
+    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_CON;
+    vm->n_dev++;
+    vm->devices[vm->n_dev].ipa  = VIRTIO_VSOCK_BASE;
+    vm->devices[vm->n_dev].pa   = 0;
+    vm->devices[vm->n_dev].size = 0x1000UL;
+    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
+    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_VSOCK;
+    vm->n_dev++;
     {
         /* Secondary vCPUs wait for PSCI CPU_ON. */
         u32 nvc = vm_geo[id].n_vcpu;
@@ -346,8 +370,12 @@ void vm_finish_drain(u32 id, u64 reason)
         if (reason == HOST_KILL)
             console_puts("console -> host\n");
     }
-    if (reason != VCPU_YIELD)
+    if (reason != VCPU_YIELD) {
         virtio_net_reset(vm);
+        virtio_rng_reset(vm);
+        virtio_con_reset(vm);
+        virtio_vsock_reset(vm);
+    }
     vcpu_flush_tables(vm->space.vttbr);
     flags = vm_slot_lock(id);
     reason = err_drain_locked(id, reason);
