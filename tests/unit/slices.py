@@ -21,8 +21,10 @@ def take(path, *starts):
             raise ValueError(prefix)
 
 
-print('/* SPDX-License-Identifier: GPL-2.0-only */')
-print('/* Copyright (c) 2026 Julian Chu */')
+# REUSE-IgnoreStart
+print('/* SPDX-' 'License-Identifier: GPL-2.0-only */')
+print('/* Copy' 'right (c) 2026 Julian Chu */')
+# REUSE-IgnoreEnd
 take('common/eshine_log_core.c', '#define ES_RING_SIZE ', 'static char         g_ring[',
      'static unsigned int g_ring_head;', 'static unsigned int g_ring_len;',
      'static unsigned int g_ring_total;', 'void eshine_log_ring_raw(', 'unsigned int eshine_log_ring_delta(')
