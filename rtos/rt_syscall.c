@@ -124,9 +124,11 @@ void rt_syscall_init(void)
     table[ES_NR_newfstatat]      = sys_newfstatat;
     table[ES_NR_setuid]          = sys_uid0;
     table[ES_NR_setgid]          = sys_uid0;
+    table[ES_NR_clock_settime]   = sys_clock_settime;
     table[ES_NR_clock_gettime]   = sys_clock_gettime;
     table[ES_NR_nanosleep]       = sys_nanosleep;
     table[ES_NR_clock_getres]    = sys_clock_getres;
+    table[ES_NR_clock_nanosleep] = sys_clock_nanosleep;
     table[ES_NR_gettimeofday]    = sys_gettimeofday;
     table[ES_NR_getuid]          = sys_uid0;
     table[ES_NR_geteuid]         = sys_uid0;

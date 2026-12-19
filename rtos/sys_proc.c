@@ -405,9 +405,9 @@ static void k_selftest(void)
 static const char *wsrc_name(u32 w)
 {
     static const char *const n[] = { "-", "rx", "sem", "mut",
-                                     "futx", "msg", "slep" };
+                                     "futx", "msg", "slep", "hrt" };
 
-    return w < 7 ? n[w] : "?";
+    return w < 8 ? n[w] : "?";
 }
 
 static void k_ps(void)

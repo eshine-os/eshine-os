@@ -11,15 +11,6 @@
 
 LOG_MODULE_REGISTER("boot");
 
-static void vtimer_arm_periodic(void)
-{
-    u64 period = vtimer_freq() / RT_HZ;
-
-    __asm__ volatile("msr cntv_cval_el0, %0"
-                     :: "r"(vtimer_now() + period));
-    __asm__ volatile("msr cntv_ctl_el0, %0" :: "r"(1UL));
-}
-
 static u64 psci_rtos_cpu_on(u64 target, void *entry, u64 ctx)
 {
     register u64 x0 __asm__("x0") = 0xc4000003UL;
@@ -55,7 +46,7 @@ void rtos_secondary_main(u32 cpu)
     __asm__ volatile("msr cpacr_el1, %0" :: "r"(3UL << 20));
     __asm__ volatile("isb");
     gic_secondary_frame_init(1);
-    vtimer_arm_periodic();
+    rt_vtimer_cpu_init();
     rt_puts_u64("cpu1: online (rtos psci) gicr1_en=",
                 (u64)vgicr_read(0x20000UL + GICR_SGI + GICR_ISENABLER0),
                 "\n");
@@ -105,15 +96,7 @@ void (*rt_irq_register(u32 intid, void (*isr)(void), u32 wake_mask))(void)
 
 static void isr_vtimer(void)
 {
-    u64 period = vtimer_freq() / RT_HZ;
-    u64 cval;
-
-    if (rt_cpu_id() == 0)
-        rt_ticks++;
-    __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cval));
-    __asm__ volatile("msr cntv_cval_el0, %0" :: "r"(cval + period));
-    __asm__ volatile("msr cntv_ctl_el0, %0" :: "r"(1UL));
-    rt_tick_bookkeep();
+    rt_vtimer_isr();
 }
 
 static void isr_uart(void)
@@ -194,6 +177,7 @@ rt_task_t *rt_irq_dispatch(void)
         gic_eoir(iar);
     active_irq[rt_cpu_id()] = 0;
     if (rt_need_switch() || rt_cur->state != RT_RUN) {
+        rt_clear_need_switch();
         next = rt_pick_ready();
 
         if (next) {
@@ -256,6 +240,8 @@ void guest_main(void)
     __asm__ volatile("isb");
 
     rt_ticks = 0;
+    rt_timekeeper_init();
+    rt_hrtimer_init();
     /*
      * PM owns first dispatch. Keep the shell off the ready queue until
      * descriptors 0..2 are bound, before init can open any files.
@@ -273,7 +259,7 @@ void guest_main(void)
     rt_irq_register(GUEST_INTID_VTIMER, isr_vtimer, 0);
     rt_irq_register(GUEST_INTID_IPI, isr_ipi, 0);
     rt_irq_register(GUEST_INTID_UART, isr_uart, RT_RX_BIT);
-    vtimer_arm_periodic();
+    rt_vtimer_cpu_init();
 
     rt_puts("uart irq on\n");
     rt_puts("virtio blk on\n");

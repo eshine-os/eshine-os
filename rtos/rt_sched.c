@@ -65,6 +65,7 @@ void rt_resched_ipi(void)
     u32 me = rt_cpu_id();
 
     ipi_rx_count[me]++;
+    rt_vtimer_reprogram_local();
     if (rt_ipi_echo && me == 1u)
         rt_ipi(0);
     need_switch[me] = 1;
@@ -497,4 +498,14 @@ void rt_tick_bookkeep(void)
 int rt_need_switch(void)
 {
     return need_switch[rt_cpu_id()];
+}
+
+void rt_request_resched(void)
+{
+    need_switch[rt_cpu_id()] = 1;
+}
+
+void rt_clear_need_switch(void)
+{
+    need_switch[rt_cpu_id()] = 0;
 }

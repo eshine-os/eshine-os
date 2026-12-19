@@ -102,7 +102,7 @@ typedef unsigned char u8;
 #define RT_UDP_SEND_LOCAL (1u << 16)
 
 enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
-       RT_WSRC_FUTX, RT_WSRC_MSG, RT_WSRC_SLEEP };
+       RT_WSRC_FUTX, RT_WSRC_MSG, RT_WSRC_SLEEP, RT_WSRC_HRTIMER };
 
 #define RT_FD_DATA      44u
 #define RT_FD_RDATA     64u
@@ -156,9 +156,15 @@ struct rt_fdreq {
 #define ES_NR_newfstatat     79
 #define ES_NR_setuid         105
 #define ES_NR_setgid         106
+#define ES_NR_clock_settime  112
 #define ES_NR_clock_gettime  113
 #define ES_NR_clock_getres   114
+#define ES_NR_clock_nanosleep 115
 #define ES_NR_nanosleep      101
+#define ES_CLOCK_REALTIME    0u
+#define ES_CLOCK_MONOTONIC   1u
+#define ES_TIMER_ABSTIME     1u
+#define ES_EINTR             4
 #define ES_NR_gettimeofday   169
 #define ES_NR_getuid         174
 #define ES_NR_geteuid        175
@@ -480,6 +486,8 @@ int  rt_rdy_audit(int *c, int *p, unsigned long *v1, unsigned long *v2);
 void rt_wake_rx(void);
 void rt_tick_bookkeep(void);
 int  rt_need_switch(void);
+void rt_request_resched(void);
+void rt_clear_need_switch(void);
 
 void rt_puts(const char *s);
 void rt_puts_n(const char *s, u32 len);

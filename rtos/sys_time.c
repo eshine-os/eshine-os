@@ -68,21 +68,88 @@ long sys_clock_gettime(u64 *frame)
 {
     u64 ts[2], ns;
 
-    if (FR(0) > 1u)
+    if (FR(0) > ES_CLOCK_MONOTONIC)
         return -ES_EINVAL;
-    ns = FR(0) == 0 ? rt_time_real_ns() : rt_time_mono_ns();
+    ns = FR(0) == ES_CLOCK_REALTIME ? rt_time_real_ns() : rt_time_mono_ns();
     ts[0] = ns / 1000000000ULL;
     ts[1] = ns % 1000000000ULL;
     return sys_copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
+}
+
+long sys_clock_settime(u64 *frame)
+{
+    u64 ts[2];
+
+    if (FR(0) != ES_CLOCK_REALTIME)
+        return -ES_EINVAL;
+    if (!rt_cur->proc ||
+        !(__atomic_load_n(&rt_cur->proc->caps, __ATOMIC_ACQUIRE) & CAP_TIME_SET))
+        return -ES_EPERM;
+    if (sys_copy_from_user_checked(ts, (const void *)FR(1), sizeof(ts)))
+        return -ES_EFAULT;
+    if ((s64)ts[0] < 0 || ts[1] >= 1000000000ULL || ts[0] > 9000000000ULL)
+        return -ES_EINVAL;
+    rt_timekeeper_set_realtime(ts[0] * 1000000000ULL + ts[1]);
+    return 0;
 }
 
 long sys_clock_getres(u64 *frame)
 {
     const u64 ts[2] = { 0, 1 };
 
-    if (FR(0) > 1u)
+    if (FR(0) > ES_CLOCK_MONOTONIC)
         return -ES_EINVAL;
     return sys_copy_to_user_checked((void *)FR(1), ts, sizeof(ts));
+}
+
+long sys_clock_nanosleep(u64 *frame)
+{
+    u64 clockid = FR(0);
+    u64 flags = FR(1);
+    const void *ureq = (const void *)FR(2);
+    void *urem = (void *)FR(3);
+    u64 req[2], req_ns, mono_ns, real_ns, now_cyc, delta_cyc, deadline_cyc;
+    int rc;
+
+    if (clockid > ES_CLOCK_MONOTONIC || (flags & ~((u64)ES_TIMER_ABSTIME)))
+        return -ES_EINVAL;
+    if (sys_copy_from_user_checked(req, ureq, sizeof(req)))
+        return -ES_EFAULT;
+    if ((s64)req[0] < 0 || req[1] >= 1000000000ULL)
+        return -ES_EINVAL;
+    if (req[0] > ((~0ULL) - req[1]) / 1000000000ULL)
+        return -ES_EINVAL;
+    req_ns = req[0] * 1000000000ULL + req[1];
+
+    rt_time_read_snapshot(&mono_ns, &real_ns, &now_cyc);
+    if (flags & ES_TIMER_ABSTIME) {
+        u64 base_ns = (clockid == ES_CLOCK_REALTIME) ? real_ns : mono_ns;
+
+        if (req_ns <= base_ns)
+            return 0;
+        delta_cyc = rt_ns_to_cycles_ceil(req_ns - base_ns);
+    } else {
+        if (req_ns == 0)
+            return 0;
+        delta_cyc = rt_ns_to_cycles_ceil(req_ns);
+    }
+    deadline_cyc = (now_cyc > (~0ULL) - delta_cyc) ? ~0ULL : (now_cyc + delta_cyc);
+
+    rc = rt_hrtimer_sleep_until(deadline_cyc, (u32)clockid,
+                                (u8)((flags & ES_TIMER_ABSTIME) ? 1u : 0u),
+                                (flags & ES_TIMER_ABSTIME) ? req_ns : 0ULL);
+    if (rc == -ES_EINTR && !(flags & ES_TIMER_ABSTIME) && urem) {
+        u64 rem_ts[2], rem_cyc, rem_ns;
+
+        rt_time_read_snapshot(NULL, NULL, &now_cyc);
+        rem_cyc = (deadline_cyc > now_cyc) ? (deadline_cyc - now_cyc) : 0ULL;
+        rem_ns = rt_cycles_to_ns(rem_cyc);
+        rem_ts[0] = rem_ns / 1000000000ULL;
+        rem_ts[1] = rem_ns % 1000000000ULL;
+        if (sys_copy_to_user_checked(urem, rem_ts, sizeof(rem_ts)))
+            return -ES_EFAULT;
+    }
+    return rc;
 }
 
 long sys_nanosleep(u64 *frame)

@@ -1737,6 +1737,156 @@ static void cmd_clockdemo(void)
     ux_puts("clock: res 1ns\n");
 }
 
+static u64 ts_to_ns(const u64 ts[2])
+{
+    return ts[0] * 1000000000ULL + ts[1];
+}
+
+static void cmd_hrtimerdemo(void)
+{
+    u64 t0[2], t1[2], req[2], target[2];
+    u64 min_us = ~0ULL, max_us = 0, dt_us;
+    u32 i, subtick_hits = 0, early = 0, mono_ok = 1;
+    long rc, pid, st = 0;
+    struct rt_sysinfo si0, si1;
+
+    /* 1. Sub-tick relative clock_nanosleep (2 ms < 10 ms tick). */
+    req[0] = 0;
+    req[1] = 2000000ULL;
+    for (i = 0; i < 3; i++) {
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t0);
+        rc = ux_sys4(ES_NR_clock_nanosleep, ES_CLOCK_MONOTONIC, 0,
+                     (long)req, 0);
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t1);
+        if (rc != 0)
+            early = 1;
+        dt_us = (ts_to_ns(t1) - ts_to_ns(t0)) / 1000ULL;
+        if (dt_us < 2000ULL)
+            early = 1;
+        if (dt_us < 10000ULL)
+            subtick_hits++;
+        if (dt_us < min_us)
+            min_us = dt_us;
+        if (dt_us > max_us)
+            max_us = dt_us;
+    }
+    ux_puts("hrtimer: subtick min=");
+    sys_put_dec(min_us);
+    ux_puts("us max=");
+    sys_put_dec(max_us);
+    ux_puts("us hits=");
+    sys_put_dec(subtick_hits);
+    ux_puts(!early && min_us >= 2000ULL && min_us < 10000ULL &&
+            subtick_hits >= 2u ? " ok\n" : " FAIL\n");
+
+    /* 2. TIMER_ABSTIME sub-tick wakeup (3 ms) + past deadline fast return. */
+    ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t0);
+    {
+        u64 t0_ns = ts_to_ns(t0);
+        u64 tgt_ns = t0_ns + 3000000ULL;
+        u64 t1_ns;
+
+        target[0] = tgt_ns / 1000000000ULL;
+        target[1] = tgt_ns % 1000000000ULL;
+        rc = ux_sys4(ES_NR_clock_nanosleep, ES_CLOCK_MONOTONIC,
+                     ES_TIMER_ABSTIME, (long)target, 0);
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t1);
+        t1_ns = ts_to_ns(t1);
+        dt_us = (t1_ns - t0_ns) / 1000ULL;
+        /* Past deadline must return immediately. */
+        if (ux_sys4(ES_NR_clock_nanosleep, ES_CLOCK_MONOTONIC,
+                    ES_TIMER_ABSTIME, (long)t0, 0) != 0)
+            rc = -1;
+        ux_puts("hrtimer: abstime dt=");
+        sys_put_dec(dt_us);
+        ux_puts(rc == 0 && t1_ns >= tgt_ns && dt_us < 10000ULL
+                ? "us ok\n" : "us FAIL\n");
+    }
+
+    /* 3. Strict CLOCK_MONOTONIC monotonicity + reject settime(MONOTONIC). */
+    ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t0);
+    {
+        u64 first = ts_to_ns(t0);
+        u64 prev = first;
+
+        for (i = 0; i < 64; i++) {
+            u64 cur;
+
+            ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)t1);
+            cur = ts_to_ns(t1);
+            if (cur < prev)
+                mono_ok = 0;
+            prev = cur;
+        }
+        if (prev <= first)
+            mono_ok = 0;
+    }
+    if (ux_sys2(ES_NR_clock_settime, ES_CLOCK_MONOTONIC, (long)t0) != -ES_EINVAL)
+        mono_ok = 0;
+    ux_puts(mono_ok ? "hrtimer: mono strict ok\n"
+                    : "hrtimer: mono strict FAIL\n");
+
+    /* 4. Verify 100 Hz scheduler tick remains live after sub-tick hrtimers. */
+    ux_sys2(ES_NR_sysinfo, (long)&si0, (long)sizeof(si0));
+    ux_sleep_ticks(3);
+    ux_sys2(ES_NR_sysinfo, (long)&si1, (long)sizeof(si1));
+    ux_puts(si1.tick >= si0.tick + 3u ? "hrtimer: tick alive ok\n"
+                                      : "hrtimer: tick STALLED\n");
+
+    /* 5. clock_settime CAP_TIME_SET enforcement (allowed w/ cap, denied w/o). */
+    {
+        u64 orig_r[2], set_r[2], after_r[2], m0[2], m1[2], rest_r[2];
+        u64 m0_ns, m1_ns, rest_ns;
+
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_REALTIME, (long)orig_r);
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)m0);
+        set_r[0] = orig_r[0] + 3600ULL;
+        set_r[1] = 123456000ULL;
+        rc = ux_sys2(ES_NR_clock_settime, ES_CLOCK_REALTIME, (long)set_r);
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_REALTIME, (long)after_r);
+        ux_sys2(ES_NR_clock_gettime, ES_CLOCK_MONOTONIC, (long)m1);
+        m0_ns = ts_to_ns(m0);
+        m1_ns = ts_to_ns(m1);
+
+        ux_puts(rc == 0 && after_r[0] >= orig_r[0] + 3600ULL &&
+                after_r[0] <= orig_r[0] + 3605ULL
+                ? "hrtimer: settime allowed ok\n"
+                : "hrtimer: settime allowed FAIL\n");
+        ux_puts(m1_ns >= m0_ns && (m1_ns - m0_ns) < 1000000000ULL
+                ? "hrtimer: mono immune ok\n"
+                : "hrtimer: mono immune FAIL\n");
+
+        /* Restore wall clock immediately while shell still holds CAP_TIME_SET. */
+        rest_ns = ts_to_ns(orig_r) + (m1_ns - m0_ns);
+        rest_r[0] = rest_ns / 1000000000ULL;
+        rest_r[1] = rest_ns % 1000000000ULL;
+        ux_sys2(ES_NR_clock_settime, ES_CLOCK_REALTIME, (long)rest_r);
+
+        /* Fork drops non-CAP_USER bits; explicitly cap_drop(CAP_TIME_SET) too. */
+        pid = ux_sys0(ES_NR_fork);
+        if (pid == (long)RT_FORK_MAGIC) {
+            ux_sys1(ES_NR_cap_drop, (long)CAP_TIME_SET);
+            set_r[0] = orig_r[0] + 7200ULL;
+            set_r[1] = 0;
+            rc = ux_sys2(ES_NR_clock_settime, ES_CLOCK_REALTIME, (long)set_r);
+            ux_sys2(ES_NR_clock_gettime, ES_CLOCK_REALTIME, (long)after_r);
+            ux_puts(rc == -ES_EPERM && after_r[0] < orig_r[0] + 60ULL
+                    ? "hrtimer: settime cap denied ok\n"
+                    : "hrtimer: settime cap denied FAIL\n");
+            ux_sys1(ES_NR_exit, 0);
+        }
+        if (pid < 0) {
+            ux_puts("hrtimer: fork FAIL\n");
+            return;
+        }
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    }
+    ux_puts((ux_sys1(ES_NR_cap_get, 0) & (long)CAP_TIME_SET)
+            ? "hrtimer: shell cap preserved ok\n"
+            : "hrtimer: shell cap LOST\n");
+    ux_puts("hrtimer: done\n");
+}
+
 static void cmd_procdemo(void)
 {
     char db[512];
@@ -1895,6 +2045,8 @@ static void shell_line(char *line)
         cmd_rngdemo();
     } else if (streq(line, "clockdemo")) {
         cmd_clockdemo();
+    } else if (streq(line, "hrtimerdemo")) {
+        cmd_hrtimerdemo();
     } else if (streq(line, "procdemo")) {
         cmd_procdemo();
     } else if (streq(line, "slogdemo")) {
