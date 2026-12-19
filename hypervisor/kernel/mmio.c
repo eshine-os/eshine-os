@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "arch/arm64/include/mm.h"
+#include "drivers/include/gicv3.h"
 #include "drivers/include/virtio.h"
 #include "drivers/include/vuart.h"
 #include "drivers/include/vgic.h"
@@ -74,13 +75,32 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                                                         ipa - d->ipa);
                 break;
             case VM_DEV_VGICD:
-                if (wnr)
+                if (wnr) {
+                    u32 spi_id, spi_target;
+                    u8 spi_prio;
+
                     vgic_dist_mmio_write(&vm->vgic, (u32)(ipa - d->ipa),
-                                         v->gprs[srt], size);
-                else if (srt != 31)
+                                         srt == 31 ? 0UL : v->gprs[srt], size);
+                    while (vgic_spi_take_any(&vm->vgic, &spi_id, &spi_prio,
+                                             &spi_target)) {
+                        if (spi_target < vm_vcpu_count(vm->vmid)) {
+                            struct vcpu *tv = &vm->vcpus[spi_target];
+
+                            vgic_vcpu_inject_spi(tv, spi_id, spi_prio);
+                            if (tv != v) {
+                                if (tv->wait_state == 1UL) {
+                                    tv->wait_state = 0UL;
+                                    tv->wait_reason = 0UL;
+                                }
+                                sched_poke_cpu(vm_cpu_map[vm->vmid][spi_target]);
+                            }
+                        }
+                    }
+                } else if (srt != 31) {
                     v->gprs[srt] = vgic_dist_mmio_read(&vm->vgic,
                                                         (u32)(ipa - d->ipa),
                                                         size);
+                }
                 break;
             case VM_DEV_VGICR:
                 {
@@ -90,7 +110,8 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                     if (wnr)
                         vgic_redist_mmio_write(&vm->vgic, frame,
                                                (u32)(roff & 0x1FFFFUL),
-                                               v->gprs[srt], size);
+                                               srt == 31 ? 0UL : v->gprs[srt],
+                                               size);
                     else if (srt != 31)
                         v->gprs[srt] = vgic_redist_mmio_read(&vm->vgic,
                                                              frame,

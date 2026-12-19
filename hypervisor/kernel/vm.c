@@ -104,26 +104,19 @@ void vm_list(void)
 void vm_rx_dump(void)
 {
     static const char hex[] = "0123456789abcdef";
-    u32 i;
-    u64 lr0, lr1, lr2, lr3;
+    u32 i, nr_lrs = gic_vif_lrs();
 
-    __asm__ volatile("mrs %0, ich_lr0_el2" : "=r"(lr0));
-    __asm__ volatile("mrs %0, ich_lr1_el2" : "=r"(lr1));
-    __asm__ volatile("mrs %0, ich_lr2_el2" : "=r"(lr2));
-    __asm__ volatile("mrs %0, ich_lr3_el2" : "=r"(lr3));
     console_puts("vmrx: owner=");
     if (sched_console_owner)
         console_puthex((u64)sched_console_owner);
     else
         console_puts("host");
-    console_puts(" lr0=");
-    console_puthex(lr0);
-    console_puts(" lr1=");
-    console_puthex(lr1);
-    console_puts(" lr2=");
-    console_puthex(lr2);
-    console_puts(" lr3=");
-    console_puthex(lr3);
+    for (i = 0; i < nr_lrs; i++) {
+        console_puts(" lr");
+        util_putdec(i);
+        console_puts("=");
+        console_puthex(vgic_read_lr(i));
+    }
     console_puts("\n");
     for (i = 0; i < ESHINE_MAX_VMS; i++) {
         struct eshine_vm *vm = &vm_table[i];

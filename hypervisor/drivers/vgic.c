@@ -5,6 +5,39 @@
 #include "drivers/include/gicv3.h"
 #include "kernel/include/vm.h"
 
+#define GICD_IROUTER_BASE 0x6100u
+#define GICD_IROUTER_MASK 0x000000FF80FFFFFFUL
+#define GICD_IROUTER_IRM  (1UL << 31)
+
+static u64 vgic_dist_lock(struct vgic *g)
+{
+    u64 d;
+
+    __asm__ volatile("mrs %0, daif" : "=r"(d));
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    for (;;) {
+        u64 val, ok;
+
+        __asm__ volatile("ldaxr %0, [%1]"
+                         : "=r"(val) : "r"(&g->lock) : "memory");
+        if (!val) {
+            __asm__ volatile("stxr %w0, %2, [%1]"
+                             : "=&r"(ok)
+                             : "r"(&g->lock), "r"(1UL) : "memory");
+            if (!ok)
+                return d;
+        }
+        __asm__ volatile("wfe");
+    }
+}
+
+static void vgic_dist_unlock(struct vgic *g, u64 d)
+{
+    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&g->lock) : "memory");
+    __asm__ volatile("sev");
+    __asm__ volatile("msr daif, %0" :: "r"(d) : "memory");
+}
+
 static u64 word_read(u32 v, u32 off, u32 size)
 {
     return ((u64)v >> ((off & 3UL) * 8UL)) &
@@ -41,6 +74,7 @@ void vgic_reset(struct vgic *g, u32 nframes)
 {
     unsigned int i, f;
 
+    g->lock = 0;
     g->nframes = nframes > VGIC_MAX_FRAMES ? VGIC_MAX_FRAMES
                                            : (nframes ? nframes : 1u);
     g->dist_ctlr = 0;
@@ -49,10 +83,13 @@ void vgic_reset(struct vgic *g, u32 nframes)
         g->dist_isenabler[i] = 0;
         g->dist_ipendr[i] = 0;
         g->dist_iactiver[i] = 0;
-        g->dist_icfgr[i] = 0;
     }
-    for (i = 0; i < sizeof(g->dist_ipriorityr); i++)
+    for (i = 0; i < 2u * VGIC_SPI_WORDS; i++)
+        g->dist_icfgr[i] = 0;
+    for (i = 0; i < VGIC_SPI_COUNT; i++) {
         g->dist_ipriorityr[i] = 0;
+        g->dist_irouter[i] = 0;
+    }
     for (f = 0; f < VGIC_MAX_FRAMES; f++) {
         g->rd_ctlr[f] = 0;
         g->rd_waker[f] = 0;
@@ -81,55 +118,92 @@ static u32 dist_family_base(u32 off)
 
 u64 vgic_dist_mmio_read(struct vgic *g, u32 off, u32 size)
 {
+    u64 flags, ret = 0;
     u32 base, n;
 
+    if (size == 0u || size > 8u)
+        return 0;
     if (off == 0xFFE8u)
         return 0x30u;
-    if (off == 0x004u)                  /* Report one bank of SPIs. */
-        return word_read(0x1u, off, size);
+    if (off == 0x004u)                  /* Report VGIC_SPI_WORDS banks of SPIs. */
+        return word_read(VGIC_SPI_WORDS & 0x1Fu, off, size);
     if (off == 0x008u)
         return word_read(0x45533000u, off, size);
-    if (off == 0x000u)
-        return word_read(g->dist_ctlr, off, size);
-    if (off >= 0x400u && off + size <= 0x400u + sizeof(g->dist_ipriorityr))
-        return bytes_read(g->dist_ipriorityr, off - 0x400u, size);
-    if (off >= 0xC00u && (off & 3UL) == 0) {
-        n = (off - 0xC00u) >> 2;
-        if (n < VGIC_SPI_WORDS)
-            return word_read(g->dist_icfgr[n], off, size);
-        return 0;
+
+    flags = vgic_dist_lock(g);
+    if (off == 0x000u) {
+        ret = word_read(g->dist_ctlr, off, size);
+        goto out;
+    }
+    /* GICD_IPRIORITYR: 0x400..0x41F belong to GICR; SPIs live at 0x420+. */
+    if (off >= 0x420u && off < 0x420u + VGIC_SPI_COUNT &&
+        size <= 4u && size <= (0x420u + VGIC_SPI_COUNT) - off) {
+        ret = bytes_read(g->dist_ipriorityr, off - 0x420u, size);
+        goto out;
+    }
+    /* GICD_ICFGR: 2 bits per INTID; n=0,1 belong to GICR, SPIs start at n=2. */
+    if (off >= 0xC08u && off < 0xD00u && (off & 3UL) == 0 && size <= 4u) {
+        n = (off - 0xC08u) >> 2;
+        if (n < 2u * VGIC_SPI_WORDS)
+            ret = word_read(g->dist_icfgr[n], off, size);
+        goto out;
+    }
+    /* GICD_IROUTER<32..>: 64-bit routing entry per SPI starting at 0x6100. */
+    if (off >= GICD_IROUTER_BASE &&
+        off < GICD_IROUTER_BASE + 8u * VGIC_SPI_COUNT) {
+        u32 ro = off - GICD_IROUTER_BASE;
+        u32 idx = ro >> 3;
+
+        if (size == 8u && (ro & 7u) == 0u)
+            ret = g->dist_irouter[idx];
+        else if (size == 4u && (ro & 3u) == 0u)
+            ret = (ro & 4u) ? (g->dist_irouter[idx] >> 32)
+                            : (g->dist_irouter[idx] & 0xFFFFFFFFUL);
+        goto out;
     }
     base = dist_family_base(off);
-    if (base == 0xFFFFFFFFu || (off & 3UL) != 0)
-        return 0;
+    if (base == 0xFFFFFFFFu || (off & 3UL) != 0 || size > 4u)
+        goto out;
     /* The redistributor handles INTIDs 0 through 31. */
     n = (off - base) >> 2;
     if (n == 0u)
-        return 0;
+        goto out;
     n -= 1u;
     if (n >= VGIC_SPI_WORDS)
-        return 0;
+        goto out;
     switch (base) {
     case 0x080u:
-        return word_read(g->dist_igroupr[n], off, size);
+        ret = word_read(g->dist_igroupr[n], off, size);
+        break;
     case 0x100u:
     case 0x180u:
-        return word_read(g->dist_isenabler[n], off, size);
+        ret = word_read(g->dist_isenabler[n], off, size);
+        break;
     case 0x200u:
     case 0x280u:
-        return word_read(g->dist_ipendr[n], off, size);
+        ret = word_read(g->dist_ipendr[n], off, size);
+        break;
     default:
-        return word_read(g->dist_iactiver[n], off, size);
+        ret = word_read(g->dist_iactiver[n], off, size);
+        break;
     }
+out:
+    vgic_dist_unlock(g, flags);
+    return ret;
 }
 
 void vgic_dist_mmio_write(struct vgic *g, u32 off, u64 val, u32 size)
 {
+    u64 flags;
     u32 base, n;
 
-    if (off == 0x000u) {
-        word_write(&g->dist_ctlr, off, size, val & 1);
+    if (size == 0u || size > 8u)
         return;
+
+    flags = vgic_dist_lock(g);
+    if (off == 0x000u) {
+        word_write(&g->dist_ctlr, off, size, val & 0x13u);
+        goto out;
     }
     if (off == 0xF00u) {
         u32 v = (u32)val;
@@ -139,69 +213,78 @@ void vgic_dist_mmio_write(struct vgic *g, u32 off, u64 val, u32 size)
         u32 f;
 
         for (f = 0; f < g->nframes; f++) {
-            int hit = (tlf == 0u && ((list >> f) & 1u)) ||
-                     (tlf == 1u) || (tlf == 2u && 0);
+            int hit = (tlf == 0u && ((list >> f) & 1u)) || (tlf == 1u);
 
-            if (tlf == 1u)
-                hit = 1;
             if (tlf == 2u)
                 hit = 0;
             if (hit)
                 g->sgi_ipendr0[f] |= 1u << intid;
         }
-        return;
+        goto out;
     }
-    if (off >= 0x400u && off + size <= 0x400u + sizeof(g->dist_ipriorityr)) {
-        bytes_write(g->dist_ipriorityr, off - 0x400u, size, val);
-        return;
+    if (off >= 0x420u && off < 0x420u + VGIC_SPI_COUNT &&
+        size <= 4u && size <= (0x420u + VGIC_SPI_COUNT) - off) {
+        bytes_write(g->dist_ipriorityr, off - 0x420u, size, val);
+        goto out;
     }
-    if (off >= 0xC00u && (off & 3UL) == 0) {
-        n = (off - 0xC00u) >> 2;
-        if (n < VGIC_SPI_WORDS)
+    if (off >= 0xC08u && off < 0xD00u && (off & 3UL) == 0 && size <= 4u) {
+        n = (off - 0xC08u) >> 2;
+        if (n < 2u * VGIC_SPI_WORDS)
             word_write(&g->dist_icfgr[n], off, size, val);
-        return;
+        goto out;
+    }
+    if (off >= GICD_IROUTER_BASE &&
+        off < GICD_IROUTER_BASE + 8u * VGIC_SPI_COUNT) {
+        u32 ro = off - GICD_IROUTER_BASE;
+        u32 idx = ro >> 3;
+
+        if (size == 8u && (ro & 7u) == 0u) {
+            g->dist_irouter[idx] = val & GICD_IROUTER_MASK;
+        } else if (size == 4u && (ro & 3u) == 0u) {
+            if (ro & 4u)
+                g->dist_irouter[idx] =
+                    (g->dist_irouter[idx] & 0xFFFFFFFFUL) |
+                    ((val & 0xFFUL) << 32);
+            else
+                g->dist_irouter[idx] =
+                    (g->dist_irouter[idx] & ~0xFFFFFFFFUL) |
+                    (val & 0x80FFFFFFUL);
+        }
+        goto out;
     }
     base = dist_family_base(off);
-    if (base == 0xFFFFFFFFu || (off & 3UL) != 0)
-        return;
+    if (base == 0xFFFFFFFFu || (off & 3UL) != 0 || size > 4u)
+        goto out;
     n = (off - base) >> 2;
     if (n == 0u)
-        return;
+        goto out;
     n -= 1u;
     if (n >= VGIC_SPI_WORDS)
-        return;
+        goto out;
     if (base == 0x080u) {
         word_write(&g->dist_igroupr[n], off, size, val);
-        return;
-    }
-    if (base == 0x100u) {
+    } else if (base == 0x100u) {
         g->dist_isenabler[n] |= (u32)val;
-        return;
-    }
-    if (base == 0x180u) {
+    } else if (base == 0x180u) {
         g->dist_isenabler[n] &= ~(u32)val;
-        return;
-    }
-    if (base == 0x200u) {
+    } else if (base == 0x200u) {
         g->dist_ipendr[n] |= (u32)val;
-        return;
-    }
-    if (base == 0x280u) {
+    } else if (base == 0x280u) {
         g->dist_ipendr[n] &= ~(u32)val;
-        return;
-    }
-    if (base == 0x300u) {
+    } else if (base == 0x300u) {
         g->dist_iactiver[n] |= (u32)val;
-        return;
+    } else {
+        g->dist_iactiver[n] &= ~(u32)val;
     }
-    g->dist_iactiver[n] &= ~(u32)val;
+out:
+    vgic_dist_unlock(g, flags);
 }
 
 #define GICR_SGI 0x10000u
 
 u64 vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size)
 {
-    if (frame >= g->nframes)
+    if (frame >= g->nframes || size == 0u || size > 8u)
         return 0;
     if (off == 0xFFE8u)
         return 0x30u;
@@ -221,10 +304,12 @@ u64 vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size)
     if (off == 0x014u)
         return word_read(g->rd_waker[frame], off, size);
     if (off >= GICR_SGI + 0x400u &&
-        off + size <= GICR_SGI + 0x400u + sizeof(g->sgi_ipriorityr[frame]))
+        off < GICR_SGI + 0x400u + VGIC_SGI_BYTES &&
+        size <= 4u &&
+        size <= (GICR_SGI + 0x400u + VGIC_SGI_BYTES) - off)
         return bytes_read(g->sgi_ipriorityr[frame],
                           off - (GICR_SGI + 0x400u), size);
-    if (off >= GICR_SGI && (off & 3UL) == 0) {
+    if (off >= GICR_SGI && (off & 3UL) == 0 && size <= 4u) {
         u32 so = off - GICR_SGI;
 
         if (so == 0x080u)
@@ -248,7 +333,7 @@ void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
 {
     u32 v = (u32)val;
 
-    if (frame >= g->nframes)
+    if (frame >= g->nframes || size == 0u || size > 8u)
         return;
     if (off == 0x000u) {
         word_write(&g->rd_ctlr[frame], off, size, val & 1);
@@ -259,12 +344,14 @@ void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
         return;
     }
     if (off >= GICR_SGI + 0x400u &&
-        off + size <= GICR_SGI + 0x400u + sizeof(g->sgi_ipriorityr[frame])) {
+        off < GICR_SGI + 0x400u + VGIC_SGI_BYTES &&
+        size <= 4u &&
+        size <= (GICR_SGI + 0x400u + VGIC_SGI_BYTES) - off) {
         bytes_write(g->sgi_ipriorityr[frame],
                     off - (GICR_SGI + 0x400u), size, val);
         return;
     }
-    if (off >= GICR_SGI && (off & 3UL) == 0) {
+    if (off >= GICR_SGI && (off & 3UL) == 0 && size <= 4u) {
         u32 so = off - GICR_SGI;
 
         if (so == 0x080u)
@@ -293,9 +380,124 @@ bool vgic_spi_enabled(const struct vgic *g, u32 intid)
 {
     u32 idx = intid - 32u;
 
-    if (intid < 32u || intid >= 32u + 32u * VGIC_SPI_WORDS)
+    if (intid < 32u || intid >= VGIC_MAX_INTID)
         return false;
     return (g->dist_isenabler[idx >> 5] >> (idx & 0x1Fu)) & 1u;
+}
+
+u8 vgic_spi_prio(const struct vgic *g, u32 intid)
+{
+    if (intid < 32u || intid >= VGIC_MAX_INTID)
+        return 0u;
+    return g->dist_ipriorityr[intid - 32u];
+}
+
+static u32 spi_target_locked(const struct vgic *g, u32 idx)
+{
+    u64 r = g->dist_irouter[idx];
+    u32 aff0;
+
+    if (r & GICD_IROUTER_IRM)
+        return 0u;
+    aff0 = (u32)(r & 0xFFu);
+    return aff0 < g->nframes ? aff0 : 0u;
+}
+
+u32 vgic_spi_target(const struct vgic *g, u32 intid)
+{
+    if (intid < 32u || intid >= VGIC_MAX_INTID)
+        return 0u;
+    return spi_target_locked(g, intid - 32u);
+}
+
+bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
+{
+    u64 flags;
+    u32 w;
+
+    if (frame >= g->nframes)
+        return false;
+    flags = vgic_dist_lock(g);
+    if ((g->dist_ctlr & 3u) == 0u) {
+        vgic_dist_unlock(g, flags);
+        return false;
+    }
+    for (w = 0; w < VGIC_SPI_WORDS; w++) {
+        u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
+
+        while (pend) {
+            u32 bit = (u32)__builtin_ctz(pend);
+            u32 idx = (w << 5) + bit;
+
+            pend &= ~(1u << bit);
+            if (spi_target_locked(g, idx) != frame)
+                continue;
+            g->dist_ipendr[w] &= ~(1u << bit);
+            if (intid)
+                *intid = 32u + idx;
+            if (prio)
+                *prio = g->dist_ipriorityr[idx];
+            vgic_dist_unlock(g, flags);
+            return true;
+        }
+    }
+    vgic_dist_unlock(g, flags);
+    return false;
+}
+
+bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target)
+{
+    u64 flags;
+    u32 w;
+
+    flags = vgic_dist_lock(g);
+    if ((g->dist_ctlr & 3u) == 0u) {
+        vgic_dist_unlock(g, flags);
+        return false;
+    }
+    for (w = 0; w < VGIC_SPI_WORDS; w++) {
+        u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
+
+        if (!pend)
+            continue;
+        {
+            u32 bit = (u32)__builtin_ctz(pend);
+            u32 idx = (w << 5) + bit;
+
+            g->dist_ipendr[w] &= ~(1u << bit);
+            if (intid)
+                *intid = 32u + idx;
+            if (prio)
+                *prio = g->dist_ipriorityr[idx];
+            if (target)
+                *target = spi_target_locked(g, idx);
+            vgic_dist_unlock(g, flags);
+            return true;
+        }
+    }
+    vgic_dist_unlock(g, flags);
+    return false;
+}
+
+bool vgic_spi_pending_for(const struct vgic *g, u32 frame)
+{
+    u32 w;
+
+    if (frame >= g->nframes || (g->dist_ctlr & 3u) == 0u)
+        return false;
+    for (w = 0; w < VGIC_SPI_WORDS; w++) {
+        u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
+
+        while (pend) {
+            u32 bit = (u32)__builtin_ctz(pend);
+            u32 idx = (w << 5) + bit;
+
+            pend &= ~(1u << bit);
+            if (spi_target_locked(g, idx) == frame)
+                return true;
+        }
+    }
+    return false;
 }
 
 bool vgic_ppi_enabled(const struct vgic *g, u32 intid)

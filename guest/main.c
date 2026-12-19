@@ -31,6 +31,8 @@ struct xvm_win {
     char text[64];
 };
 static volatile unsigned int wake_count;
+static volatile unsigned int vgic_test_seen[4];
+static volatile unsigned int vgic_test_count;
 
 /* Disable the timer before EOI so the level interrupt cannot retrigger. */
 void guest_irq_c(void)
@@ -40,12 +42,15 @@ void guest_irq_c(void)
     if (iar == GUEST_INTID_VTIMER) {
         vtimer_disable();
         wake_count++;
-    }
-    if (iar == GUEST_INTID_UART) {
+    } else if (iar == GUEST_INTID_UART) {
         uart_rx_isr();
-    }
-    if (iar == GUEST_INTID_VIRTIO) {
+    } else if (iar == GUEST_INTID_VIRTIO) {
         virtio_isr();
+    } else if (iar >= 32UL && iar < 160UL) {
+        unsigned int idx = (unsigned int)(iar - 32UL);
+
+        vgic_test_seen[idx >> 5] |= 1u << (idx & 31u);
+        vgic_test_count++;
     }
     if (iar != GUEST_INTID_SPURIOUS)
         gic_eoir(iar);
@@ -150,6 +155,157 @@ static void cmd_cntptest(void)
     puts_uart(iso_ok ? "cntp cntv-iso OK\n" : "cntp cntv-iso FAIL\n");
 }
 
+static unsigned char vgicd_read8(unsigned long off)
+{
+    unsigned long addr = VGICD_BASE + off;
+    unsigned int v;
+
+    __asm__ volatile("ldrb %w0, [%1]" : "=r"(v) : "r"(addr));
+    return (unsigned char)v;
+}
+
+static void vgicd_write8(unsigned long off, unsigned char v)
+{
+    unsigned long addr = VGICD_BASE + off;
+
+    __asm__ volatile("strb %w0, [%1]" :: "r"((unsigned int)v), "r"(addr) : "memory");
+}
+
+static u64 vgicd_read64(unsigned long off)
+{
+    unsigned long addr = VGICD_BASE + off;
+    u64 v;
+
+    __asm__ volatile("ldr %0, [%1]" : "=r"(v) : "r"(addr));
+    return v;
+}
+
+static void vgicd_write64(unsigned long off, u64 v)
+{
+    unsigned long addr = VGICD_BASE + off;
+
+    __asm__ volatile("str %0, [%1]" :: "r"(v), "r"(addr) : "memory");
+}
+
+static int vgic_run_spi_burst(const unsigned int *ids, unsigned int n)
+{
+    unsigned int want[4] = { 0, 0, 0, 0 };
+    unsigned int i;
+    u64 start, limit;
+
+    for (i = 0; i < 4; i++)
+        vgic_test_seen[i] = 0;
+    vgic_test_count = 0;
+
+    for (i = 0; i < n; i++) {
+        unsigned int id = ids[i];
+        unsigned int idx = id - 32u;
+
+        want[idx >> 5] |= 1u << (idx & 31u);
+        vgicd_write8(0x400UL + id, 0x40u);
+        vgicd_write64(0x6000UL + 8UL * id, 0ULL);
+    }
+    for (i = 0; i < 4; i++) {
+        if (!want[i])
+            continue;
+        vgicd_write(0x084UL + 4UL * i,
+                    vgicd_read(0x084UL + 4UL * i) | want[i]);
+        vgicd_write(0x104UL + 4UL * i, want[i]);
+    }
+
+    /* Mask EL1 IRQs so all SPIs become pending simultaneously and overflow LRs. */
+    __asm__ volatile("msr daifset, #2" ::: "memory");
+    for (i = 0; i < 4; i++) {
+        if (want[i])
+            vgicd_write(0x204UL + 4UL * i, want[i]);
+    }
+    __asm__ volatile("msr daifclr, #2; isb" ::: "memory");
+
+    start = vtimer_now();
+    limit = 2ULL * vtimer_freq();
+    if (limit == 0ULL)
+        limit = 0x2000000ULL;
+    while (vgic_test_count < n && (vtimer_now() - start) < limit)
+        __asm__ volatile("nop" ::: "memory");
+
+    for (i = 0; i < 4; i++) {
+        if (want[i])
+            vgicd_write(0x184UL + 4UL * i, want[i]);
+    }
+
+    if (vgic_test_count != n)
+        return 0;
+    for (i = 0; i < 4; i++) {
+        if (vgic_test_seen[i] != want[i])
+            return 0;
+    }
+    return 1;
+}
+
+/* Exercise multi-bank SPI distributor registers and >4 LR overflow via MI. */
+static void cmd_vgictest(void)
+{
+    static const unsigned int burst8[8] = {
+        40u, 41u, 64u, 75u, 96u, 111u, 128u, 155u
+    };
+    static const unsigned int burst10[10] = {
+        40u, 41u, 42u, 64u, 65u, 96u, 97u, 128u, 140u, 155u
+    };
+    int banks_ok = 1;
+    unsigned int typer = vgicd_read(GICD_TYPER);
+    u64 rt_val = 0x0000000100020301ULL;
+
+    if ((typer & 0x1Fu) < 4u)
+        banks_ok = 0;
+
+    /* High SPI bank 4 (INTIDs 128..159): ISENABLER/ICENABLER + ISPENDR/ICPENDR. */
+    vgicd_write(0x110UL, (1u << 12) | (1u << 27));
+    if (vgicd_read(0x110UL) != ((1u << 12) | (1u << 27)))
+        banks_ok = 0;
+    vgicd_write(0x190UL, 1u << 12);
+    if (vgicd_read(0x110UL) != (1u << 27))
+        banks_ok = 0;
+    vgicd_write(0x190UL, 1u << 27);
+    if (vgicd_read(0x110UL) != 0u)
+        banks_ok = 0;
+
+    vgicd_write(0x210UL, 1u << 12);
+    if (vgicd_read(0x210UL) != (1u << 12))
+        banks_ok = 0;
+    vgicd_write(0x290UL, 1u << 12);
+    if (vgicd_read(0x210UL) != 0u)
+        banks_ok = 0;
+
+    /* High SPI IPRIORITYR + IROUTER readback. */
+    vgicd_write8(0x400UL + 128UL, 0x40u);
+    vgicd_write8(0x400UL + 155UL, 0x60u);
+    if (vgicd_read8(0x400UL + 128UL) != 0x40u ||
+        vgicd_read8(0x400UL + 155UL) != 0x60u)
+        banks_ok = 0;
+
+    vgicd_write64(0x6000UL + 8UL * 140UL, rt_val);
+    if (vgicd_read64(0x6000UL + 8UL * 140UL) != rt_val)
+        banks_ok = 0;
+    vgicd_write64(0x6000UL + 8UL * 140UL, 0ULL);
+    if (vgicd_read64(0x6000UL + 8UL * 140UL) != 0ULL)
+        banks_ok = 0;
+
+    /* Out-of-range offsets must be RAZ/WI without faulting EL2 or EL1. */
+    vgicd_write(0x128UL, 0xFFFFFFFFu);
+    vgicd_write8(0x600UL, 0xA0u);
+    vgicd_write64(0x7000UL, 0x1234ULL);
+    if (vgicd_read(0x128UL) != 0u ||
+        vgicd_read8(0x600UL) != 0u ||
+        vgicd_read64(0x7000UL) != 0ULL)
+        banks_ok = 0;
+
+    puts_uart(banks_ok ? "vgic banks OK\n" : "vgic banks FAIL\n");
+    puts_uart(vgic_run_spi_burst(burst8, 8u) ?
+              "vgic overflow OK\n" : "vgic overflow FAIL\n");
+    puts_uart(vgic_run_spi_burst(burst10, 10u) ?
+              "vgic burst10 OK\n" : "vgic burst10 FAIL\n");
+}
+
 void guest_main(void)
 {
     unsigned int idx = 0;
@@ -205,6 +361,8 @@ void guest_main(void)
                           "smc imm OK\n" : "smc imm FAIL\n");
             } else if (streq(linebuf, "cntptest")) {
                 cmd_cntptest();
+            } else if (streq(linebuf, "vgictest")) {
+                cmd_vgictest();
             } else if (streq(linebuf, "selftest")) {
                 u64 sum = 0;
                 unsigned int i;

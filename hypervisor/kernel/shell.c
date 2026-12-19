@@ -12,6 +12,7 @@
 #include "kernel/include/util.h"
 #include "kernel/include/version.h"
 #include "kernel/include/vm.h"
+#include "drivers/include/gicv3.h"
 #include "drivers/include/uart.h"
 #include "drivers/include/timer.h"
 #include "platform/platform.h"
@@ -51,6 +52,7 @@ static const struct shell_command command_help[] = {
         "  N defaults to 512. Use 0 to show the full trace buffer.\n" },
     { "vmdbg", 0, 0, "Usage: vmdbg\n  Show per-VM debug register state.\n" },
     { "cntpstat", 0, 0, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
+    { "vgicstat", 0, 0, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
     { "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
     { "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
     { "board", 0, 0, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
@@ -85,7 +87,7 @@ static void cmd_help(const char *args)
         console_puts(
             "Hypervisor commands\n"
             "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet\n"
-            "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vms2  el2mmu  board  gdump\n"
+            "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
             "\n"
@@ -446,6 +448,8 @@ static void dispatch(char *line)
         vm_dbg_dump();
     } else if (strncmp(line, "cntpstat", 64) == 0) {
         cntp_dump();
+    } else if (strncmp(line, "vgicstat", 64) == 0) {
+        vgic_dump_stats();
     } else if (strncmp(line, "el2mmu", 64) == 0) {
         el2_mmu_dump();
     } else if (strncmp(line, "board", 64) == 0) {

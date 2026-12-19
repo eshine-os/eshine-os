@@ -3,6 +3,7 @@
 #ifndef ESHINE_VCPU_H
 #define ESHINE_VCPU_H
 
+#include "drivers/include/vgic.h"
 #include "kernel/include/types.h"
 
 /*
@@ -43,6 +44,17 @@ struct vcpu {
     u64 cntp_ctl;
     u64 cntp_cval;
     u64 cntp_traps;
+    /* Per-vCPU vGIC dynamic LR state and static software overflow queue. */
+    volatile u64 vgic_lock;
+    u64 vgic_lrs[VGIC_MAX_LRS];
+    u64 vgic_pend_q[VGIC_PEND_Q_CAP];
+    u16 vgic_pend_head;
+    u16 vgic_pend_tail;
+    u16 vgic_pend_count;
+    u16 vgic_pend_peak;
+    u64 vgic_mi_count;
+    u64 vgic_overflow_enq;
+    u64 vgic_overflow_drop;
 };
 
 _Static_assert(__builtin_offsetof(struct vcpu, tpidr_el1) == 432,
@@ -52,6 +64,11 @@ _Static_assert(__builtin_offsetof(struct vcpu, idx) == 1032,
 _Static_assert(__builtin_offsetof(struct vcpu, cntp_ctl) >
                __builtin_offsetof(struct vcpu, idx),
                "vcpu.cntp_* must remain in the tail past assembly offsets");
+_Static_assert(__builtin_offsetof(struct vcpu, vgic_lock) >
+               __builtin_offsetof(struct vcpu, cntp_traps),
+               "vcpu.vgic_* must remain in the tail past assembly offsets");
+_Static_assert((__builtin_offsetof(struct vcpu, vgic_lock) & 7u) == 0u,
+               "vcpu.vgic_lock must be 8-byte aligned for 64-bit ldaxr/stxr");
 
 #define VCPU_EXIT   0UL
 #define VCPU_YIELD  1UL
