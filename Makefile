@@ -156,6 +156,11 @@ RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
 RAMFS_ALLOWLIST ?=
 RAMFS_DEMO_BINS := tools/ramfs/bin/jsontest tools/ramfs/bin/ztest \
                    tools/ramfs/bin/cyclictest tools/ramfs/bin/coreparse
+# Shipped demos stay in RAMFS_INPUTS so editing a source rebuilds the binary
+# and repacks the archive; a pristine checkout keeps the tracked binaries.
+RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
+                      tools/ramfs/bin/initmark tools/ramfs/bin/pt \
+                      tools/ramfs/bin/sockdemo
 RAMFS_INPUTS := $(filter-out $(RAMFS_DEMO_BINS),\
                   $(shell find tools/ramfs -type f 2>/dev/null))
 rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS) $(RAMFS_ALLOWLIST)
@@ -199,7 +204,7 @@ EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 	-T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000
 
 .PHONY: demos
-demos: $(RAMFS_DEMO_BINS)
+demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 	@rm -f rtos/ramfs.cpio    # force repack with the freshly built demos
 
 tools/ramfs/bin/jsontest: tools/ramfs-jsontest.c $(CJSONDIR)/libcjson.a
@@ -215,6 +220,12 @@ tools/ramfs/bin/coreparse: tools/ramfs-coreparse.c
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
 	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
 
+# Plain musl demos: rebuild whenever the source is newer than the shipped
+# binary so an edited source never silently reuses a stale executable.
+$(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: tools/ramfs-%.c
+	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
+
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
 
@@ -222,7 +233,7 @@ tools/ramfs/bin/udpdemo: tools/ramfs-udpdemo.c tools/build-musl-link.lds
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
 	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -Wall -Wextra -o $@ $< -lc
 
-$(RAMFS_DEMO_BINS): tools/build-musl-link.lds
+$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/build-musl-link.lds
 
 .PHONY: all run verify verify-fast verify-heavy verify-all ci-smoke clean demos
 
