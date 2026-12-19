@@ -43,8 +43,12 @@ void el2_irq_host(void)
          * Charge time spent handling repeated hypercalls to the running
          * guest.
          */
-        if (cur_vcpu && cur_vcpu->slice_left > 0)
-            cur_vcpu->slice_left--;
+        if (cur_vcpu) {
+            if (cur_vcpu->slice_left > 0)
+                cur_vcpu->slice_left--;
+            if (sched_frt_charge(cur_vcpu, true))
+                cur_vcpu->slice_left = 0;
+        }
         sched_vtimer_sweep();
         gicv3_eoi_dir(intid);
     } else if (intid == GIC_PPI_VTIMER) {
@@ -92,6 +96,8 @@ u64 el2_irq_guest(void)
         trail_add(13, timer_ticks(), cur_vcpu ? 1 : 0);
         if (cur_vcpu->slice_left > 0)
             cur_vcpu->slice_left--;
+        if (sched_frt_charge(cur_vcpu, true))
+            cur_vcpu->slice_left = 0;
         if (cur_vcpu->slice_left == 0) {
             cur_vcpu->exit_reason = VCPU_PREEMPT;
             preempt = 1;
@@ -164,6 +170,8 @@ void el2_unexpected(void)
 /* Check for preemption before returning from a hypercall. */
 void resume_or_preempt(struct vcpu *v)
 {
+    if (sched_frt_charge(v, false))
+        v->slice_left = 0UL;
     if (v->slice_left == 0UL || vm_of_vcpu(v)->state != VM_RUNNING) {
         v->exit_reason = VCPU_PREEMPT;
         /* Account once at the common pump exit. */

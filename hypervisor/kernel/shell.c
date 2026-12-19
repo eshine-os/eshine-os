@@ -146,17 +146,27 @@ static void cmd_tick(void)
 {
     console_puts("ticks: ");
     util_putdec((u32)timer_ticks());
-    console_puts("\n");
+    console_puts(" (");
+    util_putdec((u32)timer_hz());
+    console_puts(" Hz, ");
+    util_putdec((u32)timer_now_ms());
+    console_puts(" ms)\n");
 }
 
 static void cmd_vmstat(void)
 {
+    u32 id;
+
     vm_list();
     console_puts("preempts: ");
     util_putdec((u32)sched_preempts);
     console_puts("  ticks: ");
     util_putdec((u32)timer_ticks());
-    console_puts("\nvm-preempts: vm0=");
+    console_puts(" (");
+    util_putdec((u32)timer_hz());
+    console_puts(" Hz, ");
+    util_putdec((u32)timer_now_ms());
+    console_puts(" ms)\nvm-preempts: vm0=");
     util_putdec((u32)vm_preempts_of(0));
     console_puts(" vm1=");
     util_putdec((u32)vm_preempts_of(1));
@@ -168,7 +178,27 @@ static void cmd_vmstat(void)
     util_putdec((u32)vm_quanta_of(1));
     console_puts(" vm2=");
     util_putdec((u32)vm_quanta_of(2));
-    console_puts("\n");
+    console_puts("\nfrt: frame=");
+    util_putdec((u32)SCHED_MAJOR_FRAME_MS);
+    console_puts("ms (");
+    util_putdec((u32)SCHED_MAJOR_FRAME_TICKS);
+    console_puts(" ticks)\n");
+    for (id = 0; id < ESHINE_MAX_VMS; id++) {
+        struct sched_frt_stat st;
+
+        sched_frt_snapshot(id, &st);
+        console_puts("  vm");
+        util_putdec(id);
+        console_puts(": budget=");
+        util_putdec((u32)st.budget_ticks);
+        console_puts(" used=");
+        util_putdec((u32)st.used_ticks);
+        console_puts(" throttled=");
+        util_putdec((u32)st.throttled);
+        console_puts(" load=");
+        util_putdec(st.load_pct);
+        console_puts("%\n");
+    }
 }
 
 static u32 parse_id(const char *s, bool *ok)

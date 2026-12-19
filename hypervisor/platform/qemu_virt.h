@@ -37,6 +37,9 @@
 
 #define PLAT_IRQ_SPI_UART        33UL
 
+/* EL2 host scheduler tick rate (100 Hz / 10 ms under QEMU TCG). */
+#define PLAT_HOST_TICK_HZ        100UL
+
 /* Console UART (ARM PL011 @ 24 MHz, 115200 8N1) */
 #define PLAT_UART_HEADER         "drivers/include/pl011.h"
 #define PLAT_UART_OPS            pl011_ops

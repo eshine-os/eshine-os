@@ -206,9 +206,11 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
 {
     struct eshine_vm *vm = &vm_table[id];
     struct vcpu *v = &vm->vcpus[vi];
-    u64 reason;
+    u64 reason, rem_ticks = SCHED_QUANTUM_TICKS;
 
     if (vm->state != VM_RUNNING)
+        return false;
+    if (!sched_frt_admit(id, &rem_ticks))
         return false;
     if (v->wait_state == 1UL) {
         if (vgic_sgi_pending(&vm->vgic, vi) ||
@@ -257,7 +259,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     }
     trail_add(3, ((u64)id << 4) | vi,
               (v->wait_state << 8) | v->wait_reason);
-    v->slice_left = SCHED_QUANTUM_TICKS;
+    v->slice_left = (rem_ticks < SCHED_QUANTUM_TICKS) ? rem_ticks
+                                                      : SCHED_QUANTUM_TICKS;
     /*
      * Restore the virtual interface first so it cannot overwrite new
      * injections.
@@ -313,11 +316,13 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
      */
     sched_vtimer_last[cpu_id()] = (id << 4) | vi;
     timer_generation[cpu_id()] = vm_life[id].generation;
+    sched_frt_enter(id);
     reason = vcpu_run(v, vm->space.vttbr);
     vm_quanta[id]++;
 
     /* Mask IRQs before saving the timer so its state stays with this vCPU. */
     __asm__ volatile("msr daifset, #2");
+    sched_frt_leave(id);
     __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(v->vtimer_ctl));
     __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(v->vtimer_cval));
     __asm__ volatile("mrs %0, sctlr_el1" : "=r"(v->sctlr));

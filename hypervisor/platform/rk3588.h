@@ -42,6 +42,9 @@
 /* Physical debug console IRQ: UART2 = GIC_SPI 333 -> INTID 365 */
 #define PLAT_IRQ_SPI_UART        365UL
 
+/* EL2 host scheduler tick rate (1000 Hz / 1 ms on native hardware). */
+#define PLAT_HOST_TICK_HZ        1000UL
+
 /* Preserve the UART2 baud rate set by U-Boot. */
 #define PLAT_UART_HEADER         "drivers/include/uart8250.h"
 #define PLAT_UART_OPS            uart8250_ops
