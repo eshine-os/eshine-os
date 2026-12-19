@@ -44,47 +44,50 @@ void vuart_init(struct vuart *vu)
 
 void vuart_rx_push(struct vuart *vu, char c)
 {
-    u32 n;
+    u32 h, n;
 
     console_lock();
-    n = (vu->rx_h + 1) % VUART_RX_SIZE;
+    h = vu->rx_h;
+    n = (h + 1) % VUART_RX_SIZE;
     if (n != vu->rx_t) {
-        vu->rx[vu->rx_h] = c;
-        vu->rx_h = n;
-        vu->ris |= IRQ_RX;
+        vu->rx[h] = c;
+        __atomic_store_n(&vu->rx_h, n, __ATOMIC_RELEASE);
+        __atomic_store_n(&vu->ris, vu->ris | IRQ_RX, __ATOMIC_RELEASE);
     }
     console_unlock();
 }
 
 bool vuart_rx_has_data(const struct vuart *vu)
 {
-    return vu->rx_h != vu->rx_t;
+    return __atomic_load_n(&vu->rx_h, __ATOMIC_ACQUIRE) !=
+           __atomic_load_n(&vu->rx_t, __ATOMIC_ACQUIRE);
 }
 
 static u32 vuart_rx_pop(struct vuart *vu)
 {
-    u32 c = (u32)(u8)vu->rx[vu->rx_t];
+    u32 t = vu->rx_t;
+    u32 c = (u32)(u8)vu->rx[t];
 
-    vu->rx_t = (vu->rx_t + 1) % VUART_RX_SIZE;
+    __atomic_store_n(&vu->rx_t, (t + 1) % VUART_RX_SIZE, __ATOMIC_RELEASE);
     return c;
 }
 
-static void vuart_tx_emit(struct vuart *vu, u32 vmid)
+static void vuart_tx_emit_locked(struct vuart *vu, u32 vmid)
 {
-    u32 i;
+    u32 i, len = vu->tx_len;
 
-    if (vu->tx_len == 0)
+    if (len == 0)
         return;
-    console_lock();
+    if (len > VUART_TX_SIZE)
+        len = VUART_TX_SIZE;
     if (vu->tx_tagged) {
         console_puts("[vm");
         util_putdec(vmid);
         console_puts("] ");
     }
-    for (i = 0; i < vu->tx_len; i++)
+    for (i = 0; i < len; i++)
         console_putc(vu->tx[i]);
     vu->tx_len = 0;
-    console_unlock();
 }
 
 u64 vuart_mmio_read(struct vuart *vu, u64 off)
@@ -94,20 +97,22 @@ u64 vuart_mmio_read(struct vuart *vu, u64 off)
         u64 v;
 
         console_lock();
-        v = vuart_rx_has_data(vu) ? vuart_rx_pop(vu) : 0UL;
+        v = (vu->rx_h != vu->rx_t) ? vuart_rx_pop(vu) : 0UL;
         /* Keep RX pending while unread bytes remain. */
-        vu->ris = vuart_rx_has_data(vu) ? IRQ_RX : 0u;
+        __atomic_store_n(&vu->ris, (vu->rx_h != vu->rx_t) ? IRQ_RX : 0u,
+                         __ATOMIC_RELEASE);
         console_unlock();
         return v;
     }
     case UART_IMSC:
-        return vu->imsc;
+        return __atomic_load_n(&vu->imsc, __ATOMIC_ACQUIRE);
     case UART_RIS:
-        return vu->ris;
+        return __atomic_load_n(&vu->ris, __ATOMIC_ACQUIRE);
     case UART_MIS:
-        return vu->ris & vu->imsc;
+        return __atomic_load_n(&vu->ris, __ATOMIC_ACQUIRE) &
+               __atomic_load_n(&vu->imsc, __ATOMIC_ACQUIRE);
     case UART_CR:
-        return vu->cr;
+        return __atomic_load_n(&vu->cr, __ATOMIC_ACQUIRE);
     case UART_IBRD:
         return vu->ibrd;
     case UART_FBRD:
@@ -138,15 +143,27 @@ void vuart_mmio_write(struct vuart *vu, u32 vmid, u64 off, u64 val, bool fg)
     char c = (char)val;
 
     if (off == UART_IMSC) {
-        vu->imsc = (u32)val & IRQ_RX;
+        console_lock();
+        __atomic_store_n(&vu->imsc, (u32)val & IRQ_RX, __ATOMIC_RELEASE);
+        console_unlock();
         return;
     }
     if (off == UART_ICR) {
-        vu->ris &= ~((u32)val & IRQ_RX);
+        u32 ris;
+
+        console_lock();
+        ris = vu->ris & ~((u32)val & IRQ_RX);
+        /* Keep RX pending if unread bytes raced with ICR clear. */
+        if (vu->rx_h != vu->rx_t)
+            ris |= IRQ_RX;
+        __atomic_store_n(&vu->ris, ris, __ATOMIC_RELEASE);
+        console_unlock();
         return;
     }
     if (off == UART_CR) {
-        vu->cr = (u32)val;
+        console_lock();
+        __atomic_store_n(&vu->cr, (u32)val, __ATOMIC_RELEASE);
+        console_unlock();
         return;
     }
     if (off == UART_IBRD) {
@@ -171,37 +188,37 @@ void vuart_mmio_write(struct vuart *vu, u32 vmid, u64 off, u64 val, bool fg)
     }
     if (off != UART_DR)
         return;
+    console_lock();
     /* Early console writes may precede UART enable. */
-    if ((vu->cr & CR_TXE) == 0u)
-        return;
-    if (fg) {
-        console_lock();
-        vu->tx_tagged = false;
-        vu->tx[vu->tx_len++] = c;
+    if ((vu->cr & CR_TXE) == 0u) {
         console_unlock();
-        if (c == '\n' || vu->tx_len == VUART_TX_SIZE)
-            vuart_tx_emit(vu, vmid);
         return;
     }
-    console_lock();
-    if (vu->tx_len == 0)
+    if (vu->tx_len >= VUART_TX_SIZE)
+        vuart_tx_emit_locked(vu, vmid);
+    if (fg)
+        vu->tx_tagged = false;
+    else if (vu->tx_len == 0)
         vu->tx_tagged = true;
     vu->tx[vu->tx_len++] = c;
-    if (c == '\n' || vu->tx_len == VUART_TX_SIZE) {
-        console_unlock();
-        vuart_tx_emit(vu, vmid);
-        return;
-    }
+    if (c == '\n' || vu->tx_len >= VUART_TX_SIZE)
+        vuart_tx_emit_locked(vu, vmid);
     console_unlock();
 }
 
 void vuart_tx_flush(struct vuart *vu, u32 vmid)
 {
-    vuart_tx_emit(vu, vmid);
+    console_lock();
+    vuart_tx_emit_locked(vu, vmid);
+    console_unlock();
 }
 
 bool vuart_rx_irq_ready(const struct vuart *vu)
 {
-    return (vu->cr & (CR_UARTEN | CR_RXE)) == (CR_UARTEN | CR_RXE) &&
-           (vu->imsc & vu->ris & IRQ_RX) != 0u;
+    u32 cr = __atomic_load_n(&vu->cr, __ATOMIC_ACQUIRE);
+    u32 imsc = __atomic_load_n(&vu->imsc, __ATOMIC_ACQUIRE);
+    u32 ris = __atomic_load_n(&vu->ris, __ATOMIC_ACQUIRE);
+
+    return (cr & (CR_UARTEN | CR_RXE)) == (CR_UARTEN | CR_RXE) &&
+           (imsc & ris & IRQ_RX) != 0u;
 }

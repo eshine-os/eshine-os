@@ -35,6 +35,7 @@ void rt_fp_task(void *arg)
 rt_task_t *rt_fp_owner_arr[RT_NCPU];
 u32 rt_fp_stat_arr[RT_NCPU];
 u32 rt_fp_saves;
+static unsigned long fp_lk;
 
 u32 rt_fp_stat_total(void)
 {
@@ -96,8 +97,10 @@ static void fp_frame_load(rt_task_t *t)
 /* EL0 and EL1 share the first-use trap handler. */
 void rt_fp_trap_cur(void)
 {
+    u32 me = rt_cpu_id();
     rt_task_t *cur = rt_cur;
     rt_task_t *old;
+    u64 d;
 
     __asm__ volatile(
         "mrs x9, cpacr_el1\n\t"
@@ -105,15 +108,50 @@ void rt_fp_trap_cur(void)
         "msr cpacr_el1, x9\n\t"
         "isb"
         ::: "x9", "memory");
-    old = rt_fp_owner;
+    d = rt_spin_lock(&fp_lk);
+    old = rt_fp_owner_arr[me];
     if (old && old != cur) {
         fp_frame_save(old);
         rt_fp_saves++;
     }
     if (old != cur) {
         fp_frame_load(cur);
-        rt_fp_owner = cur;
+        rt_fp_owner_arr[me] = cur;
     }
+    rt_spin_unlock(&fp_lk, d);
+}
+
+void rt_fp_drop_task(rt_task_t *t)
+{
+    u64 d = rt_spin_lock(&fp_lk);
+    u32 c;
+
+    for (c = 0; c < RT_NCPU; c++)
+        if (rt_fp_owner_arr[c] == t)
+            rt_fp_owner_arr[c] = NULL;
+    rt_spin_unlock(&fp_lk, d);
+}
+
+void rt_fp_fork_copy(rt_task_t *dst, rt_task_t *src)
+{
+    u32 me = rt_cpu_id();
+    u64 d = rt_spin_lock(&fp_lk);
+    u32 i;
+
+    if (rt_fp_owner_arr[me] == src) {
+        __asm__ volatile(
+            "mrs x9, cpacr_el1\n\t"
+            "orr x9, x9, #0x300000\n\t"
+            "msr cpacr_el1, x9\n\t"
+            "isb"
+            ::: "x9", "memory");
+        fp_frame_save(src);
+    }
+    for (i = 0; i < 64; i++)
+        dst->q[i] = src->q[i];
+    dst->fpcr = src->fpcr;
+    dst->fpsr = src->fpsr;
+    rt_spin_unlock(&fp_lk, d);
 }
 
 struct rt_exception_entry {

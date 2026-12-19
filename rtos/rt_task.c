@@ -77,7 +77,11 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
         while (w < end)
             *w++ = 0xA5A5A5A5A5A5A5A5ULL;
     }
-    /* Clear the previous task's wait state before publication. */
+    /* Clear the previous task's wait and FP state before publication. */
+    for (i = 0; i < 64; i++)
+        t->q[i] = 0;
+    t->fpcr = 0;
+    t->fpsr = 0;
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
@@ -193,9 +197,8 @@ void rt_task_exit(void)
     u64 d = rt_daif_save();
 
     rt_rdy_leave(rt_cur, RT_DEAD);
-    /* Drop FP ownership before another task can reuse this slot. */
-    if (rt_fp_owner == rt_cur)
-        rt_fp_owner = NULL;
+    /* Drop FP ownership on all CPUs before another task can reuse this slot. */
+    rt_fp_drop_task(rt_cur);
     next = rt_pick_ready();
     if (!next) {
         rt_daif_load(d);
