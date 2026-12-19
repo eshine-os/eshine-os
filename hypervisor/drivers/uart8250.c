@@ -96,6 +96,14 @@ void uart8250_putc(char c)
     wr(UART8250_THR, (u8)c);
 }
 
+/* Lockless physical-base polling write preserving bootloader baud configuration. */
+void uart8250_early_putc(char c)
+{
+    while ((rd(UART8250_LSR) & LSR_THRE) == 0u)
+        ;
+    wr(UART8250_THR, (u8)c);
+}
+
 char uart8250_getc(void)
 {
     while ((rd(UART8250_LSR) & LSR_DR) == 0u)
@@ -111,8 +119,9 @@ int uart8250_getc_poll(void)
 }
 
 const struct uart_ops uart8250_ops = {
-    .name      = "uart8250",
-    .init      = uart8250_init,
-    .putc      = uart8250_putc,
-    .getc_poll = uart8250_getc_poll,
+    .name       = "uart8250",
+    .init       = uart8250_init,
+    .putc       = uart8250_putc,
+    .early_putc = uart8250_early_putc,
+    .getc_poll  = uart8250_getc_poll,
 };

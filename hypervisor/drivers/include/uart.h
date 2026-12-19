@@ -9,6 +9,7 @@ struct uart_ops {
     const char *name;
     void (*init)(void);
     void (*putc)(char c);
+    void (*early_putc)(char c);
     int  (*getc_poll)(void);
 };
 
@@ -32,6 +33,11 @@ static inline void uart_init(void)
 static inline void uart_putc(char c)
 {
     uart_active_ops()->putc(c);
+}
+
+static inline void uart_early_putc(char c)
+{
+    uart_active_ops()->early_putc(c);
 }
 
 /* Returns -1 when the RX FIFO is empty. */

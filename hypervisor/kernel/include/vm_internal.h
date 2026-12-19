@@ -26,6 +26,31 @@ struct vm_lifetime {
     u64 generation;
 };
 
+struct vm_ipa_range {
+    u64 ipa;
+    u64 size;
+};
+
+struct vm_desc {
+    u32 id;
+    const char *name;
+    u64 ram_ipa;
+    u64 ram_pa;
+    u64 ram_size;
+    u64 entry;
+    u32 n_vcpu;
+    u32 cpu_mask;
+    u32 cpu_map[ESHINE_MAX_VCPUS];
+    u64 dtb_off;                   /* Offset into this VM's private RAM. */
+    const unsigned char *dtb;
+    const unsigned char *dtb_end;
+    u8  xvm_eligible;              /* Default-deny: 0 rejects XVM ACL grant. */
+    u8  xvm_default_allow;
+    u8  has_vnet;
+    u32 n_mmio;
+    struct vm_ipa_range mmio[ESHINE_MAX_DEV];
+};
+
 struct vm_geometry {
     u64 ram_pa;
     u64 ram_size;
@@ -40,9 +65,12 @@ extern struct eshine_vm vm_table[ESHINE_MAX_VMS];
 extern struct vm_lifetime vm_life[ESHINE_MAX_VMS];
 
 /* Fixed configuration and memory windows (vm_cfg.c). */
+extern const struct vm_desc vm_descs[ESHINE_MAX_VMS];
 extern const struct vm_geometry vm_geo[ESHINE_MAX_VMS];
 extern const struct mem_region vm_xvm_window;
 extern u8 vm_xvm_acl_flags[ESHINE_MAX_VMS];
+
+const struct vm_desc *vm_desc_get(u32 id);
 
 /* Bound repeated wakes when a guest fails to rearm its timer (vm_sched.c). */
 extern u16 vm_wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];

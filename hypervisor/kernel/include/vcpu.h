@@ -39,12 +39,19 @@ struct vcpu {
     u64 lr_vtimer;
     u64 vmcr;
     u64 idx;
+    /* Per-vCPU emulated EL1 physical timer (CNTP_*_EL0), past assembly-fixed offsets. */
+    u64 cntp_ctl;
+    u64 cntp_cval;
+    u64 cntp_traps;
 };
 
 _Static_assert(__builtin_offsetof(struct vcpu, tpidr_el1) == 432,
                "vcpu.tpidr_el1 must be @432 for vcpu_entry.S");
 _Static_assert(__builtin_offsetof(struct vcpu, idx) == 1032,
                "vcpu.idx must be @1032 for vcpu_entry.S clamp");
+_Static_assert(__builtin_offsetof(struct vcpu, cntp_ctl) >
+               __builtin_offsetof(struct vcpu, idx),
+               "vcpu.cntp_* must remain in the tail past assembly offsets");
 
 #define VCPU_EXIT   0UL
 #define VCPU_YIELD  1UL

@@ -84,6 +84,72 @@ static int smc_check(u64 fid, int nonzero_imm, u64 expected)
     return result == expected && steps == 1;
 }
 
+/* Exercise virtualized CNTP_*_EL0 registers and verify CNTV isolation. */
+static void cmd_cntptest(void)
+{
+    u64 ctl0, ctl1, ctl2, cval, tval, future;
+    u64 cntv_cval_a, cntv_ctl_a, cntv_cval_b, cntv_ctl_b, want_cntv_cval;
+    int ctl_ok, cval_ok, tval_ok, iso_ok;
+
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl0));
+    __asm__ volatile("msr cntp_cval_el0, %0" :: "r"(~0ULL));
+    __asm__ volatile("msr cntp_ctl_el0, %0" :: "r"(0xFFFFFFFFULL));
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl1));
+    __asm__ volatile("msr cntp_ctl_el0, xzr");
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl2));
+    ctl_ok = (ctl0 == 0ULL && ctl1 == 3ULL && ctl2 == 0ULL);
+    puts_uart(ctl_ok ? "cntp ctl OK\n" : "cntp ctl FAIL\n");
+
+    __asm__ volatile("msr cntp_cval_el0, %0" :: "r"(0x123456789abcdef0ULL));
+    __asm__ volatile("mrs %0, cntp_cval_el0" : "=r"(cval));
+    cval_ok = (cval == 0x123456789abcdef0ULL);
+    puts_uart(cval_ok ? "cntp cval OK\n" : "cntp cval FAIL\n");
+
+    __asm__ volatile("msr cntp_ctl_el0, %0" :: "r"(3ULL));
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"((u64)(unsigned int)(-100)));
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl1));
+    __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(tval));
+    tval_ok = (ctl1 == 7ULL && (tval >> 32) == 0ULL &&
+               (int)(unsigned int)tval <= -100);
+
+    future = 5ULL * vtimer_freq();
+    if (future == 0ULL || future > 0x3FFFFFFFULL)
+        future = 0x10000000ULL;
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"(future));
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl2));
+    __asm__ volatile("mrs %0, cntp_tval_el0" : "=r"(tval));
+    tval_ok = tval_ok && (ctl2 == 3ULL && (tval >> 32) == 0ULL &&
+                          tval > 0ULL && tval <= future);
+
+    __asm__ volatile("msr cntp_tval_el0, %0" :: "r"((u64)(unsigned int)(-1)));
+    __asm__ volatile("msr cntp_ctl_el0, %0" :: "r"(1ULL));
+    __asm__ volatile("mrs %0, cntp_ctl_el0" : "=r"(ctl1));
+    tval_ok = tval_ok && (ctl1 == 5ULL);
+    puts_uart(tval_ok ? "cntp tval OK\n" : "cntp tval FAIL\n");
+
+    want_cntv_cval = vtimer_now() + 10ULL * vtimer_freq();
+    __asm__ volatile("msr cntv_cval_el0, %0" :: "r"(want_cntv_cval));
+    __asm__ volatile("msr cntv_ctl_el0, %0" :: "r"(3ULL));
+    __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cntv_cval_a));
+    __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(cntv_ctl_a));
+
+    __asm__ volatile("msr cntp_cval_el0, %0" :: "r"(0x00abcdef12345678ULL));
+    __asm__ volatile("msr cntp_ctl_el0, %0" :: "r"(3ULL));
+    __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(cntv_cval_b));
+    __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(cntv_ctl_b));
+
+    vtimer_disable();
+    wake_count = 0;
+    vtimer_arm_seconds(1);
+    while (!wake_count)
+        __asm__ volatile("wfi" ::: "memory");
+    wake_count = 0;
+
+    iso_ok = (cntv_cval_a == want_cntv_cval && cntv_cval_b == want_cntv_cval &&
+              (cntv_ctl_a & 3ULL) == 3ULL && (cntv_ctl_b & 3ULL) == 3ULL);
+    puts_uart(iso_ok ? "cntp cntv-iso OK\n" : "cntp cntv-iso FAIL\n");
+}
+
 void guest_main(void)
 {
     unsigned int idx = 0;
@@ -137,6 +203,8 @@ void guest_main(void)
                           "smc unknown OK\n" : "smc unknown FAIL\n");
                 puts_uart(smc_check(0x84000000UL, 1, ~0UL) ?
                           "smc imm OK\n" : "smc imm FAIL\n");
+            } else if (streq(linebuf, "cntptest")) {
+                cmd_cntptest();
             } else if (streq(linebuf, "selftest")) {
                 u64 sum = 0;
                 unsigned int i;

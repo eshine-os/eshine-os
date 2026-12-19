@@ -9,6 +9,7 @@ struct uart_ops;
 
 void uart8250_init(void);
 void uart8250_putc(char c);
+void uart8250_early_putc(char c);
 char uart8250_getc(void);
 int  uart8250_getc_poll(void);   /* Non-blocking: -1 when RX FIFO is empty */
 

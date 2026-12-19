@@ -49,12 +49,14 @@ SECTIONS
 
     .stack (NOLOAD) : {
         . = ALIGN(16);
+        __stack_bottom = .;
         . += 0x4000;
         __stack_top = .;
     } :data
 
     .secstack (NOLOAD) : {
         . = ALIGN(16);
+        secondary_stack_bottom = .;
         . += 0x3000;
         secondary_stack_top = .;
     } :data

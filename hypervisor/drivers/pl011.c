@@ -52,6 +52,14 @@ void pl011_putc(char c)
     wr(UART_DR, (u8)c);
 }
 
+/* Lockless physical-base polling write for pre-MMU and fatal-path diagnostics. */
+void pl011_early_putc(char c)
+{
+    while (rd(UART_FR) & FR_TXFF)
+        ;
+    wr(UART_DR, (u8)c);
+}
+
 char pl011_getc(void)
 {
     while (rd(UART_FR) & FR_RXFE)
@@ -67,8 +75,9 @@ int pl011_getc_poll(void)
 }
 
 const struct uart_ops pl011_ops = {
-    .name      = "pl011",
-    .init      = pl011_init,
-    .putc      = pl011_putc,
-    .getc_poll = pl011_getc_poll,
+    .name       = "pl011",
+    .init       = pl011_init,
+    .putc       = pl011_putc,
+    .early_putc = pl011_early_putc,
+    .getc_poll  = pl011_getc_poll,
 };

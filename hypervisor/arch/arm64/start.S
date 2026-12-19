@@ -33,7 +33,16 @@ _start:
     msr     spsel, #1
     ldr     x0, =__stack_top
     mov     sp, x0
+    mov     x29, xzr
+    mov     x30, xzr
 
+    /* Early UART polling path before EL2 Stage-1 MMU and runtime console init. */
+    adrp    x0, .Learly_uart_msg
+    add     x0, x0, :lo12:.Learly_uart_msg
+    bl      early_uart_puts
+
+    mov     x29, xzr
+    mov     x30, xzr
     b       main
 1:  wfi
     b       1b
@@ -67,5 +76,11 @@ secondary_entry:
     b       4f
 3:  sub     x0, x0, #0x2000
 4:  mov     sp, x0
+    mov     x29, xzr
+    mov     x30, xzr
     mov     x0, x9
     b       secondary_main
+
+.section .rodata
+.Learly_uart_msg:
+    .asciz  "early: uart polling ready\n"
