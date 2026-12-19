@@ -369,7 +369,8 @@ def gate_rtos_uaccess_wx(ctx):
     target = ctx.s.buf.index(b"secprobe: target exec-from-RW", p)
     ctx.s.expect("rtos> ", 30.0, start=target)
     output = ctx.s.buf[p:]
-    for proof in (b"range checks ok", b"uaccess fixup ok", b"stage-1 W^X and TLBI ok"):
+    for proof in (b"range checks ok", b"uaccess fixup ok", b"syscall EFAULT ok",
+                  b"stage-1 W^X and TLBI ok"):
         assert b"secprobe: " + proof in output, proof
     _check_wx_fault(output, b"write-to-RX", 0x24)
     _check_wx_fault(output, b"exec-from-RW", 0x20)

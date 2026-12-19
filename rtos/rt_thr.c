@@ -51,10 +51,17 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
         goto cancel;
     }
     tid = ++thr_tid_ctr + 0x100;
-    if ((flags & RT_CLONE_PARENT_SETTID) && ptid &&
-        rt_put_user_u32((void *)ptid, (u32)tid)) {
-        error = -14;
-        goto cancel;
+    if ((flags & RT_CLONE_PARENT_SETTID) && ptid) {
+        /* Keep the prepared task private across the faultable store. */
+        rt_spin_unlock(&thread_publish_lock, d);
+        error = rt_put_user_u32((void *)ptid, (u32)tid);
+        d = rt_spin_lock(&thread_publish_lock);
+        if (error)
+            goto cancel;
+        if (p->state != RT_PROC_RUN || rt_cur->state == RT_DEAD) {
+            error = -3;
+            goto cancel;
+        }
     }
     ct->ttbr = rt_proc_ttbr(p);
     ct->proc = p;                   /* share address space, FDs and handlers */

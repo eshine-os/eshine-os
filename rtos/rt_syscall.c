@@ -173,6 +173,11 @@ static struct rt_ptimer ptimer_pool[8];
 static unsigned long ptimer_slots_lock;
 /* Serialize wait registration with zombie publication and reaping. */
 static unsigned long proc_wait_lock;
+/* PIDs are one-based slot numbers and may be recycled during copyout. */
+static u64 reap_generation[RT_PROC_MAX];
+/* Protected by ptimer_slots_lock. Detect replacement or rearming during copyout. */
+static u64 timer_generation[8];
+static u64 timer_retired[8];
 
 int rt_ptimer_in_pool(void *tm)
 {
@@ -222,6 +227,8 @@ static void ptimer_exit_all(struct rt_proc *p)
         if (ptimer_pool[i].owner == p) {
             rt_timer_stop(&ptimer_pool[i].tm);
             ptimer_pool[i].owner = NULL;
+            timer_generation[i]++;
+            timer_retired[i]++;
         }
     rt_spin_unlock(&ptimer_slots_lock, d);
 }
@@ -267,9 +274,9 @@ static long sys_exit(u64 *frame)
             __builtin_unreachable();
         }
         rt_robust_exit_walk(p, rt_cur);
-        ptimer_exit_all(p);
         /* cancel task pins before dropping the table */
         rt_thr_group_kill(p);
+        ptimer_exit_all(p);
         rt_fd_close_all(p);
         rt_proc_exit(p, (int)code);
 
@@ -345,14 +352,24 @@ static long sys_wait4(u64 *frame)
 
         if (z) {
             u64 status = (u32)code;
-            long ret = pid;
+            u32 slot = (u32)z->pid - 1;
 
-            if (ust && copy_to_user_checked(ust, &status, sizeof(status)))
-                ret = -ES_EFAULT;
-            else
-                rt_proc_reap(z);
+            if (ust) {
+                u64 generation = reap_generation[slot];
+
+                rt_spin_unlock(&proc_wait_lock, d);
+                if (copy_to_user_checked(ust, &status, sizeof(status)))
+                    return -ES_EFAULT;
+                d = rt_spin_lock(&proc_wait_lock);
+                if (generation != reap_generation[slot]) {
+                    rt_spin_unlock(&proc_wait_lock, d);
+                    return -10; /* Another waiter reaped this child. */
+                }
+            }
+            reap_generation[slot]++;
+            rt_proc_reap(z);
             rt_spin_unlock(&proc_wait_lock, d);
-            return ret;
+            return pid;
         }
         if (rt_proc_child_alive(parent, (int)pid) <= 0) {
             rt_spin_unlock(&proc_wait_lock, d);
@@ -1415,6 +1432,8 @@ static long sys_demo_string(long id, u64 uptr, u32 period)
     return 0;
 }
 
+static int syscall_fault_probe(void);
+
 static long sys_demo(u64 *frame)
 {
     long id = (long)FR(0);
@@ -1423,7 +1442,9 @@ static long sys_demo(u64 *frame)
     case RT_U_SECPROBE:
         if (!rt_cur->proc || !mmap_prot_ok(FR(2)))
             return -ES_EINVAL;
-        return rt_as_secprobe(rt_cur->proc, FR(1), (u32)FR(2));
+        if (rt_as_secprobe(rt_cur->proc, FR(1), (u32)FR(2)))
+            return -1;
+        return (FR(2) & ES_PROT_EXEC) ? syscall_fault_probe() : 0;
     case RT_U_SELFTEST:  k_selftest();   break;
     case RT_U_PS:         k_ps();         break;
     case RT_U_SPAWN:
@@ -1944,16 +1965,27 @@ static long sys_timer_create(u64 *frame)
     if (ev.notify != 4 || ev.signo == 0 || ev.signo >= RT_SIG_MAX)
         return -ES_EINVAL;
 
+    /* No slot is published until its ID has reached user space. */
     d = rt_spin_lock(&ptimer_slots_lock);
+select_slot:
+    if (p->state != RT_PROC_RUN) {
+        status = -ES_ESRCH;
+        goto out;
+    }
     pt = ptimer_free_slot();
     if (!pt) {
         status = -ES_ENOMEM;
         goto out;
     }
     id = (u64)(pt - ptimer_pool) + 1;
-    status = rt_copy_to_user((void *)FR(2), &id, sizeof(id));
-    if (status)
-        goto out;
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    if (copy_to_user_checked((void *)FR(2), &id, sizeof(id)))
+        return -ES_EFAULT;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    if (pt->owner || p->state != RT_PROC_RUN)
+        goto select_slot;
+    status = 0;
+    timer_generation[id - 1]++;
     pt->slot = (int)(id - 1);
     pt->interval_ns = 0;
     pt->overrun = 0;
@@ -1977,6 +2009,8 @@ static long sys_timer_delete(u64 *frame)
     if (pt) {
         rt_timer_stop(&pt->tm);
         pt->owner = NULL;
+        timer_generation[pt - ptimer_pool]++;
+        timer_retired[pt - ptimer_pool]++;
     }
     rt_spin_unlock(&ptimer_slots_lock, d);
     return pt ? 0 : -ES_EINVAL;
@@ -1986,26 +2020,40 @@ static long sys_timer_settime(u64 *frame)
 {
     struct rt_proc *p = rt_cur->proc;
     void *uold = (void *)FR(3);
-    u64 d = rt_spin_lock(&ptimer_slots_lock);
-    struct rt_ptimer *pt = p ? ptimer_find(p, FR(0)) : NULL;
-    u64 spec[4], old[4];
-    long status = -ES_EINVAL;
+    u64 id = FR(0), d, spec[4], old[4];
+    struct rt_ptimer *pt;
 
-    if (!pt)
-        goto out;
-    status = -ES_EFAULT;
+    if (!p || !id || id > 8)
+        return -ES_EINVAL;
     if (copy_from_user_checked(spec, (const void *)FR(2), sizeof(spec)))
-        goto out;
-    if (uold) {
+        return -ES_EFAULT;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    pt = ptimer_find(p, id);
+    if (!pt) {
+        rt_spin_unlock(&ptimer_slots_lock, d);
+        return -ES_EINVAL;
+    }
+    while (uold) {
+        u64 generation = timer_generation[id - 1];
+        u64 retired = timer_retired[id - 1];
+
         ptimer_snapshot(pt, old);
+        rt_spin_unlock(&ptimer_slots_lock, d);
         if (copy_to_user_checked(uold, old, sizeof(old)))
-            goto out;
+            return -ES_EFAULT;
+        d = rt_spin_lock(&ptimer_slots_lock);
+        if (generation == timer_generation[id - 1])
+            break;
+        /* Refresh the snapshot on rearm, never follow a recycled ID. */
+        if (retired != timer_retired[id - 1]) {
+            rt_spin_unlock(&ptimer_slots_lock, d);
+            return -ES_EINVAL;
+        }
     }
     ptimer_arm(pt, spec);
-    status = 0;
-out:
+    timer_generation[id - 1]++;
     rt_spin_unlock(&ptimer_slots_lock, d);
-    return status;
+    return 0;
 }
 
 static long sys_timer_gettime(u64 *frame)
@@ -2052,6 +2100,11 @@ static long sys_setitimer(u64 *frame)
         return -ES_EFAULT;
 
     d = rt_spin_lock(&ptimer_slots_lock);
+snapshot_again:
+    if (p->state != RT_PROC_RUN) {
+        status = -ES_ESRCH;
+        goto out;
+    }
     pt = itimer_find(p);
     if (uold)
         ptimer_snapshot(pt, old);
@@ -2062,9 +2115,15 @@ static long sys_setitimer(u64 *frame)
         goto out;
     }
     if (uold) {
-        status = copy_to_user_checked(uold, old, sizeof(old));
-        if (status)
-            goto out;
+        u64 generation = timer_generation[pt - ptimer_pool];
+
+        rt_spin_unlock(&ptimer_slots_lock, d);
+        if (copy_to_user_checked(uold, old, sizeof(old)))
+            return -ES_EFAULT;
+        d = rt_spin_lock(&ptimer_slots_lock);
+        if (generation != timer_generation[pt - ptimer_pool] ||
+            p->state != RT_PROC_RUN || (!pt->owner && itimer_find(p)))
+            goto snapshot_again;
     }
     if (!pt->owner) {
         pt->is_itimer = 1;
@@ -2076,6 +2135,7 @@ static long sys_setitimer(u64 *frame)
         pt->owner = p;
     }
     ptimer_arm(pt, spec);
+    timer_generation[pt - ptimer_pool]++;
 out:
     rt_spin_unlock(&ptimer_slots_lock, d);
     return status;
@@ -2092,6 +2152,40 @@ static long sys_getitimer(u64 *frame)
     ptimer_snapshot(itimer_find(p), spec);
     rt_spin_unlock(&ptimer_slots_lock, d);
     return copy_to_user_checked((void *)FR(1), spec, sizeof(spec));
+}
+
+/* Exercise handlers on a private frame after the probe verified user text
+ * is RX. No caller-supplied address is used for the negative tests. */
+static int syscall_fault_probe(void)
+{
+    extern char __user_start[];
+    u64 args[34] = {0};
+    u64 *frame = args;
+    u64 rx = (u64)__user_start;
+
+    FR(0) = 0;
+    if (sys_nanosleep(frame) != -ES_EFAULT ||
+        sys_name_open(frame) != -ES_EFAULT ||
+        sys_futex(frame) != -ES_EFAULT ||
+        sys_timer_create(frame) != -ES_EFAULT ||
+        sys_setitimer(frame) != -ES_EFAULT)
+        return -1;
+    FR(0) = 1;
+    if (sys_timer_settime(frame) != -ES_EFAULT)
+        return -1;
+    FR(0) = 0;
+    FR(1) = rx;
+    if (sys_clock_gettime(frame) != -ES_EFAULT ||
+        sys_clock_getres(frame) != -ES_EFAULT ||
+        sys_getcpu(frame) != -ES_EFAULT ||
+        sys_sigaltstack(frame) != -ES_EFAULT ||
+        sys_getitimer(frame) != -ES_EFAULT)
+        return -1;
+    FR(0) = rx;
+    if (sys_uname(frame) != -ES_EFAULT)
+        return -1;
+    rt_puts("secprobe: syscall EFAULT ok\n");
+    return 0;
 }
 
 static long sys_ppoll(u64 *frame)
