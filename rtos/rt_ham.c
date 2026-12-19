@@ -17,6 +17,83 @@ struct ham_ent {
 };
 static struct ham_ent ham_tab[HAM_MAX];
 static unsigned long ham_lk;
+static void ham_task(void *arg);
+static u32 worker;
+
+/* The governor runs one service at a time. Each arm replaces the entire
+ * condition table, including deadlines and the per-attempt event latch. */
+static struct {
+    struct ham_policy policy;
+    int pid;
+    u32 started, beat, retries, fired;
+} active;
+
+long k_ham_arm(const struct ham_policy *p, u32 retries, int pid)
+{
+    u64 d;
+
+    if (pid <= 0 || !p->name[0] || p->name[HAM_NAME - 1] ||
+        p->limit > 255 || retries > p->limit ||
+        p->heartbeat > 0x7fffffffu || p->timeout > 0x7fffffffu)
+        return -ES_EINVAL;
+    for (u32 i = 0; i < HAM_COUNT; i++)
+        if (p->action[i] > HAM_RESTART)
+            return -ES_EINVAL;
+    d = rt_spin_lock(&ham_lk);
+    active.policy = *p;
+    active.pid = pid;
+    active.started = active.beat = (u32)rt_ticks;
+    active.retries = retries;
+    active.fired = 0;
+    rt_spin_unlock(&ham_lk, d);
+    return 0;
+}
+
+long k_ham_event(int exited, long status)
+{
+    static const char *const events[] = { "missed", "timeout", "error", "exit" };
+    static const char *const actions[] = { "none", "log", "restart", "trip" };
+    u64 d = rt_spin_lock(&ham_lk);
+    struct ham_policy p = active.policy;
+    u32 now = (u32)rt_ticks, event, action;
+
+    if (!active.pid)
+        goto idle;
+    if (exited) {
+        event = status ? HAM_ERROR : HAM_EXIT;
+        active.pid = 0;
+    } else if (p.heartbeat && !(active.fired & (1u << HAM_MISSED)) &&
+               now - active.beat >= p.heartbeat) {
+        event = HAM_MISSED;
+    } else if (p.timeout && !(active.fired & (1u << HAM_TIMEOUT)) &&
+               now - active.started >= p.timeout) {
+        event = HAM_TIMEOUT;
+    } else {
+        goto idle;
+    }
+    active.fired |= 1u << event;
+    action = p.action[event];
+    if (action == HAM_RESTART && active.retries >= p.limit)
+        action = HAM_TRIP;
+    if (action == HAM_RESTART || action == HAM_TRIP)
+        active.pid = 0;
+    rt_spin_unlock(&ham_lk, d);
+    if (action) {
+        rt_puts("ham: ");
+        rt_puts(p.name);
+        rt_puts(" ");
+        rt_puts(events[event]);
+        rt_puts(" -> ");
+        rt_puts(actions[action]);
+        rt_puts("\n");
+        LOG_WRN("ham %s %s -> %s\n", p.name, events[event], actions[action]);
+    }
+    return action;
+
+idle:
+    rt_spin_unlock(&ham_lk, d);
+    return HAM_NONE;
+}
 
 static const char *ham_st(u8 s)
 {
@@ -47,10 +124,28 @@ long k_ham_add(const char *uname, u32 period)
     struct ham_ent *e;
     u64 d;
 
-    while (uname && uname[n] && n < sizeof(nm) - 1)
+    while (uname && n < sizeof(nm) && uname[n])
         n++;
-    if (!n || !period)
+    if (!n || n == sizeof(nm) || !period || period > 0x7fffffffu)
         return -22;
+    d = rt_spin_lock(&ham_lk);
+    if (worker == 1) {
+        rt_spin_unlock(&ham_lk, d);
+        return -ES_EAGAIN;
+    }
+    if (!worker) {
+        worker = 1;
+        rt_spin_unlock(&ham_lk, d);
+        rt_task_t *task = rt_task_create("hamsrv", ham_task, NULL, 9);
+
+        d = rt_spin_lock(&ham_lk);
+        worker = task ? 2 : 0;
+        if (!task) {
+            rt_spin_unlock(&ham_lk, d);
+            return -ES_EAGAIN;
+        }
+    }
+    rt_spin_unlock(&ham_lk, d);
     for (i = 0; i < n; i++)
         nm[i] = uname[i];
     nm[n] = '\0';
@@ -84,14 +179,28 @@ long k_ham_beat(const char *uname)
     struct ham_ent *e;
     u64 d;
 
-    while (uname && uname[n] && n < sizeof(nm) - 1)
+    while (uname && n < sizeof(nm) && uname[n])
         n++;
-    if (!n)
+    if (!n || n == sizeof(nm))
         return -22;
     for (i = 0; i < n; i++)
         nm[i] = uname[i];
     nm[n] = '\0';
     d = rt_spin_lock(&ham_lk);
+    if (rt_cur->proc && active.pid == rt_cur->proc->pid) {
+        for (i = 0; i < n && nm[i] == active.policy.name[i]; i++)
+            ;
+        if (i == n && !active.policy.name[i]) {
+            active.beat = (u32)rt_ticks;
+            active.fired &= ~(1u << HAM_MISSED);
+            rt_spin_unlock(&ham_lk, d);
+            return 0;
+        }
+    }
+    if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_HAM_ADMIN)) {
+        rt_spin_unlock(&ham_lk, d);
+        return -ES_EPERM;
+    }
     e = ham_find(nm, n);
     if (!e) {
         rt_spin_unlock(&ham_lk, d);
@@ -152,10 +261,4 @@ static void ham_task(void *arg)
         rt_spin_unlock(&ham_lk, d);
         rt_sleep_ticks(100);
     }
-}
-
-void rt_ham_boot(void)
-{
-    if (!rt_task_create("hamsrv", ham_task, NULL, 9))
-        rt_puts("srv: hamsrv spawn failed\n");
 }

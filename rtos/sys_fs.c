@@ -538,6 +538,8 @@ long sys_socket(u64 *frame)
     if (!rt_cur->proc)
         return -ES_EINVAL;
     if (FR(0) == 2) {
+        if (FR(1) == 3 && !(rt_cur->proc->caps & CAP_NET_RAW))
+            return -ES_EPERM;
         if (FR(1) != 2 || (FR(2) != 0 && FR(2) != 17))
             return -ES_EPROTONOSUPPORT;
         return rt_fd_socket(rt_cur->proc, 1);

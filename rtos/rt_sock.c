@@ -306,9 +306,12 @@ int rt_fd_socket(struct rt_proc *p, int udp)
 {
     struct rt_open_file *file;
     struct rt_fdreq req;
-    int fd = rt_fd_reserve(p, &file), status;
+    int fd, status;
     u64 d;
 
+    if (udp && (!p || !(p->caps & CAP_NET_UDP)))
+        return -ES_EPERM;
+    fd = rt_fd_reserve(p, &file);
     if (fd < 0)
         return fd;
     d = rt_daif_save();
@@ -332,6 +335,8 @@ int rt_fd_socket(struct rt_proc *p, int udp)
 long rt_fd_udp(struct rt_open_file *file, struct rt_fdreq *req,
                struct rt_udp_packet *reply)
 {
+    if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_NET_UDP))
+        return -ES_EPERM;
     if (!rt_fd_is_udp(file))
         return -ES_EBADF;
     req->ocb = file->ocb;

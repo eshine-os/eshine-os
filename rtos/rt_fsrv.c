@@ -1374,6 +1374,5 @@ void rt_srv_boot(rt_task_t *shell)
     rt_rng_boot();
     rt_procfs_boot();
     rt_slog_boot();
-    rt_ham_boot();
     rt_sock_boot();
 }
