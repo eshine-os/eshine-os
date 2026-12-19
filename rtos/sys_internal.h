@@ -52,6 +52,8 @@ long sys_ch_create(u64 *frame);
 long sys_ch_destroy(u64 *frame);
 long sys_clock_getres(u64 *frame);
 long sys_clock_gettime(u64 *frame);
+long sys_clock_nanosleep(u64 *frame);
+long sys_clock_settime(u64 *frame);
 long sys_clone(u64 *frame);
 long sys_close(u64 *frame);
 long sys_conn_detach(u64 *frame);

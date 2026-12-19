@@ -157,6 +157,9 @@ static void sig_wake_task_i(rt_task_t *t, int do_sched)
     } else if (t->wait_mask) {
         t->wait_mask = 0;
         rt_ready_push(t);
+    } else if (t->wait_src == RT_WSRC_HRTIMER) {
+        t->sig_intr = 1;
+        rt_ready_push(t);
     }
     rt_daif_load(d);
     if (do_sched && t->prio < rt_cur->prio)
