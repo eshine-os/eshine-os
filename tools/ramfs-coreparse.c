@@ -12,13 +12,14 @@
 /* Linux AArch64 register order. */
 struct gregset {
     unsigned long long regs[31];
-    unsigned long long sp, pc;
+    unsigned long long sp, pc, pstate;
 };
 
 struct prstatus {
     unsigned int si_signo, si_code, si_errno;
     unsigned short cursig;
     unsigned short pad0;
+    unsigned long long pending, held;
     unsigned int pid, ppid, pgrp, sid;
     unsigned long long utime[2], stime[2], cutime[2], cstime[2];
     struct gregset g;
@@ -50,9 +51,9 @@ static unsigned long long rd64(const unsigned char *p)
 
 int main(int argc, char **argv)
 {
-    unsigned char buf[4096];
+    static unsigned char buf[9216];
     unsigned long long total = 0;
-    unsigned int off, i;
+    unsigned int i;
     int fd;
 
     if (argc < 2) {
@@ -93,55 +94,77 @@ int main(int argc, char **argv)
         printf("coredump: not ET_CORE/EM_AARCH64\n");
         return 1;
     }
-    if (rd64(buf + 24) != 64 || rd16(buf + 54) != 56 || rd16(buf + 56) != 1) {
-        printf("coredump: bad phoff/phentsize/phnum\n");
-        return 1;
-    }
-    if (rd32(buf + 64) != 4 || rd64(buf + 64 + 8) != 64 + 56) {
-        printf("coredump: phdr[0] not PT_NOTE@120\n");
-        return 1;
-    }
+    unsigned int count = rd16(buf + 56);
+    const unsigned char *ph = buf + 64;
+    unsigned int pos = 176;
+    unsigned int threads = 0, aux = 0, ext = 0, ids[20];
+    struct eshine_ext ex = {0};
+    unsigned long long sp = 0;
 
-    {
-        unsigned int pos = 64 + 56;
-        unsigned int end = (unsigned int)total;
-        int seen_pr = 0, seen_ext = 0;
+    _Static_assert(sizeof(struct prstatus) == 392, "AArch64 prstatus");
+    if (total >= sizeof(buf) || total < pos || buf[6] != 1 ||
+        rd32(buf + 20) != 1 || rd64(buf + 24) || rd64(buf + 32) != 64 ||
+        rd16(buf + 52) != 64 || rd16(buf + 54) != 56 ||
+        (count != 1 && count != 2) || rd32(ph) != 4 || rd32(ph + 4) ||
+        rd64(ph + 8) != pos || rd64(ph + 16) || rd64(ph + 24) ||
+        rd64(ph + 32) > total - pos || rd64(ph + 40) || rd64(ph + 48) != 4)
+        goto bad;
+    unsigned int end = pos + rd64(ph + 32);
+    while (pos < end) {
+        const unsigned char *n = buf + pos;
         struct prstatus pr;
-        struct eshine_ext ex;
 
-        while (pos + 12 <= end) {
-            unsigned int namesz = rd32(buf + pos);
-            unsigned int descsz = rd32(buf + pos + 4);
-            unsigned int ntype = rd32(buf + pos + 8);
-            unsigned int dpos = pos + 12 + ((namesz + 3u) & ~3u);
-
-            if (namesz == 5 && ntype == NT_PRSTATUS && descsz == sizeof(pr) &&
-                !seen_pr && dpos + sizeof(pr) <= end) {
-                memcpy(&pr, buf + dpos, sizeof(pr));
-                seen_pr = 1;
-            } else if (ntype == NT_ESHINE && descsz == sizeof(ex) &&
-                       !seen_ext && dpos + sizeof(ex) <= end) {
-                memcpy(&ex, buf + dpos, sizeof(ex));
-                seen_ext = 1;
-            }
-            pos = dpos + ((descsz + 3u) & ~3u);
+        if (end - pos < 20 || rd32(n) != 5 || memcmp(n + 12, "CORE", 5))
+            goto bad;
+        unsigned int size = rd32(n + 4), type = rd32(n + 8);
+        pos += 20;
+        if (size > end - pos)
+            goto bad;
+        if (type == NT_PRSTATUS && size == sizeof(pr) && threads < 20) {
+            memcpy(&pr, buf + pos, sizeof(pr));
+            for (i = 0; i < threads; i++)
+                if (ids[i] == pr.pid)
+                    goto bad;
+            if (!pr.pid)
+                goto bad;
+            if (!threads)
+                sp = pr.g.sp;
+            ids[threads++] = pr.pid;
+            printf("coredump: pid=%u cursig=%u pc=0x%llx sp=0x%llx\n",
+                   pr.pid, (unsigned)pr.cursig, pr.g.pc, pr.g.sp);
+        } else if (type == 6 && size == 32 && !aux &&
+                   rd64(buf + pos) == 6 && rd64(buf + pos + 8) == 4096 &&
+                   !rd64(buf + pos + 16) && !rd64(buf + pos + 24)) {
+            aux = 1;
+        } else if (type == NT_ESHINE && size == sizeof(ex) && !ext) {
+            memcpy(&ex, buf + pos, sizeof(ex));
+            ext = 1;
+        } else {
+            goto bad;
         }
-        if (!seen_pr) {
-            printf("coredump: no NT_PRSTATUS note\n");
-            return 1;
-        }
-        printf("coredump: pid=%d cursig=%d pc=0x%llx sp=0x%llx\n",
-               (int)pr.pid, (int)pr.cursig, pr.g.pc, pr.g.sp);
-        if (!seen_ext) {
-            printf("coredump: no NT_ESHINE note (ok, optional)\n");
-            return 0;
-        }
-        printf("coredump: esr=0x%llx elr=0x%llx far=0x%llx tick=%u\n",
-               ex.esr, ex.elr, ex.far, ex.tick);
-        printf("coredump: frames=%u", ex.nframes > 4 ? 4 : ex.nframes);
-        for (i = 0; i < ex.nframes && i < 4; i++)
-            printf(" 0x%llx", ex.frame_pc[i]);
-        printf("\n");
+        pos += size;
     }
+    if (!threads || !aux || !ext || ex.nframes > 4)
+        goto bad;
+    if (count == 2) {
+        ph += 56;
+        if (rd32(ph) != 1 || rd32(ph + 4) != 4 || rd64(ph + 8) != end ||
+            rd64(ph + 16) != sp || rd64(ph + 24) || total == end ||
+            rd64(ph + 32) != total - end || rd64(ph + 40) != total - end ||
+            rd64(ph + 48) != 1 || total - end > 4096 - (sp & 4095))
+            goto bad;
+    } else if (total != end) {
+        goto bad;
+    }
+    printf("coredump: threads=%u auxv=4096 loads=%u\n", threads, count - 1);
+    printf("coredump: esr=0x%llx elr=0x%llx far=0x%llx tick=%u\n",
+           ex.esr, ex.elr, ex.far, ex.tick);
+    printf("coredump: frames=%u", ex.nframes);
+    for (i = 0; i < ex.nframes; i++)
+        printf(" 0x%llx", ex.frame_pc[i]);
+    printf("\n");
     return 0;
+bad:
+    puts("coredump: invalid ELF64 core");
+    return 1;
 }

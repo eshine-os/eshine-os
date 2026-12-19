@@ -30,6 +30,27 @@ void log_emit_panic_char(char c)
 
 static unsigned long log_ring_lk;
 
+/* Keep one extra KiB so a panic interrupting a writer can use the last
+ * committed tail without reacquiring the log lock. */
+static char tail_ring[2048];
+static u64 tail_head;
+
+u32 rt_log_tail(char *out)
+{
+    u64 head = __atomic_load_n(&tail_head, __ATOMIC_ACQUIRE);
+    u32 n = head < 1024 ? (u32)head : 1024;
+
+    for (u32 i = 0; i < n; i++)
+        out[i] = __atomic_load_n(&tail_ring[(head - n + i) % 2048],
+                                 __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&tail_head, __ATOMIC_RELAXED) - head > 1024) {
+        fd_zero(out, n);
+        return 0;
+    }
+    return n;
+}
+
 void log_ring_store(const char *buf, unsigned int len, unsigned int level,
                     const char *mod, unsigned long long ts_us)
 {
@@ -37,6 +58,10 @@ void log_ring_store(const char *buf, unsigned int len, unsigned int level,
 
     (void)level; (void)mod; (void)ts_us;
     eshine_log_ring_raw(buf, len);
+    u64 head = __atomic_load_n(&tail_head, __ATOMIC_RELAXED);
+    for (u32 i = 0; i < len; i++)
+        __atomic_store_n(&tail_ring[(head + i) % 2048], buf[i], __ATOMIC_RELAXED);
+    __atomic_store_n(&tail_head, head + len, __ATOMIC_RELEASE);
     rt_spin_unlock(&log_ring_lk, d);
 }
 

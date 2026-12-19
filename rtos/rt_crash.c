@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-#include "rtos.h"
+#include "sys_internal.h"
 
 #define RT_CRASH_MAX    2u
 #define RT_CRASH_UWALK  4u
@@ -17,7 +17,7 @@ static int cr_in_user_window(u64 va)
 }
 
 struct rt_crash {
-    u32 used;
+    u32 used, dumped;
     u32 tick;
     int pid;
     char name[12];
@@ -31,7 +31,30 @@ struct rt_crash {
 static struct rt_crash crash_ring[RT_CRASH_MAX];
 static u32 crash_next;
 
-static void crash_core_dump(struct rt_crash *c, u64 *frame);
+static unsigned long crash_lock;
+
+/* Non-waiting trylock: retry only spurious LL/SC stxr failures, never wait on a held lock. */
+static int try_claim(unsigned long *lock)
+{
+    unsigned long old, failed;
+
+    do {
+        __asm__ volatile("ldaxr %0, [%2]\n"
+                         "cbnz %0, 1f\n"
+                         "stxr %w1, %3, [%2]\n"
+                         "b 2f\n"
+                         "1: clrex\n"
+                         "mov %w1, #0\n"
+                         "2:"
+                         : "=&r"(old), "=&r"(failed)
+                         : "r"(lock), "r"(1UL) : "memory");
+        if (old)
+            return 0;
+    } while (failed);
+    return 1;
+}
+
+static int crash_core_dump(const struct rt_crash *c, const u64 *frame);
 
 static void crash_user_walk(struct rt_proc *p, u64 *frame,
                             struct rt_crash *c)
@@ -39,11 +62,14 @@ static void crash_user_walk(struct rt_proc *p, u64 *frame,
     u64 fp = frame[3 + 29];
     u32 n = 0;
 
-    while (n < RT_CRASH_UWALK && cr_in_user_window(fp) &&
+    while (n < RT_CRASH_UWALK && cr_in_user_window(fp) && !(fp & 7) &&
            rt_as_user_mapped(p, fp) && rt_as_user_mapped(p, fp + 8)) {
-        u64 ret = *(u64 *)(void *)(fp + 8);
-        u64 nxt = *(u64 *)(void *)fp;
+        u64 pair[2], ret, nxt;
 
+        if (sys_copy_from_user_checked(pair, (void *)fp, sizeof(pair)))
+            break;
+        nxt = pair[0];
+        ret = pair[1];
         if (!cr_in_user_window(ret))
             break;
         c->pc[n++] = ret;
@@ -57,13 +83,25 @@ static void crash_user_walk(struct rt_proc *p, u64 *frame,
 void rt_crash_record(struct rt_proc *p, u64 *frame,
                      u64 esr, u64 elr, u64 far, u32 code)
 {
-    struct rt_crash *c = &crash_ring[crash_next % RT_CRASH_MAX];
+    u64 d = rt_daif_save();
+    struct rt_crash *c;
     u32 i;
 
-    crash_next++;
+    if (!try_claim(&crash_lock)) {
+        rt_daif_load(d);
+        return;
+    }
+    c = &crash_ring[crash_next % RT_CRASH_MAX];
+    fd_zero(c, sizeof(*c));
+
+    __atomic_store_n(&crash_next, crash_next + 1, __ATOMIC_RELEASE);
+    if (!p || (p->caps & CAP_USER) != CAP_USER || (u32)p->pid - 1 >= RT_PROC_MAX) {
+        rt_spin_unlock(&crash_lock, d);
+        return;
+    }
     c->used = 1;
     c->tick = (u32)rt_ticks;
-    c->pid = p ? p->pid : -1;
+    c->pid = p->pid;
     c->esr = esr;
     c->elr = elr;
     c->far = far;
@@ -73,25 +111,37 @@ void rt_crash_record(struct rt_proc *p, u64 *frame,
     for (i = 1; i < 6; i++)
         c->x[i] = frame[3 + i];
     c->x[6] = frame[3 + 29];
-    for (i = 0; i < 12 && rt_cur->name[i]; i++)
+    for (i = 0; i + 1 < sizeof(c->name) && rt_cur->name[i]; i++)
         c->name[i] = rt_cur->name[i];
     c->name[i] = '\0';
     c->nframes = 0;
     crash_user_walk(p, frame, c);
-    crash_core_dump(c, frame);
+    c->dumped = crash_core_dump(c, frame);
+    rt_spin_unlock(&crash_lock, d);
 }
 
 void rt_crash_show(void)
 {
     u32 i, j;
 
-    rt_puts_u64("crash: ", crash_next, " record(s), ring ");
+    struct rt_crash copy[RT_CRASH_MAX];
+    u64 d = rt_spin_lock(&crash_lock);
+    u32 count = crash_next;
+
+    for (i = 0; i < RT_CRASH_MAX; i++)
+        copy[i] = crash_ring[(count + RT_CRASH_MAX - 1 - i) % RT_CRASH_MAX];
+    rt_spin_unlock(&crash_lock, d);
+    rt_puts_u64("crash: ", count, " record(s), ring ");
     rt_puts_u64("", (u64)RT_CRASH_MAX, "\n");
     for (i = 0; i < RT_CRASH_MAX; i++) {
-        struct rt_crash *c = &crash_ring[i];
+        struct rt_crash *c = &copy[i];
 
         if (!c->used)
             continue;
+        if (c->dumped)
+            rt_puts_u64("crash: core dumped /var/core/core.", c->pid, "\n");
+        else
+            rt_puts("crash: core unavailable\n");
         rt_puts_u64("crash[", i, "]: pid ");
         rt_puts_u64("", (u64)(u32)c->pid, " ");
         rt_puts(c->name);
@@ -117,7 +167,7 @@ void rt_crash_show(void)
 
 u32 rt_crash_count(void)
 {
-    return crash_next;
+    return __atomic_load_n(&crash_next, __ATOMIC_ACQUIRE);
 }
 
 #define CE_NT_PRSTATUS  1u
@@ -127,7 +177,7 @@ u32 rt_crash_count(void)
 struct ce_gregset {
     u64 regs[31];
     u64 sp;
-    u64 pc;
+    u64 pc, pstate;
 };
 
 /* Match the AArch64 NT_PRSTATUS layout even for fields we leave zero. */
@@ -135,6 +185,7 @@ struct ce_prstatus {
     u32 si_signo, si_code, si_errno;
     u16 cursig;
     u16 pad0;
+    u64 pending, held;
     u32 pid, ppid, pgrp, sid;
     u64 utime[2], stime[2], cutime[2], cstime[2];
     struct ce_gregset g;
@@ -151,108 +202,241 @@ struct ce_ext {
     u64 frame_pc[RT_CRASH_UWALK];
 };
 
-#define CE_EHDR_SZ   64u
-#define CE_PHDR_SZ   56u
-#define CE_HDR_SZ    (CE_EHDR_SZ + CE_PHDR_SZ)
-#define CE_NOTE0_HDR (CE_HDR_SZ + 12u + 8u)
-#define CE_NOTE1_OFF (CE_NOTE0_HDR + sizeof(struct ce_prstatus))
-#define CE_TOTAL     (CE_NOTE1_OFF + 12u + 8u + sizeof(struct ce_ext))
+_Static_assert(sizeof(struct ce_prstatus) == 392, "AArch64 prstatus");
 
-static const u8 *crash_core_serialize(const struct rt_crash *c, u64 *frame,
-                                      u64 sp, u32 *len)
+struct ce_phdr {
+    u32 type, flags;
+    u64 off, va, pa, filesz, memsz, align;
+};
+
+struct ce_header {
+    u8 ident[16];
+    u16 type, machine;
+    u32 version;
+    u64 entry, phoff, shoff;
+    u32 flags;
+    u16 ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+    struct ce_phdr ph[2];
+};
+
+_Static_assert(__builtin_offsetof(struct ce_header, ph) == 64, "ELF64 header");
+_Static_assert(sizeof(struct ce_phdr) == 56, "ELF64 phdr");
+
+struct ce_slot {
+    unsigned long lock;
+    u32 len;
+    u8 data[RT_CORE_BYTES] __attribute__((aligned(8)));
+};
+
+static struct ce_slot cores[RT_PROC_MAX];
+static struct ce_prstatus snapshots[RT_POOL_MAX];
+static unsigned long snapshot_lock;
+
+_Static_assert(sizeof(struct ce_header) + RT_POOL_MAX * (20 + sizeof(struct ce_prstatus)) +
+               20 + 32 + 20 + sizeof(struct ce_ext) + 128 <= RT_CORE_BYTES,
+               "core slot too small");
+
+static void fill_status(struct ce_prstatus *pr, rt_task_t *t, const u64 *f)
 {
-    static u8 buf[CE_TOTAL];
-    struct ce_prstatus *pr;
-    struct ce_ext *ex;
-    u32 i;
-
-    fd_zero(buf, sizeof(buf));
-
-    /* Emit a little-endian AArch64 ELF core header. */
-    buf[0] = 0x7f; buf[1] = 'E'; buf[2] = 'L'; buf[3] = 'F';
-    buf[4] = 2;
-    buf[5] = 1;
-    buf[6] = 1;
-    buf[7] = 0;
-    *(u16 *)(void *)(buf + 16) = 4;
-    *(u16 *)(void *)(buf + 18) = 183;
-    *(u32 *)(void *)(buf + 20) = 1;
-    *(u64 *)(void *)(buf + 24) = CE_EHDR_SZ;
-    *(u32 *)(void *)(buf + 52) = CE_EHDR_SZ;
-    *(u16 *)(void *)(buf + 54) = CE_PHDR_SZ;
-    *(u16 *)(void *)(buf + 56) = 1;
-
-    *(u32 *)(void *)(buf + CE_EHDR_SZ) = 4;
-    *(u64 *)(void *)(buf + CE_EHDR_SZ + 8) = CE_HDR_SZ;
-    *(u64 *)(void *)(buf + CE_EHDR_SZ + 32) =
-        (u64)(CE_TOTAL - CE_HDR_SZ);
-    *(u64 *)(void *)(buf + CE_EHDR_SZ + 48) = 4;
-
-    /* NT_PRSTATUS carries the saved register set. */
-    *(u32 *)(void *)(buf + CE_HDR_SZ) = 5;
-    *(u32 *)(void *)(buf + CE_HDR_SZ + 4) =
-        (u32)sizeof(struct ce_prstatus);
-    *(u32 *)(void *)(buf + CE_HDR_SZ + 8) = CE_NT_PRSTATUS;
-    buf[CE_HDR_SZ + 12] = 'C'; buf[CE_HDR_SZ + 13] = 'O';
-    buf[CE_HDR_SZ + 14] = 'R'; buf[CE_HDR_SZ + 15] = 'E';
-    pr = (struct ce_prstatus *)(void *)(buf + CE_NOTE0_HDR);
-    pr->si_signo = c->code & 127u;
-    pr->cursig = (u16)(c->code & 127u);
-    pr->pid = (u32)(u32)c->pid;
-    for (i = 0; i < 31; i++)
-        pr->g.regs[i] = i ? frame[3 + i] : frame[2];
-    pr->g.sp = sp;
-    pr->g.pc = c->elr;
-
-    *(u32 *)(void *)(buf + CE_NOTE1_OFF) = 5;
-    *(u32 *)(void *)(buf + CE_NOTE1_OFF + 4) =
-        (u32)sizeof(struct ce_ext);
-    *(u32 *)(void *)(buf + CE_NOTE1_OFF + 8) = CE_NT_ESHINE;
-    buf[CE_NOTE1_OFF + 12] = 'C'; buf[CE_NOTE1_OFF + 13] = 'O';
-    buf[CE_NOTE1_OFF + 14] = 'R'; buf[CE_NOTE1_OFF + 15] = 'E';
-    ex = (struct ce_ext *)(void *)(buf + CE_NOTE1_OFF + 12 + 8);
-    ex->code = c->code;
-    ex->tick = c->tick;
-    ex->esr = c->esr;
-    ex->elr = c->elr;
-    ex->far = c->far;
-    ex->nframes = c->nframes;
-    for (i = 0; i < RT_CRASH_UWALK; i++)
-        ex->frame_pc[i] = c->pc[i];
-
-    if (len)
-        *len = CE_TOTAL;
-    return buf;
+    fd_zero(pr, sizeof(*pr));
+    pr->pid = t->tid;
+    pr->ppid = t->proc->parent;
+    pr->pgrp = t->proc->pgid;
+    pr->sid = t->proc->sid;
+    for (u32 i = 0; i < 31; i++)
+        pr->g.regs[i] = i ? f[3 + i] : f[2];
+    pr->g.sp = t->usp;
+    pr->g.pc = f[0];
+    pr->g.pstate = f[1];
 }
 
-static void crash_core_dump(struct rt_crash *c, u64 *frame)
+/* Only the owner or the creator of an unpublished task supplies a frame. */
+static struct rt_proc *owners[RT_POOL_MAX];
+
+void rt_crash_snapshot(rt_task_t *t, const u64 *frame)
 {
-    char path[22];
-    u32 n = 0;
-    u32 pid = (u32)c->pid;
-    char digits[12];
-    u32 d = 0;
-    const u8 *core;
-    u32 len = 0;
+    int i = rt_task_slot(t);
+    u64 d;
 
-    do {
-        digits[d++] = (char)('0' + (pid % 10u));
-        pid /= 10u;
-    } while (pid);
-    path[n++] = '/'; path[n++] = 'v'; path[n++] = 'a'; path[n++] = 'r';
-    path[n++] = '/';
-    path[n++] = 'c'; path[n++] = 'o'; path[n++] = 'r'; path[n++] = 'e';
-    path[n++] = '/';
-    path[n++] = 'c'; path[n++] = 'o'; path[n++] = 'r'; path[n++] = 'e';
-    path[n++] = '.';
-    while (d)
-        path[n++] = digits[--d];
-    path[n] = '\0';
+    if (i < 0)
+        return;
+    d = rt_spin_lock(&snapshot_lock);
+    if (frame && t->proc && (t->proc->caps & CAP_USER) == CAP_USER) {
+        fill_status(&snapshots[i], t, frame);
+        owners[i] = t->proc;
+    } else {
+        owners[i] = NULL;
+        fd_zero(&snapshots[i], sizeof(snapshots[i]));
+    }
+    rt_spin_unlock(&snapshot_lock, d);
+}
 
-    core = crash_core_serialize(c, frame, rt_cur->usp, &len);
-    if (rt_ramfs_core_store(path, core, len) == 0) {
-        rt_puts("crash: core dumped ");
-        rt_puts(path);
-        rt_puts("\n");
+/* Descriptors have four-byte alignment, including the first register set. */
+static u32 note(u8 *dst, u32 type, const void *src, u32 size)
+{
+    u32 *n = (u32 *)(void *)dst;
+
+    n[0] = 5;
+    n[1] = size;
+    n[2] = type;
+    for (u32 i = 0; i < 8; i++)
+        dst[12 + i] = i < 4 ? "CORE"[i] : 0;
+    for (u32 i = 0; i < size; i++)
+        dst[20 + i] = ((const u8 *)src)[i];
+    return 20 + size;
+}
+
+static int crash_core_dump(const struct rt_crash *c, const u64 *frame)
+{
+    struct ce_slot *slot = &cores[c->pid - 1];
+    u8 *buf = slot->data;
+    struct ce_header *h = (void *)buf;
+    struct ce_prstatus pr;
+    struct ce_ext ex = { .code = c->code, .tick = c->tick, .esr = c->esr,
+                         .elr = c->elr, .far = c->far, .nframes = c->nframes };
+    const u64 aux[] = { 6, 4096, 0, 0 }; /* AT_PAGESZ, AT_NULL */
+    u32 pos = sizeof(*h);
+    u64 d = rt_daif_save();
+
+    if (!try_claim(&slot->lock)) {
+        rt_daif_load(d);
+        return 0;
+    }
+    slot->len = 0;
+    *h = (struct ce_header){
+        .ident = { 0x7f, 'E', 'L', 'F', 2, 1, 1 },
+        .type = 4, .machine = 183, .version = 1,
+        .phoff = 64, .ehsize = 64, .phentsize = sizeof(h->ph[0]), .phnum = 1
+    };
+    fill_status(&pr, rt_cur, frame);
+    pr.si_signo = pr.cursig = c->code & 127u;
+    pos += note(buf + pos, CE_NT_PRSTATUS, &pr, sizeof(pr));
+    if (!try_claim(&snapshot_lock)) {
+        rt_spin_unlock(&slot->lock, d);
+        return 0;
+    }
+    for (u32 i = 0; i < RT_POOL_MAX; i++)
+        if (owners[i] == rt_cur->proc && snapshots[i].pid != pr.pid)
+            pos += note(buf + pos, CE_NT_PRSTATUS, &snapshots[i], sizeof(pr));
+    rt_spin_unlock(&snapshot_lock, d);
+    pos += note(buf + pos, 6, aux, sizeof(aux));
+    for (u32 i = 0; i < c->nframes; i++)
+        ex.frame_pc[i] = c->pc[i];
+    pos += note(buf + pos, CE_NT_ESHINE, &ex, sizeof(ex));
+    h->ph[0] = (struct ce_phdr){ .type = 4, .off = sizeof(*h),
+                                .filesz = pos - sizeof(*h), .align = 4 };
+    /* Include only the readable part of the faulting user stack page. */
+    u64 sp = pr.g.sp;
+    u32 n = 4096 - (sp & 4095);
+
+    if (n > 128)
+        n = 128;
+    if (cr_in_user_window(sp) && rt_as_user_mapped(rt_cur->proc, sp) &&
+        !sys_copy_from_user_checked(buf + pos, (void *)sp, n)) {
+        h->phnum++;
+        h->ph[1] = (struct ce_phdr){ 1, 4, pos, sp, 0, n, n, 1 };
+        pos += n;
+    }
+    slot->len = pos;
+    rt_spin_unlock(&slot->lock, d);
+    return 1;
+}
+
+/* Only the RAMFS service consumes completed images. */
+u32 rt_core_take(u32 pid, u8 *dst)
+{
+    struct ce_slot *slot = &cores[pid - 1];
+    u64 d = rt_spin_lock(&slot->lock);
+    u32 n = slot->len;
+
+    for (u32 i = 0; i < n; i++)
+        dst[i] = slot->data[i];
+    slot->len = 0;
+    rt_spin_unlock(&slot->lock, d);
+    return n;
+}
+
+#define KD_MAGIC 0x504d444bu
+struct panic_summary {
+    u32 magic, version, cpu, task, len;
+    char name[12];
+    u64 tick, daif, current_el, pc, sp;
+    u64 gpr[31];
+    char tail[1024];
+    u32 crc;
+};
+
+extern struct panic_summary __kdump;
+_Static_assert(sizeof(__kdump) <= 4096, "panic page overflow");
+
+static u32 summary_crc(const struct panic_summary *s)
+{
+    const u8 *p = (const u8 *)s;
+    u32 crc = ~0u;
+
+    for (u32 i = sizeof(s->magic); i < __builtin_offsetof(struct panic_summary, crc); i++) {
+        crc ^= p[i];
+        for (u32 j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ (0xedb88320u & -(crc & 1u));
+    }
+    return ~crc;
+}
+
+int rt_kdump_save(void)
+{
+    static unsigned long owner;
+    struct panic_summary *s = &__kdump;
+    rt_task_t *t = rt_cur;
+
+    rt_panic_eoi();
+    if (!try_claim(&owner))
+        return 0;
+    __atomic_store_n(&s->magic, 0, __ATOMIC_SEQ_CST);
+    fd_zero(s, sizeof(*s));
+    s->version = 1;
+    s->cpu = rt_cpu_id();
+    s->task = t ? (u32)rt_task_slot(t) : ~0u;
+    if (s->task < RT_POOL_MAX && !t->el0)
+        for (u32 i = 0; i + 1 < sizeof(s->name) && t->name[i]; i++)
+            s->name[i] = t->name[i];
+    s->tick = rt_ticks;
+    /* Only EL1 control state. Never retain a user return frame or GPRs. */
+    __asm__ volatile("mrs %0, daif" : "=r"(s->daif));
+    __asm__ volatile("mrs %0, CurrentEL" : "=r"(s->current_el));
+    s->pc = (u64)__builtin_return_address(0);
+    s->sp = (u64)rt_cur_sp();
+    s->len = rt_log_tail(s->tail);
+    s->crc = summary_crc(s);
+    __atomic_store_n(&s->magic, KD_MAGIC, __ATOMIC_RELEASE);
+    __asm__ volatile("dsb sy" ::: "memory");
+    rt_kdump_show(false);
+    return 1;
+}
+
+void rt_kdump_show(bool logs)
+{
+    const struct panic_summary *s = &__kdump;
+
+    if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != KD_MAGIC ||
+        s->version != 1 || s->len > sizeof(s->tail) || s->crc != summary_crc(s)) {
+        rt_puts_hex("kdump: unavailable ", 0, "\n");
+        return;
+    }
+    rt_puts_hex("kdump: magic=0x", s->magic, " crc32=ok\n");
+    rt_puts_hex("kdump: task=0x", s->task, "");
+    rt_puts_hex(" cpu=0x", s->cpu, "");
+    rt_puts_hex(" el=0x", s->current_el, "");
+    rt_puts_hex(" pc=0x", s->pc, "");
+    rt_puts_hex(" tail=0x", s->len, "\n");
+    rt_puts_hex("kdump: crc32=0x", s->crc, "\n");
+    if (logs) {
+        rt_puts_hex("kdump: tick=0x", s->tick, "");
+        rt_puts_hex(" daif=0x", s->daif, "");
+        rt_puts_hex(" sp=0x", s->sp, "\n");
+        rt_puts("kdump: task name=");
+        rt_puts(s->name[0] && !s->name[11] ? s->name : "?");
+        rt_puts("\nkdump: log tail\n");
+        rt_puts_n(s->tail, s->len);
+        rt_puts("\nkdump: end\n");
     }
 }

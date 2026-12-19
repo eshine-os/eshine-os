@@ -181,6 +181,7 @@ void rt_syscall_init(void)
 
 void rt_syscall_dispatch(u64 *frame)
 {
+    rt_crash_snapshot(rt_cur, frame);
     u64 nr = FR(8);
     long r = (nr < ES_NR_MAX) ? (long)table[nr](frame)
                               : -(long)ES_ENOSYS;
@@ -198,9 +199,9 @@ void rt_syscall_dispatch(u64 *frame)
         int term = rt_sig_deliver(frame);
 
         if (term) {
-            frame[2] = (u64)(long)term;
             rt_crash_record(rt_cur->proc, frame, 0, 0, 0,
                             (u32)term);
+            frame[2] = (u64)(long)term;
             sys_exit(frame);
             __builtin_unreachable();
         }

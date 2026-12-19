@@ -196,6 +196,8 @@ void rt_task_exit(void)
     rt_task_t *next;
     u64 d = rt_daif_save();
 
+    if (rt_cur->el0)
+        rt_crash_snapshot(rt_cur, NULL);
     rt_rdy_leave(rt_cur, RT_DEAD);
     /* Drop FP ownership on all CPUs before another task can reuse this slot. */
     rt_fp_drop_task(rt_cur);
@@ -314,7 +316,6 @@ void rt_task_wake_sleepers(void)
     }
 }
 
-static int panic_done;
 
 static void panic_park(void) __attribute__((noreturn));
 static void panic_park(void)
@@ -327,9 +328,8 @@ static void panic_park(void)
 
 void rt_panic(const char *why, unsigned int slot)
 {
-    if (!panic_done) {
-        panic_done = 1;
-        __asm__ volatile("msr daifset, #0xf");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    if (rt_kdump_save()) {
         puts_uart("rtos panic: ");
         puts_uart(why);
         puts_uart("\ntask: ");
@@ -346,9 +346,8 @@ void rt_panic(const char *why, unsigned int slot)
 
 static void rt_stack_poison(unsigned int i, rt_task_t *t, u64 lo, u64 hi)
 {
-    if (!panic_done) {
-        panic_done = 1;
-        __asm__ volatile("msr daifset, #0xf");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    if (rt_kdump_save()) {
         puts_uart("rtos panic: stack poison (station 68 guard)\n");
         puts_uart("task: ");
         puts_uart(t->name);
@@ -369,9 +368,8 @@ static void rt_stack_poison(unsigned int i, rt_task_t *t, u64 lo, u64 hi)
 static void rt_queue_poison(int c, int p, unsigned long v1,
                             unsigned long v2)
 {
-    if (!panic_done) {
-        panic_done = 1;
-        __asm__ volatile("msr daifset, #0xf");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    if (rt_kdump_save()) {
         puts_uart("rtos panic: queue poison (station 68 guard)\n");
         rt_puts_hex("cpu ", (u64)c, "");
         rt_puts_hex(" prio ", (u64)p, "");
@@ -390,9 +388,8 @@ void rt_bookkeep_violation(rt_task_t *old, u64 poison_sp, u64 ksp, u64 site,
                            u64 elr, u64 spsr, u64 next, u64 sp_el1,
                            u64 sp_el0, u64 spsel)
 {
-    if (!panic_done) {
-        panic_done = 1;
-        __asm__ volatile("msr daifset, #0xf");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    if (rt_kdump_save()) {
         puts_uart("rtos panic: bookkeep violation (station 68C guard)\n");
         puts_uart("old: ");
         puts_uart(old->name);
@@ -537,9 +534,8 @@ void rt_panic_fault(const char *why)
 {
     u64 esr, elr, far;
 
-    if (!panic_done) {
-        panic_done = 1;
-        __asm__ volatile("msr daifset, #0xf");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    if (rt_kdump_save()) {
         __asm__ volatile("mrs %0, esr_el1" : "=r"(esr));
         __asm__ volatile("mrs %0, elr_el1" : "=r"(elr));
         __asm__ volatile("mrs %0, far_el1" : "=r"(far));
