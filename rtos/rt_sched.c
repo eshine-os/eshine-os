@@ -55,7 +55,9 @@ void rt_ipi(u32 cpu)
     u64 val = 1ULL << cpu;
 
     if (cpu != rt_cpu_id())
-        __asm__ volatile("msr icc_sgi1r_el1, %0" :: "r"(val) : "memory");
+        __asm__ volatile("dsb ishst\n\t"
+                         "msr icc_sgi1r_el1, %0\n\t"
+                         "isb" :: "r"(val) : "memory");
 }
 
 void rt_resched_ipi(void)
@@ -405,13 +407,29 @@ u64 rt_x30_probe[3];
 u64 rt_resume_ring[64][4];
 u32 rt_resume_ring_idx;
 u32 ghost_ring_idx;
+static unsigned long ghost_lk;
+
+static bool slice_preempt_locked(rt_task_t *t, u32 c)
+{
+    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 prio = __atomic_load_n(&t->prio, __ATOMIC_RELAXED);
+    bool preempt = false;
+
+    if (t->cpu == c && t->state == RT_RUN && rdy_head[c][prio]) {
+        unlink_locked(t);
+        enqueue_locked(t, 1);
+        preempt = true;
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
+    return preempt;
+}
 
 void rt_tick_bookkeep(void)
 {
     rt_task_t *t;
     u32 c = rt_cpu_id();
     {
-        u64 sel, el1, tp;
+        u64 sel, el1, tp, gd;
         u32 slot;
 
         __asm__ volatile("mrs %0, spsel" : "=r"(sel));
@@ -419,11 +437,13 @@ void rt_tick_bookkeep(void)
         __asm__ volatile("mov %0, sp" : "=r"(el1));
         __asm__ volatile("msr spsel, %0" :: "r"(sel));
         __asm__ volatile("mrs %0, tpidr_el1" : "=r"(tp));
+        gd = rt_spin_lock(&ghost_lk);
         slot = ghost_ring_idx++ & 15u;
         ghost_ring[slot][0] = el1;
         ghost_ring[slot][1] = sel;
         ghost_ring[slot][2] = tp;
         ghost_ring[slot][3] = rt_ticks;
+        rt_spin_unlock(&ghost_lk, gd);
     }
 
     need_switch[c] = 0;
@@ -464,10 +484,8 @@ void rt_tick_bookkeep(void)
         t->slice_left--;
         if (t->slice_left == 0) {
             t->slice_left = RT_SLICE;
-            if (rdy_head[c][t->prio]) {
-                rt_preempt_requeue(t);
+            if (slice_preempt_locked(t, c))
                 need_switch[c] = 1;
-            }
         }
     }
     if (rt_higher_ready_than(t))

@@ -390,8 +390,8 @@ static long sys_fork(u64 *frame)
     cp->parent = pp->pid;
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
-    ct = rt_task_create_el0("child", NULL, NULL, rt_cur->prio + 1,
-                            (void *)rt_cur->usp);
+    ct = rt_task_prepare_el0("child", NULL, NULL, rt_cur->prio + 1,
+                             (void *)rt_cur->usp);
     if (!ct) {
         rt_fd_close_all(cp);
         rt_proc_reap(cp);
@@ -405,12 +405,14 @@ static long sys_fork(u64 *frame)
             dst[i] = frame[i];
         dst[2] = RT_FORK_MAGIC;
     }
+    rt_fp_fork_copy(ct, rt_cur);
     ct->usp = rt_cur->usp;
     ct->tpidr_el0 = rt_cur->tpidr_el0;
     ct->proc = cp;
     ct->ttbr = rt_proc_ttbr(cp);
     ct->tid = (u64)cp->pid;
     cp->leader = ct;
+    rt_ready_push(ct);
     return (long)cp->pid;
 }
 
@@ -894,6 +896,8 @@ static long sys_writev(u64 *frame)
     const void *uiov = (const void *)FR(1);
     u64 iov[16];
     u64 cnt = FR(2);
+    struct rt_open_file *file;
+    bool console;
     long total = 0;
     u32 i;
 
@@ -902,10 +906,13 @@ static long sys_writev(u64 *frame)
     if (cnt && (!access_ok(uiov, cnt * 16) ||
                 rt_copy_from_user(iov, uiov, cnt * 16)))
         return -ES_EFAULT;
+    file = rt_fd_get_stdio(rt_cur->proc, (int)FR(0), &console);
+    if (!file && !console)
+        return -ES_EBADF;
     for (i = 0; i < (u32)cnt; i++) {
         const char *ub = (const char *)iov[i * 2];
         u64 len = iov[i * 2 + 1];
-        char kbuf[256];
+        u64 off = 0;
 
         if (len > 65536UL) {
             static int said;
@@ -921,51 +928,70 @@ static long sys_writev(u64 *frame)
                 rt_puts_hex(" pid ", (u64)rt_cur->tid, "\n");
             }
         }
-        if (len > sizeof(kbuf))
-            len = sizeof(kbuf);
-        if (len && (!access_ok(ub, len) || rt_copy_from_user(kbuf, ub, len)))
-            return -ES_EFAULT;
-        if (len >= 32) {
-            static u32 sp_hits;
-            u32 sp_all = 1;
+        while (off < len) {
+            char kbuf[256];
+            u64 m = len - off;
+            u64 budget = 4096UL - (u64)total;
 
-            for (u64 k = 0; k < len; k++)
-                if (kbuf[k] != 0x20) {
-                    sp_all = 0;
-                    break;
-                }
-            if (sp_all && sp_hits < 6) {
-                sp_hits++;
-                rt_puts("wvtrip: all-space chunk\n");
-                rt_puts_hex("  hit ", (u64)sp_hits, "");
-                rt_puts_hex(" fd ", (u64)FR(0), "");
-                rt_puts_hex(" iov ", (u64)i, "/");
-                rt_puts_hex("", cnt, "");
-                rt_puts_hex(" base 0x", (u64)ub, "");
-                rt_puts_hex(" len 0x", len, "\n");
-                rt_puts_hex("  lr 0x", FR(30), "");
-                rt_puts_hex(" elr 0x", ((u64 *)frame)[0], "\n");
-                rt_puts("  task ");
-                rt_puts(rt_cur->name);
-                rt_puts_hex(" pid ", (u64)rt_cur->tid, "\n");
+            if (!budget)
+                goto out;
+            if (m > sizeof(kbuf))
+                m = sizeof(kbuf);
+            if (m > budget)
+                m = budget;
+            if (!access_ok(ub + off, m) ||
+                rt_copy_from_user(kbuf, ub + off, m)) {
+                if (file)
+                    rt_fd_put(file);
+                return total > 0 ? total : -ES_EFAULT;
             }
-        }
-        if (len) {
-            if ((long)FR(0) >= 3) {
-                long r = rt_fd_write(rt_cur->proc, (int)FR(0), kbuf,
-                                      (u32)len);
+            if (m >= 32) {
+                static u32 sp_hits;
+                u32 sp_all = 1;
 
-                if (r < 0)
+                for (u64 k = 0; k < m; k++)
+                    if (kbuf[k] != 0x20) {
+                        sp_all = 0;
+                        break;
+                    }
+                if (sp_all && sp_hits < 6) {
+                    sp_hits++;
+                    rt_puts("wvtrip: all-space chunk\n");
+                    rt_puts_hex("  hit ", (u64)sp_hits, "");
+                    rt_puts_hex(" fd ", (u64)FR(0), "");
+                    rt_puts_hex(" iov ", (u64)i, "/");
+                    rt_puts_hex("", cnt, "");
+                    rt_puts_hex(" base 0x", (u64)(ub + off), "");
+                    rt_puts_hex(" len 0x", m, "\n");
+                    rt_puts_hex("  lr 0x", FR(30), "");
+                    rt_puts_hex(" elr 0x", ((u64 *)frame)[0], "\n");
+                    rt_puts("  task ");
+                    rt_puts(rt_cur->name);
+                    rt_puts_hex(" pid ", (u64)rt_cur->tid, "\n");
+                }
+            }
+            if (!console) {
+                long r = rt_fd_write_file(file, kbuf, (u32)m);
+
+                if (r < 0) {
+                    if (file)
+                        rt_fd_put(file);
                     return total > 0 ? total : r;
+                }
                 total += r;
-                if ((u32)r < (u32)len)
-                    return total;
+                off += (u64)r;
+                if ((u64)r < m)
+                    goto out;
             } else {
-                rt_puts_n(kbuf, (u32)len);
-                total += (long)len;
+                rt_puts_n(kbuf, (u32)m);
+                total += (long)m;
+                off += m;
             }
         }
     }
+out:
+    if (file)
+        rt_fd_put(file);
     return total;
 }
 

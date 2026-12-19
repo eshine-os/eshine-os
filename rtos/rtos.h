@@ -675,6 +675,8 @@ void rt_sig_fork(struct rt_proc *pp, struct rt_proc *cp);
 struct rt_proc *rt_proc_lookup(int pid);
 void rt_futex_poke(struct rt_proc *p, u64 va, u64 delay);
 void rt_fp_trap_cur(void);
+void rt_fp_drop_task(rt_task_t *t);
+void rt_fp_fork_copy(rt_task_t *dst, rt_task_t *src);
 
 #define RT_CLONE_VM            0x100u
 #define RT_CLONE_FS            0x200u

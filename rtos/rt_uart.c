@@ -3,36 +3,49 @@
 #include "rtos.h"
 #include "miniuart.h"
 
-#define RRX_SIZE 64u
+#define RRX_SIZE 256u
 static char rrx[RRX_SIZE];
 static volatile unsigned int rrx_h, rrx_t;
+static unsigned long rrx_lk;
 
 void rt_uart_drain_isr(void)
 {
+    u64 d = rt_spin_lock(&rrx_lk);
+
     while (!(uart_read(UART_FR) & FR_RXFE)) {
-        unsigned int n = (rrx_h + 1) % RRX_SIZE;
+        unsigned int h = rrx_h;
+        unsigned int n = (h + 1u) % RRX_SIZE;
         char c = (char)uart_read(UART_DR);
 
         if (n != rrx_t) {
-            rrx[rrx_h] = c;
+            rrx[h] = c;
             rrx_h = n;
         }
     }
+    rt_spin_unlock(&rrx_lk, d);
 }
 
 int rt_getc_nb(void)
 {
+    u64 d = rt_spin_lock(&rrx_lk);
     unsigned int t = rrx_t;
+    int c = -1;
 
-    if (t == rrx_h)
-        return -1;
-    rrx_t = (t + 1) % RRX_SIZE;
-    return (unsigned char)rrx[t];
+    if (t != rrx_h) {
+        c = (unsigned char)rrx[t];
+        rrx_t = (t + 1u) % RRX_SIZE;
+    }
+    rt_spin_unlock(&rrx_lk, d);
+    return c;
 }
 
 int rt_rx_pending(void)
 {
-    return rrx_h != rrx_t;
+    u64 d = rt_spin_lock(&rrx_lk);
+    int pending = rrx_h != rrx_t;
+
+    rt_spin_unlock(&rrx_lk, d);
+    return pending;
 }
 
 static unsigned long puts_lk;
