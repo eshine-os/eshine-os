@@ -7,6 +7,39 @@
 static volatile unsigned long con_lock;
 static volatile long con_owner = -1;
 static volatile unsigned long con_nest;
+static volatile u32 con_ready;
+
+void early_uart_putc(char c)
+{
+    if (c == '\n')
+        uart_early_putc('\r');
+    uart_early_putc(c);
+}
+
+void early_uart_puts(const char *s)
+{
+    while (*s)
+        early_uart_putc(*s++);
+}
+
+void early_uart_puthex(u64 v)
+{
+    static const char hex[] = "0123456789abcdef";
+    char buf[17];
+    int i;
+
+    buf[16] = '\0';
+    for (i = 15; i >= 0; i--) {
+        buf[i] = hex[v & 0xf];
+        v >>= 4;
+    }
+    early_uart_puts(buf);
+}
+
+int console_is_ready(void)
+{
+    return con_ready != 0U;
+}
 
 void console_lock(void)
 {
@@ -60,10 +93,16 @@ void console_unlock(void)
 void console_init(void)
 {
     uart_init();
+    __asm__ volatile("dmb ishst" ::: "memory");
+    con_ready = 1U;
 }
 
 void console_putc(char c)
 {
+    if (!con_ready) {
+        early_uart_putc(c);
+        return;
+    }
     console_lock();
     if (c == '\n')
         uart_putc('\r');
@@ -73,6 +112,10 @@ void console_putc(char c)
 
 void console_puts(const char *s)
 {
+    if (!con_ready) {
+        early_uart_puts(s);
+        return;
+    }
     console_lock();
     while (*s)
         console_putc(*s++);

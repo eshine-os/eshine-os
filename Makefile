@@ -34,7 +34,7 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 EL2_DIR := build/$(BOARD)
-EL2_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS)
+EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
 DRIVERS := $(filter-out hypervisor/drivers/pl011.c hypervisor/drivers/uart8250.c,\
                        $(wildcard hypervisor/drivers/*.c)) $(UART_SRC)
 CSRCS := $(wildcard hypervisor/kernel/*.c) $(DRIVERS) \

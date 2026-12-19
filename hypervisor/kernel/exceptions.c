@@ -4,6 +4,8 @@
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "drivers/include/vuart.h"
+#include "kernel/include/backtrace.h"
+#include "kernel/include/cntp.h"
 #include "kernel/include/console.h"
 #include "kernel/include/mmio.h"
 #include "kernel/include/sched.h"
@@ -28,7 +30,9 @@ void el2_sync(void)
     console_puthex(far);
     console_puts("\n  ELR_EL2 = 0x");
     console_puthex(elr);
-    console_puts("\nhalting (WFI)\n");
+    console_puts("\n");
+    el2_backtrace_dump((u64)__builtin_frame_address(0), elr);
+    console_puts("halting (WFI)\n");
     for (;;)
         __asm__ volatile("wfi");
 }
@@ -157,13 +161,16 @@ void el1_serror(void)
 
 void el2_unexpected(void)
 {
-    u64 esr;
+    u64 esr, elr;
 
     __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
+    __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
     console_puts("\n[EXC] unexpected exception (fiq/serror/lower-EL slot)\n");
     console_puts("  ESR_EL2 = 0x");
     console_puthex(esr);
-    console_puts("\nhalting (WFI)\n");
+    console_puts("\n");
+    el2_backtrace_dump((u64)__builtin_frame_address(0), elr);
+    console_puts("halting (WFI)\n");
     for (;;)
         __asm__ volatile("wfi");
 }
@@ -357,6 +364,10 @@ void el1_sync(struct vcpu *v)
             } else {
                 v->mdscr = v->gprs[rt];
             }
+            v->pc += 4UL;
+            resume_or_preempt(v);
+        }
+        if (cntp_sysreg_handle(v, iss)) {
             v->pc += 4UL;
             resume_or_preempt(v);
         }

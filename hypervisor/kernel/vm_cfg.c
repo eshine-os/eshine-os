@@ -14,9 +14,177 @@
 #include "kernel/include/vm_internal.h"
 
 /*
+ * Compile-time domain descriptors and static boundary invariants.
+ * All guest placement, core masks, MMIO IPA ranges, and XVM eligibility
+ * are fixed in read-only data with zero dynamic allocation.
+ */
+#define VM_PAGE_SIZE            0x1000UL
+#define VM_BLOCK_SIZE           0x200000UL
+#define VM_HOST_CPUS            4U
+#define VM_HOST_CPU_MASK        ((1U << VM_HOST_CPUS) - 1U)
+#define VM_GICD_SIZE            0x10000UL
+#define VM_GICR_SIZE(nv)        ((nv) > 1U ? 0x40000UL : 0x20000UL)
+#define VM_VIRTIO_SIZE          0x1000UL
+#define VM_XVM_ACL_DEFAULT_DENY 0U
+
+#define VM_ALIGNED(v, a)        (((v) & ((a) - 1UL)) == 0UL)
+#define VM_RANGES_DISJOINT(a0, s0, a1, s1) \
+    (((a0) + (s0) <= (a1)) || ((a1) + (s1) <= (a0)))
+#define VM_IN_WINDOW(a, s, lo, hi) \
+    ((a) >= (lo) && (s) != 0UL && (a) <= (hi) && (s) <= (hi) - (a))
+
+/* Single source of truth for the static 3-domain table. */
+#define VM0_RAM_IPA             PLAT_GUEST_RAM_IPA
+#define VM0_RAM_PA              PLAT_VM0_RAM_PA
+#define VM0_RAM_SIZE            PLAT_VM0_RAM_SIZE
+#define VM0_ENTRY               PLAT_GUEST_RAM_IPA
+#define VM0_NVCPU               2U
+#define VM0_CPU0                0U
+#define VM0_CPU1                3U
+#define VM0_CPU_MASK            ((1U << VM0_CPU0) | (1U << VM0_CPU1))
+#define VM0_DTB_OFF             0xF00000UL
+#define VM0_XVM_ELIGIBLE        1U
+#define VM0_XVM_DEFAULT_ALLOW   1U
+#define VM0_HAS_VNET            1U
+
+#define VM1_RAM_IPA             PLAT_GUEST_RAM_IPA
+#define VM1_RAM_PA              PLAT_VM1_RAM_PA
+#define VM1_RAM_SIZE            PLAT_VM1_RAM_SIZE
+#define VM1_ENTRY               PLAT_GUEST_RAM_IPA
+#define VM1_NVCPU               1U
+#define VM1_CPU0                0U
+#define VM1_CPU1                0U
+#define VM1_CPU_MASK            (1U << VM1_CPU0)
+#define VM1_DTB_OFF             0xF00000UL
+#define VM1_XVM_ELIGIBLE        1U
+#define VM1_XVM_DEFAULT_ALLOW   1U
+#define VM1_HAS_VNET            0U
+
+#define VM2_RAM_IPA             PLAT_GUEST_RAM_IPA
+#define VM2_RAM_PA              PLAT_VM2_RAM_PA
+#define VM2_RAM_SIZE            PLAT_VM2_RAM_SIZE
+#define VM2_ENTRY               (PLAT_GUEST_RAM_IPA + 0x80000UL)
+#define VM2_NVCPU               2U
+#define VM2_CPU0                1U
+#define VM2_CPU1                2U
+#define VM2_CPU_MASK            ((1U << VM2_CPU0) | (1U << VM2_CPU1))
+#define VM2_DTB_OFF             0x7F00000UL
+#define VM2_XVM_ELIGIBLE        VM_XVM_ACL_DEFAULT_DENY
+#define VM2_XVM_DEFAULT_ALLOW   VM_XVM_ACL_DEFAULT_DENY
+#define VM2_HAS_VNET            1U
+
+/* Static validation of per-domain alignment, IPA/PA bounds, core masks, and ACLs. */
+#define VM_STATIC_CHECK_DOMAIN(id, ram_ipa, ram_pa, ram_sz, entry, nv, mask, \
+                               c0, c1, dtb_off, xvm_elig, xvm_def) \
+    _Static_assert(VM_ALIGNED((ram_ipa), VM_PAGE_SIZE) && \
+                   VM_ALIGNED((ram_pa), VM_PAGE_SIZE) && \
+                   VM_ALIGNED((ram_sz), VM_PAGE_SIZE) && \
+                   VM_ALIGNED((ram_ipa), VM_BLOCK_SIZE) && \
+                   VM_ALIGNED((ram_pa), VM_BLOCK_SIZE) && \
+                   VM_ALIGNED((ram_sz), VM_BLOCK_SIZE), \
+                   "VM" #id " RAM IPA/PA/size must be 4KB and 2MB aligned"); \
+    _Static_assert(VM_IN_WINDOW((ram_ipa), (ram_sz), \
+                                PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_END), \
+                   "VM" #id " RAM IPA out of guest RAM window"); \
+    _Static_assert(VM_IN_WINDOW((ram_pa), (ram_sz), \
+                                PLAT_RAM_BASE, PLAT_RAM_BASE + PLAT_RAM_SIZE), \
+                   "VM" #id " RAM PA out of host RAM window"); \
+    _Static_assert((entry) >= (ram_ipa) && (entry) < (ram_ipa) + (ram_sz) && \
+                   (((entry) & 3UL) == 0UL), \
+                   "VM" #id " entry must lie inside guest RAM and be 4-byte aligned"); \
+    _Static_assert(VM_ALIGNED((dtb_off), VM_PAGE_SIZE) && \
+                   (dtb_off) <= (ram_sz) && \
+                   VM_DTB_BUDGET <= (ram_sz) - (dtb_off), \
+                   "VM" #id " DTB offset must be page-aligned and fit in RAM"); \
+    _Static_assert((nv) >= 1U && (nv) <= ESHINE_MAX_VCPUS, \
+                   "VM" #id " vCPU count out of range"); \
+    _Static_assert((mask) != 0U && ((mask) & ~VM_HOST_CPU_MASK) == 0U && \
+                   (c0) < VM_HOST_CPUS && \
+                   (((nv) == 1U && (mask) == (1U << (c0))) || \
+                    ((nv) == 2U && (c1) < VM_HOST_CPUS && (c0) != (c1) && \
+                     (mask) == ((1U << (c0)) | (1U << (c1))))), \
+                   "VM" #id " core mask must match distinct valid host CPUs"); \
+    _Static_assert((xvm_def) == VM_XVM_ACL_DEFAULT_DENY || (xvm_elig) != 0U, \
+                   "VM" #id " XVM default allow requires explicit eligibility"); \
+    _Static_assert((xvm_elig) == 0U || \
+                   VM_RANGES_DISJOINT((ram_ipa), (ram_sz), \
+                                      PLAT_XVM_SHM_IPA, PLAT_XVM_SHM_SIZE), \
+                   "VM" #id " RAM IPA overlaps XVM shared window")
+
+VM_STATIC_CHECK_DOMAIN(0, VM0_RAM_IPA, VM0_RAM_PA, VM0_RAM_SIZE, VM0_ENTRY,
+                       VM0_NVCPU, VM0_CPU_MASK, VM0_CPU0, VM0_CPU1,
+                       VM0_DTB_OFF, VM0_XVM_ELIGIBLE, VM0_XVM_DEFAULT_ALLOW);
+VM_STATIC_CHECK_DOMAIN(1, VM1_RAM_IPA, VM1_RAM_PA, VM1_RAM_SIZE, VM1_ENTRY,
+                       VM1_NVCPU, VM1_CPU_MASK, VM1_CPU0, VM1_CPU1,
+                       VM1_DTB_OFF, VM1_XVM_ELIGIBLE, VM1_XVM_DEFAULT_ALLOW);
+VM_STATIC_CHECK_DOMAIN(2, VM2_RAM_IPA, VM2_RAM_PA, VM2_RAM_SIZE, VM2_ENTRY,
+                       VM2_NVCPU, VM2_CPU_MASK, VM2_CPU0, VM2_CPU1,
+                       VM2_DTB_OFF, VM2_XVM_ELIGIBLE, VM2_XVM_DEFAULT_ALLOW);
+
+/* XVM ACL default-deny invariant for non-participating domains. */
+_Static_assert(VM2_XVM_ELIGIBLE == VM_XVM_ACL_DEFAULT_DENY &&
+               VM2_XVM_DEFAULT_ALLOW == VM_XVM_ACL_DEFAULT_DENY,
+               "VM2 must default-deny XVM ACL");
+
+/* Physical backing ranges across all domains and XVM must be disjoint. */
+_Static_assert(VM_RANGES_DISJOINT(VM0_RAM_PA, VM0_RAM_SIZE, VM1_RAM_PA, VM1_RAM_SIZE) &&
+               VM_RANGES_DISJOINT(VM0_RAM_PA, VM0_RAM_SIZE, VM2_RAM_PA, VM2_RAM_SIZE) &&
+               VM_RANGES_DISJOINT(VM1_RAM_PA, VM1_RAM_SIZE, VM2_RAM_PA, VM2_RAM_SIZE) &&
+               VM_RANGES_DISJOINT(VM0_RAM_PA, VM0_RAM_SIZE, PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE) &&
+               VM_RANGES_DISJOINT(VM1_RAM_PA, VM1_RAM_SIZE, PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE) &&
+               VM_RANGES_DISJOINT(VM2_RAM_PA, VM2_RAM_SIZE, PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE),
+               "Guest RAM and XVM physical windows must not overlap");
+
+/* Guest MMIO IPA windows must be page-aligned, below RAM IPA, and disjoint. */
+_Static_assert(VM_ALIGNED(PLAT_GUEST_UART_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(VM_UART_SIZE, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_GICD_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(VM_GICD_SIZE, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_GICR_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(VM_GICR_SIZE(ESHINE_MAX_VCPUS), VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_VIRTIO_BLK_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_VIRTIO_NET_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(VM_VIRTIO_SIZE, VM_PAGE_SIZE),
+               "Guest MMIO IPA ranges must be 4KB page-aligned");
+_Static_assert(VM_IN_WINDOW(PLAT_GUEST_UART_IPA, VM_UART_SIZE, 0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE, 0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA),
+               "Guest MMIO IPAs must reside below guest RAM IPA");
+_Static_assert(VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_GICD_IPA, VM_GICD_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS)) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS)) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                                  PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE),
+               "Guest MMIO IPA ranges must be pairwise non-overlapping");
+
+/*
  * Apply ACL changes to inactive slots when rebuilding their stage-2 tables.
  */
-u8 vm_xvm_acl_flags[ESHINE_MAX_VMS] = { 1, 1, 0 };
+u8 vm_xvm_acl_flags[ESHINE_MAX_VMS] = {
+    VM0_XVM_DEFAULT_ALLOW,
+    VM1_XVM_DEFAULT_ALLOW,
+    VM2_XVM_DEFAULT_ALLOW,
+};
 const struct mem_region vm_xvm_window = {
     .ipa = PLAT_XVM_SHM_IPA,
     .pa = PLAT_XVM_SHM_PA,
@@ -24,45 +192,127 @@ const struct mem_region vm_xvm_window = {
     .attr = S2_ATTR_NORMAL,
 };
 
-_Static_assert(PLAT_XVM_SHM_SIZE == 0x200000UL &&
-               ((PLAT_XVM_SHM_PA | PLAT_XVM_SHM_IPA) & 0x1fffffUL) == 0,
+_Static_assert(PLAT_XVM_SHM_SIZE == VM_BLOCK_SIZE &&
+               VM_ALIGNED(PLAT_XVM_SHM_PA | PLAT_XVM_SHM_IPA, VM_BLOCK_SIZE),
                "XVM requires one aligned stage-2 block");
-_Static_assert(PLAT_XVM_SHM_IPA >= PLAT_GUEST_RAM_IPA + PLAT_VM0_RAM_SIZE &&
-               PLAT_XVM_SHM_IPA >= PLAT_GUEST_RAM_IPA + PLAT_VM1_RAM_SIZE &&
-               PLAT_XVM_SHM_IPA <= PLAT_GUEST_RAM_IPA_END - PLAT_XVM_SHM_SIZE,
-               "XVM must fit above both guests' private RAM");
-_Static_assert(PLAT_XVM_SHM_PA >= PLAT_VM0_RAM_PA + PLAT_VM0_RAM_SIZE &&
-               PLAT_XVM_SHM_PA >= PLAT_VM1_RAM_PA + PLAT_VM1_RAM_SIZE &&
-               PLAT_XVM_SHM_PA <= PLAT_VM2_RAM_PA - PLAT_XVM_SHM_SIZE,
-               "XVM must fit between private RAM slots");
+_Static_assert(VM_IN_WINDOW(PLAT_XVM_SHM_IPA, PLAT_XVM_SHM_SIZE,
+                            PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_END) &&
+               VM_IN_WINDOW(PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE,
+                            PLAT_RAM_BASE, PLAT_RAM_BASE + PLAT_RAM_SIZE),
+               "XVM window must fit inside host RAM and guest RAM IPA bounds");
 
+const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
+    [0] = {
+        .id = 0U,
+        .name = "vm0-rtos",
+        .ram_ipa = VM0_RAM_IPA,
+        .ram_pa = VM0_RAM_PA,
+        .ram_size = VM0_RAM_SIZE,
+        .entry = VM0_ENTRY,
+        .n_vcpu = VM0_NVCPU,
+        .cpu_mask = VM0_CPU_MASK,
+        .cpu_map = { VM0_CPU0, VM0_CPU1 },
+        .dtb_off = VM0_DTB_OFF,
+        .dtb = eshine_dtb,
+        .dtb_end = eshine_dtb_end,
+        .xvm_eligible = VM0_XVM_ELIGIBLE,
+        .xvm_default_allow = VM0_XVM_DEFAULT_ALLOW,
+        .has_vnet = VM0_HAS_VNET,
+        .n_mmio = 5U,
+        .mmio = {
+            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM0_NVCPU) },
+            { PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE },
+        },
+    },
+    [1] = {
+        .id = 1U,
+        .name = "vm1-guest",
+        .ram_ipa = VM1_RAM_IPA,
+        .ram_pa = VM1_RAM_PA,
+        .ram_size = VM1_RAM_SIZE,
+        .entry = VM1_ENTRY,
+        .n_vcpu = VM1_NVCPU,
+        .cpu_mask = VM1_CPU_MASK,
+        .cpu_map = { VM1_CPU0, VM1_CPU1 },
+        .dtb_off = VM1_DTB_OFF,
+        .dtb = eshine_dtb,
+        .dtb_end = eshine_dtb_end,
+        .xvm_eligible = VM1_XVM_ELIGIBLE,
+        .xvm_default_allow = VM1_XVM_DEFAULT_ALLOW,
+        .has_vnet = VM1_HAS_VNET,
+        .n_mmio = 4U,
+        .mmio = {
+            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM1_NVCPU) },
+        },
+    },
+    [2] = {
+        .id = 2U,
+        .name = "vm2-linux",
+        .ram_ipa = VM2_RAM_IPA,
+        .ram_pa = VM2_RAM_PA,
+        .ram_size = VM2_RAM_SIZE,
+        .entry = VM2_ENTRY,
+        .n_vcpu = VM2_NVCPU,
+        .cpu_mask = VM2_CPU_MASK,
+        .cpu_map = { VM2_CPU0, VM2_CPU1 },
+        .dtb_off = VM2_DTB_OFF,
+        .dtb = eshine_linux_dtb,
+        .dtb_end = eshine_linux_dtb_end,
+        .xvm_eligible = VM2_XVM_ELIGIBLE,
+        .xvm_default_allow = VM2_XVM_DEFAULT_ALLOW,
+        .has_vnet = VM2_HAS_VNET,
+        .n_mmio = 5U,
+        .mmio = {
+            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM2_NVCPU) },
+            { PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE },
+        },
+    },
+};
+
+/* Compatibility view for vm_life.c, generated from the same compile-time specs. */
 const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
-    [0] = { PLAT_VM0_RAM_PA, PLAT_VM0_RAM_SIZE, PLAT_GUEST_RAM_IPA, 2, 0xF00000UL,
+    [0] = { VM0_RAM_PA, VM0_RAM_SIZE, VM0_ENTRY, VM0_NVCPU, VM0_DTB_OFF,
             eshine_dtb, eshine_dtb_end },
-    [1] = { PLAT_VM1_RAM_PA, PLAT_VM1_RAM_SIZE, PLAT_GUEST_RAM_IPA, 1, 0xF00000UL,
+    [1] = { VM1_RAM_PA, VM1_RAM_SIZE, VM1_ENTRY, VM1_NVCPU, VM1_DTB_OFF,
             eshine_dtb, eshine_dtb_end },
-    [2] = { PLAT_VM2_RAM_PA, PLAT_VM2_RAM_SIZE, PLAT_GUEST_RAM_IPA + 0x80000UL, 2, 0x7F00000UL,
+    [2] = { VM2_RAM_PA, VM2_RAM_SIZE, VM2_ENTRY, VM2_NVCPU, VM2_DTB_OFF,
             eshine_linux_dtb, eshine_linux_dtb_end },
 };
+
+const struct vm_desc *vm_desc_get(u32 id)
+{
+    return (id < ESHINE_MAX_VMS) ? &vm_descs[id] : NULL;
+}
 
 bool vm_guest_ram_contains(u64 pa, u64 len)
 {
     for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
-        const struct vm_geometry *geo = &vm_geo[id];
-        u64 offset = pa - geo->ram_pa;
-        if (pa >= geo->ram_pa && offset < geo->ram_size && len <= geo->ram_size - offset)
+        const struct vm_desc *desc = &vm_descs[id];
+        u64 offset = pa - desc->ram_pa;
+        if (pa >= desc->ram_pa && offset < desc->ram_size && len <= desc->ram_size - offset)
             return true;
     }
     return false;
 }
 
 u32 vm_cpu_map[ESHINE_MAX_VMS][ESHINE_MAX_VCPUS] = {
-    {0, 3}, {0, 0}, {1, 2},
+    { VM0_CPU0, VM0_CPU1 },
+    { VM1_CPU0, VM1_CPU1 },
+    { VM2_CPU0, VM2_CPU1 },
 };
 
 u32 vm_vcpu_count(u32 id)
 {
-    return vm_geo[id].n_vcpu;
+    return (id < ESHINE_MAX_VMS) ? vm_descs[id].n_vcpu : 0U;
 }
 
 /*
@@ -104,7 +354,7 @@ int vm_xvm_acl(u32 id, u32 on)
     int had, now;
     u64 flags;
 
-    if (id >= ESHINE_MAX_VMS || (id != 0 && id != 1))
+    if (id >= ESHINE_MAX_VMS || !vm_descs[id].xvm_eligible)
         return -1;
     vm = &vm_table[id];
     flags = vm_slot_lock(id);

@@ -13,3 +13,4 @@ from . import smc            # noqa: F401
 from . import rng            # noqa: F401
 from . import frt            # noqa: F401
 from . import fault_recover  # noqa: F401
+from . import cntp           # noqa: F401

@@ -102,7 +102,10 @@ void gicv3_init(void)
     __asm__ volatile("msr icc_pmr_el1, %0" :: "r"(0xFFUL));
     __asm__ volatile("msr icc_ctlr_el1, %0" :: "r"(2UL));
     __asm__ volatile("msr icc_igrpen1_el1, %0" :: "r"(1UL));
-    __asm__ volatile("msr cnthctl_el2, %0" :: "r"(3UL));
+    /* Keep physical counter readable (EL1PCTEN=1) but trap CNTP_*_EL0 (EL1PCEN=0). */
+    __asm__ volatile("msr cntp_ctl_el0, xzr");
+    __asm__ volatile("msr cntp_cval_el0, xzr");
+    __asm__ volatile("msr cnthctl_el2, %0" :: "r"(1UL));
     __asm__ volatile("isb");
     wr32(GICD_BASE + GICD_CTLR, GICD_CTLR_EN_GRP1NS);
     vgic_enable();
@@ -225,7 +228,10 @@ void gicv3_secondary_init(u32 cpu)
     __asm__ volatile("msr icc_pmr_el1, %0" :: "r"(0xFFUL));
     __asm__ volatile("msr icc_ctlr_el1, %0" :: "r"(2UL));
     __asm__ volatile("msr icc_igrpen1_el1, %0" :: "r"(1UL));
-    __asm__ volatile("msr cnthctl_el2, %0" :: "r"(3UL));
+    /* Keep physical counter readable (EL1PCTEN=1) but trap CNTP_*_EL0 (EL1PCEN=0). */
+    __asm__ volatile("msr cntp_ctl_el0, xzr");
+    __asm__ volatile("msr cntp_cval_el0, xzr");
+    __asm__ volatile("msr cnthctl_el2, %0" :: "r"(1UL));
     __asm__ volatile("msr cptr_el2, xzr");
     __asm__ volatile("isb");
     vgic_enable();
