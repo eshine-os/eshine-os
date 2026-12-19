@@ -418,10 +418,19 @@ static void k_selftest(void)
 
 static const char *wsrc_name(u32 w)
 {
-    static const char *const n[] = { "-", "rx", "sem", "mut",
-                                     "futx", "msg", "slep", "hrt" };
+    static const char *const n[] = {
+        [RT_WSRC_NONE]    = "-",
+        [RT_WSRC_RX]      = "rx",
+        [RT_WSRC_SEM]     = "sem",
+        [RT_WSRC_MUT]     = "mut",
+        [RT_WSRC_FUTX]    = "futx",
+        [RT_WSRC_FPI]     = "fpi",
+        [RT_WSRC_MSG]     = "msg",
+        [RT_WSRC_SLEEP]   = "slep",
+        [RT_WSRC_HRTIMER] = "hrt",
+    };
 
-    return w < 8 ? n[w] : "?";
+    return w < (u32)(sizeof(n) / sizeof(n[0])) && n[w] ? n[w] : "?";
 }
 
 static void k_ps(void)
