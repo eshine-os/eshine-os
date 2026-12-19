@@ -9,9 +9,9 @@
 #define ESHINE_PLAT_RK3588_H
 
 #define PLAT_BOARD_ID            "rk3588"
-#define PLAT_NAME                "Rockchip RK3588"
+#define PLAT_NAME                "RK3588"
 
-/* The host uses four CPUs starting at affinity zero. */
+/* Host CPUs 0..3 use Aff1, with Aff0, Aff2 and Aff3 zero. */
 #define PLAT_CPU_AFF_SHIFT       8
 #define PLAT_GICR_FRAMES         8U
 

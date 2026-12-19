@@ -3,7 +3,9 @@
 #ifndef GUEST_MINIUART_H
 #define GUEST_MINIUART_H
 
-#define UART0_BASE 0x09000000UL
+#include "ipa.h"
+
+#define UART0_BASE PLAT_GUEST_UART_IPA
 
 #define UART_DR   0x00u
 #define UART_FR   0x18u

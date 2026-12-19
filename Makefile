@@ -5,6 +5,7 @@ CC      := $(CROSS)gcc
 
 VERSION := $(shell cat VERSION 2>/dev/null || echo unknown)
 BOARD   ?= qemu_virt
+DTC ?= $(shell command -v dtc 2>/dev/null)
 
 ifeq ($(BOARD),qemu_virt)
 BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_QEMU_VIRT=1
@@ -48,6 +49,20 @@ GOBJS := guest/start.o guest/vec.o guest/main1.o
 
 all: $(TARGET) rtos.bin guest2.bin
 
+ifeq ($(BOARD),rk3588)
+ifneq ($(DTC),)
+all: $(EL2_DIR)/eshine-rk3588.dtb check-rk3588-vm
+.PHONY: check-rk3588-vm
+check-rk3588-vm: tools/dtb/eshine-rk3588-vm.dts tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
+	@mkdir -p $(EL2_DIR)
+	$(DTC) -I dts -O dtb -o $(EL2_DIR)/eshine-rk3588-vm.dtb $<
+	cmp $(EL2_DIR)/eshine-rk3588-vm.dtb tools/dtb/eshine-vm.dtb
+endif
+$(EL2_DIR)/eshine-rk3588.dtb: tools/dtb/eshine-rk3588.dts
+	@mkdir -p $(@D)
+	$(DTC) -I dts -O dtb -o $@ $<
+endif
+
 # Build separate objects because EL2 and the RTOS use different flags.
 $(EL2_DIR)/common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.h
 	@mkdir -p $(@D)
@@ -79,7 +94,6 @@ $(EL2_DIR)/%.o: %.S
 $(OBJS): VERSION Makefile
 
 # Dependency generation misses blobs included by the assembler.
-DTC ?= $(shell command -v dtc 2>/dev/null)
 tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb: tools/dtb/eshine-vm.dts tools/dtb/eshine-linux.dts
 	@if [ -n "$(DTC)" ]; then \
 	    $(DTC) -q -I dts -O dtb -o tools/dtb/eshine-vm.dtb tools/dtb/eshine-vm.dts && \
@@ -141,7 +155,7 @@ guest2.elf: guest/start.o guest/vec.o guest/main1.o guest/linker.ld
 guest2.bin: guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
-RT_CFLAGS := $(CFLAGS) -Iguest
+RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Iguest
 RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
 	rtos/rt_mm0.o rtos/rt_syscall.o rtos/sys_proc.o rtos/sys_mm.o \
 	rtos/sys_ipc.o rtos/sys_fs.o rtos/sys_time.o \
@@ -184,7 +198,7 @@ rtos.bin: rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest1.elf guest2.elf guest1.bin guest2.bin \
+	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest1.elf guest2.elf guest1.bin guest2.bin \
 	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio
 
 ESHINE_WORK ?= $(CURDIR)/.work

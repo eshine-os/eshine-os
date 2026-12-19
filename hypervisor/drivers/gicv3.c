@@ -206,9 +206,20 @@ static void gicr_wake(u64 rd)
     }
 }
 
+/* Validate the executing PE before touching its private interrupt state. */
+static u64 local_redistributor(u32 cpu)
+{
+    u64 mpidr;
+
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    if ((mpidr & 0xff00ffffffUL) != PLAT_CPU_MPIDR(cpu))
+        panic("Unexpected host CPU affinity");
+    return gicr_for_cpu(cpu);
+}
+
 void gicv3_init(void)
 {
-    u64 rd = gicr_for_cpu(0);
+    u64 rd = local_redistributor(0);
 
     wr32(GICD_BASE + GICD_CTLR, 0);
     gicr_wake(rd);
@@ -701,7 +712,7 @@ void gicv3_eoi_drop(u64 intid)
 
 void gicv3_secondary_init(u32 cpu)
 {
-    u64 rd = gicr_for_cpu(cpu);
+    u64 rd = local_redistributor(cpu);
 
     gicr_wake(rd);
     ppi_configure(rd + GICR_SGI_OFFSET,

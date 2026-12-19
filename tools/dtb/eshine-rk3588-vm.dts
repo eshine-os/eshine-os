@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+/dts-v1/;
+
+/* RK3588 VM0 inherits the virtual bus. Resolve clocks symbolically and
+ * compare the result with the embedded guest blob at build time. */
+/include/ "eshine-vm.dts"
+
+&{/pl011@9000000} {
+	clocks = <&{/apb-pclk} &{/apb-pclk}>;
+};

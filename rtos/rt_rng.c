@@ -5,7 +5,7 @@
 
 #include "rt_chacha20.h"
 
-#define VRNG_BASE          0x0A003000UL
+#define VRNG_BASE          PLAT_GUEST_VIRTIO_RNG_IPA
 #define VRNG_REG_MAGIC     0x00u
 #define VRNG_REG_VERSION   0x04u
 #define VRNG_REG_DEVICE_ID 0x08u

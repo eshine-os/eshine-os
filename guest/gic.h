@@ -3,6 +3,8 @@
 #ifndef GUEST_GIC_H
 #define GUEST_GIC_H
 
+#include "ipa.h"
+
 typedef unsigned long long u64;
 
 /* With HCR_EL2.IMO set, EL1 accesses the virtual CPU interface. */
@@ -32,8 +34,8 @@ static inline void gic_eoir(u64 intid)
     __asm__ volatile("msr icc_eoir1_el1, %0" :: "r"(intid));
 }
 
-#define VGICD_BASE 0x08000000UL
-#define VGICR_BASE 0x080A0000UL
+#define VGICD_BASE PLAT_GUEST_GICD_IPA
+#define VGICR_BASE PLAT_GUEST_GICR_IPA
 
 #define GICD_CTLR       0x000u
 #define GICD_TYPER      0x004u

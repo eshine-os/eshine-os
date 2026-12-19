@@ -9,7 +9,7 @@ struct xvm_win {
     char text[64];
 };
 
-#define XVM_WIN ((struct xvm_win *)0x41200000UL)
+#define XVM_WIN ((struct xvm_win *)RT_XVM_BASE)
 
 static void xvm_srv(void *arg)
 {
