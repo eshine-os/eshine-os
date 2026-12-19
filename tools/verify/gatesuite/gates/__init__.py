@@ -10,3 +10,4 @@ from . import observability  # noqa: F401
 from . import linux          # noqa: F401
 from . import heavy          # noqa: F401
 from . import smc            # noqa: F401
+from . import rng            # noqa: F401
