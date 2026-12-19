@@ -73,6 +73,13 @@
 		compatible = "virtio,mmio";
 	};
 
+	virtio_net@a002000 {
+		dma-coherent;
+		interrupts = <0x00 0x05 0x04>;
+		reg = <0x00 0xa002000 0x00 0x200>;
+		compatible = "virtio,mmio";
+	};
+
 	pl011@9000000 {
 		clock-names = "uartclk\0apb_pclk";
 		clocks = <0x01 0x01>;

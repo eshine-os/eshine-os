@@ -17,6 +17,8 @@
 #define GIC_SPI_UART     33UL
 #define GIC_SPI_VIRTIO   35UL
 #define GIC_SPI_VNET     36UL
+#define GIC_SPI_EXT      37UL
+void vgic_route_ext(bool pending);
 #define IAR_SPURIOUS    1023UL
 
 /* Keep IRQs routed to EL2 when returning to the host. */

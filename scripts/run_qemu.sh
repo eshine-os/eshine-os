@@ -22,7 +22,16 @@ else
   echo "WARNING: initramfs absent: $INITRD (vm2 userland will not boot)" >&2
 fi
 
-exec "$QEMU" \
+# Optional legacy transports. The disk must already contain the reserved range.
+IO=()
+if [ -n "${ESHINE_VM2_DISK:-}" ]; then
+  IO+=(-drive "if=none,id=vm2disk,format=raw,cache=writethrough,file=$ESHINE_VM2_DISK"
+       -device virtio-blk-device,drive=vm2disk)
+fi
+if [ "${ESHINE_VM2_EXTNET:-0}" = 1 ]; then
+  IO+=(-netdev user,id=vm2wan -device virtio-net-device,netdev=vm2wan,mac=52:54:00:12:34:56)
+fi
+exec "$QEMU" -global virtio-mmio.force-legacy=true "${IO[@]}" \
   -M virt,virtualization=on,gic-version=3 \
   -cpu cortex-a57 -m 512 -smp 4 -nographic \
   -kernel "$D/eshine.elf" \

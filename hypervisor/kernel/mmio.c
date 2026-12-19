@@ -59,6 +59,12 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                     v->gprs[srt] = virtio_mmio_read(vm, (u32)vm->vmid,
                                                     ipa - d->ipa);
                 break;
+            case VM_DEV_EXT:
+                if (wnr)
+                    virtio_ext_mmio(vm, ipa - d->ipa, true, srt == 31 ? 0 : v->gprs[srt]);
+                else if (srt != 31)
+                    v->gprs[srt] = virtio_ext_mmio(vm, ipa - d->ipa, false, 0);
+                break;
             case VM_DEV_VIRTIO_NET:
                 if (wnr)
                     virtio_net_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
