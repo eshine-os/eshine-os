@@ -194,13 +194,15 @@ long sys_fork(u64 *frame)
 
 long sys_exec_setup(u64 *frame)
 {
-    if (rt_cur->proc) {
-        rt_proc_t *p = rt_cur->proc;
-        rt_fd_close_exec(p);
-        p->brk = p->mmap_next;
-        rt_cur->robust_head = 0;
-        rt_cur->robust_len = 0;
-    }
+    rt_proc_t *p = rt_cur->proc;
+
+    if (!p)
+        return -ES_EPERM;
+    /* Keep the current (possibly reduced) mask across frame replacement. */
+    rt_fd_close_exec(p);
+    p->brk = p->mmap_next;
+    rt_cur->robust_head = 0;
+    rt_cur->robust_len = 0;
     return sys_exec_setup_impl(frame, FR(0), FR(1), FR(2), 0, 0, 0);
 }
 
@@ -302,11 +304,15 @@ long sys_gettid(u64 *frame)
 
 long sys_cap_drop(u64 *frame)
 {
-    u64 mask = FR(0);
+    static unsigned long drop_lock;
+    rt_proc_t *p = rt_cur->proc;
+    u64 d;
 
-    if (!rt_cur->proc)
+    if (!p)
         return -ES_EINVAL;
-    rt_cur->proc->caps &= ~mask;
+    d = rt_spin_lock(&drop_lock);
+    __atomic_store_n(&p->caps, p->caps & ~FR(0), __ATOMIC_RELEASE);
+    rt_spin_unlock(&drop_lock, d);
     return 0;
 }
 
@@ -315,7 +321,7 @@ long sys_cap_get(u64 *frame)
     (void)frame;
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    return (long)rt_cur->proc->caps;
+    return (long)__atomic_load_n(&rt_cur->proc->caps, __ATOMIC_ACQUIRE);
 }
 
 long sys_uuid_get(u64 *frame)
@@ -362,6 +368,8 @@ long sys_hvc(u64 *frame)
 {
     long fn = (long)FR(0);
 
+    if (fn != 1 && (!rt_cur->proc || !(rt_cur->proc->caps & CAP_XVM_ADMIN)))
+        return -ES_EPERM;
     switch (fn) {
     case 1:
         hvc_yield();
@@ -490,8 +498,8 @@ static long sys_demo_string(long id, u64 uptr, u32 period)
     case RT_U_SPAWN:    k_spawn(args); break;
     case RT_U_LOGLEVEL: k_loglevel_args(args); break;
     case RT_U_LOGCTRL:  k_logctrl(args); break;
-    case RT_U_HAM_ADD:  k_ham_add(args, period); break;
-    case RT_U_HAM_BEAT: k_ham_beat(args); break;
+    case RT_U_HAM_ADD:  return k_ham_add(args, period);
+    case RT_U_HAM_BEAT: return k_ham_beat(args);
     }
     return 0;
 }
@@ -503,6 +511,36 @@ long sys_demo(u64 *frame)
     long id = (long)FR(0);
 
     switch (id) {
+    case RT_U_HAM_ARM:
+    case RT_U_HAM_POLL:
+    case RT_U_HAM_EXIT:
+    case RT_U_HAM_ADD:
+    case RT_U_HAM_LS:
+        if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_HAM_ADMIN))
+            return -ES_EPERM;
+        break;
+    case RT_U_PSCIDEMO:
+    case RT_U_PSCIOFF:
+    case RT_U_PSCIRESET:
+        if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_XVM_ADMIN))
+            return -ES_EPERM;
+        break;
+    case RT_U_SPAWN:
+        if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_SPAWN))
+            return -ES_EPERM;
+        break;
+    }
+    switch (id) {
+    case RT_U_HAM_ARM: {
+        struct ham_policy policy;
+
+        if (sys_copy_from_user_checked(&policy, (const void *)FR(1), sizeof(policy)))
+            return -ES_EFAULT;
+        return k_ham_arm(&policy, FR(2), FR(3));
+    }
+    case RT_U_HAM_POLL:
+    case RT_U_HAM_EXIT:
+        return k_ham_event(id == RT_U_HAM_EXIT, FR(1));
     case RT_U_SECPROBE:
         if (!rt_cur->proc || !sys_mmap_prot_ok(FR(2)))
             return -ES_EINVAL;

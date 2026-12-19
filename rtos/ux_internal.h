@@ -33,6 +33,6 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe);
 long ux_spawn_exec(const char *path, int argc, char *const *argv);
 
 /* services.json governance face (ux_svc_gov.c). */
-void ux_svc_govern(void);
+void ux_svc_govern(int probe);
 
 #endif /* UX_INTERNAL_H */

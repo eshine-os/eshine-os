@@ -1,5 +1,6 @@
 {"services":[
-{"name":"marker","path":"/bin/hello","mode":"once"},
-{"name":"gated","path":"/bin/hello","mode":"once","wait":"/tmp/init40"},
-{"name":"beater","path":"/bin/hello","mode":"respawn","max_restarts":2}
+{"name":"marker","path":"/bin/hello","mode":"once","on_error":"log"},
+{"name":"gated","path":"/bin/hello","mode":"once","wait":"/tmp/init40","on_error":"log"},
+{"name":"beater","path":"/bin/hello","mode":"respawn","max_restarts":2,"on_exit":"restart","on_error":"restart"},
+{"name":"probe","mode":"probe","heartbeat":5,"timeout":10,"on_missed":"log","on_timeout":"log","on_error":"restart","max_restarts":1}
 ]}

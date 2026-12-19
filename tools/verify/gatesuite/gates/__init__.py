@@ -14,3 +14,4 @@ from . import rng            # noqa: F401
 from . import frt            # noqa: F401
 from . import fault_recover  # noqa: F401
 from . import cntp           # noqa: F401
+from . import ham_policy     # noqa: F401

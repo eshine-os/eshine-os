@@ -473,7 +473,7 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
 
     child->mmap_next = parent->mmap_next;
     child->mpart = parent->mpart;
-    child->caps = parent->caps;
+    child->caps = __atomic_load_n(&parent->caps, __ATOMIC_ACQUIRE) & CAP_USER;
     child->max_child = parent->max_child;
     child->pgid = parent->pgid;
     child->sid = parent->sid;

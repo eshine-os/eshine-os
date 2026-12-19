@@ -199,7 +199,14 @@ struct rt_fdreq {
 #define CAP_SPAWN  0x2ULL
 #define CAP_KILL   0x4ULL
 #define CAP_MM     0x8ULL
-#define CAP_ALL    0xFULL
+/* Keep the original low bits stable. Only named bits can be granted. */
+#define CAP_TIME_SET  (1ULL << 4)
+#define CAP_NET_RAW   (1ULL << 5)
+#define CAP_NET_UDP   (1ULL << 32)
+#define CAP_XVM_ADMIN (1ULL << 40)
+#define CAP_HAM_ADMIN (1ULL << 48)
+#define CAP_USER (CAP_VFS | CAP_SPAWN | CAP_KILL | CAP_MM | CAP_NET_UDP)
+#define CAP_ALL  (CAP_USER | CAP_TIME_SET | CAP_NET_RAW | CAP_XVM_ADMIN | CAP_HAM_ADMIN)
 
 #define ES_NR_set_robust_list  99
 #define ES_NR_get_robust_list  100
@@ -255,6 +262,7 @@ enum {
     RT_U_DBGDEMO,
     RT_U_PSCIDEMO, RT_U_PSCIOFF, RT_U_PSCIRESET,
     RT_U_SMPSTAT,
+    RT_U_HAM_ARM, RT_U_HAM_POLL, RT_U_HAM_EXIT,
 };
 
 void k_logdemo(u64 n);
@@ -270,7 +278,15 @@ void k_dbgdemo(void);
 void k_pscidemo(void);
 void k_pscioff(void);
 void k_pscireset(void);
-void rt_ham_boot(void);
+enum ham_condition { HAM_MISSED, HAM_TIMEOUT, HAM_ERROR, HAM_EXIT, HAM_COUNT };
+enum ham_action { HAM_NONE, HAM_LOG, HAM_RESTART, HAM_TRIP };
+struct ham_policy {
+    char name[12];
+    u32 heartbeat, timeout, limit;
+    u8 action[HAM_COUNT];
+};
+long k_ham_arm(const struct ham_policy *policy, u32 retries, int pid);
+long k_ham_event(int exited, long status);
 
 void k_logctrl(const char *uargs);
 u32  rt_as_pages_used(void);

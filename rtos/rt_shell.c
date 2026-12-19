@@ -1970,8 +1970,10 @@ ham_usage:
         ux_sys2(ES_NR_demo, RT_U_PSCIRESET, 0);
     } else if (streq(line, "dbgdemo")) {
         ux_sys2(ES_NR_demo, RT_U_DBGDEMO, 0);
+    } else if (streq(line, "hamprobe")) {
+        ux_svc_govern(1);
     } else if (streq(line, "svcdemo")) {
-        ux_svc_govern();
+        ux_svc_govern(0);
     } else if (streq(line, "health")) {
         ux_sys2(ES_NR_demo, RT_U_HEALTH, 0);
     } else if (streq(line, "logdemo")) {
@@ -2071,7 +2073,7 @@ void rt_shell_task(void *arg)
 
     (void)arg;
     init_inittab();
-    ux_svc_govern();
+    ux_svc_govern(0);
     ux_puts("rtos> ");
     for (;;) {
         char c;
