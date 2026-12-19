@@ -56,7 +56,7 @@ _Static_assert(__builtin_offsetof(struct vcpu, idx) == 1032,
 void vcpu_init(void);
 u64  vcpu_run(struct vcpu *v, u64 vttbr);
 void vcpu_exit(void) __attribute__((noreturn));
-void vcpu_flush_all_tables(void);
+void vcpu_flush_tables(u64 target);
 
 void fpsimd_save(struct vcpu *v);
 void fpsimd_load(struct vcpu *v);

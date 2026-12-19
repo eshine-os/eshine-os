@@ -60,6 +60,11 @@ SECTIONS
     } :data
 
     . = ALIGN(4096);
+    .reboot_record 0x409ff000 (NOLOAD) : {
+        __reboot_page = .;
+        KEEP(*(.reboot_record))
+        . = __reboot_page + 4096;
+    } :data
     __image_end = .;
 
     /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }

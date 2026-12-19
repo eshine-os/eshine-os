@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "drivers/include/vwdg.h"
+#include "kernel/include/reboot_record.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
 #include "kernel/include/elog.h"
@@ -33,6 +35,9 @@ static const struct shell_command command_help[] = {
         "  Ctrl-] returns to the hypervisor from a guest.\n"
         "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
         "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
+    { "vwdg", 1, 1, "Usage: vwdg <id>\n  Arm a one-second watchdog.\n" },
+    { "vwdgstat", 0, 0, "Usage: vwdgstat\n  Show watchdog deadlines.\n" },
+    { "rebootlog", 0, 0, "Usage: rebootlog\n  Show checked recovery records.\n" },
     { "vmstat", 0, 0, "Usage: vmstat\n  Show VM states and scheduling counters.\n" },
     { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
     { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
@@ -391,6 +396,15 @@ static void dispatch(char *line)
             else
                 console_puts("usage: vmconsole <id|host>\n");
         }
+    } else if (strncmp(line, "vwdg", 64) == 0) {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        console_puts(ok && vwdg_arm(id) ? "watchdog armed\n" : "watchdog denied\n");
+    } else if (strncmp(line, "vwdgstat", 64) == 0) {
+        vwdg_dump();
+    } else if (strncmp(line, "rebootlog", 64) == 0) {
+        reboot_record_dump();
     } else if (strncmp(line, "vmstat", 64) == 0) {
         cmd_vmstat();
     } else if (strncmp(line, "xvmacl", 6) == 0 && line[6] == '\0') {
@@ -503,7 +517,10 @@ void shell_run(void)
     console_puts("Commands: help (list)  vmls (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
-        int ch = uart_getc_poll();
+        int ch;
+
+        vwdg_poll();
+        ch = uart_getc_poll();
 
         if (ch >= 0) {
             char c = (char)ch;
