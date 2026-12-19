@@ -16,7 +16,8 @@
 extern u32 vm_cpu_map[ESHINE_MAX_VMS][ESHINE_MAX_VCPUS];
 /* Each vCPU stays on its assigned physical CPU. */
 #define ESHINE_MAX_MEM    4
-#define ESHINE_MAX_DEV    5
+#define ESHINE_MAX_DEV    6
+#define VM_DEV_EXT 6UL
 
 #define VM_DEV_VUART  1UL
 #define VM_DEV_VIRTIO 2UL

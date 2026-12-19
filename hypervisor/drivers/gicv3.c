@@ -157,6 +157,22 @@ void vgic_inject_vtimer(u8 prio)
     __asm__ volatile("isb");
 }
 
+/* Reuse the SGI list register only on entries without a queued SGI.
+ * Remove our pending SPI on a switch away from its owner. */
+void vgic_route_ext(bool pending)
+{
+    u64 lr;
+    __asm__ volatile("mrs %0, ich_lr2_el2" : "=r"(lr));
+    if ((lr >> 62) && (u32)lr != GIC_SPI_EXT)
+        return;
+    if (!pending && (u32)lr != GIC_SPI_EXT)
+        return;
+    if (pending && (lr >> 62))
+        return;
+    lr = pending ? GIC_SPI_EXT | ICH_LR_GROUP1 | ICH_LR_PENDING : 0;
+    __asm__ volatile("msr ich_lr2_el2, %0; isb" :: "r"(lr));
+}
+
 void vgic_inject_sgi(u32 intid, u8 prio)
 {
     u64 lr = (u64)(intid & 0xFu)

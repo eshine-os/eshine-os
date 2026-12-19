@@ -2,6 +2,8 @@
 /* Copyright (c) 2026 Julian Chu */
 
 #include "drivers/include/vgic.h"
+#include "drivers/include/gicv3.h"
+#include "kernel/include/vm.h"
 
 static u64 word_read(u32 v, u32 off, u32 size)
 {
@@ -326,6 +328,16 @@ u32 vgic_sgi1r_write(struct vgic *g, u64 val)
     return hits;
 }
 
+/* The vCPU pump polls this slot before entry and while the guest waits.
+ * SGIs retain priority over the external SPI on the shared list register. */
+static bool ext_pending(const struct vgic *g, u32 frame)
+{
+    if (frame || !vgic_spi_enabled(g, GIC_SPI_EXT))
+        return false;
+    struct eshine_vm *owner = vm_of_vcpu(vm_vcpu(2));
+    return g == &owner->vgic && virtio_ext_pending(owner);
+}
+
 bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
 {
     u32 pend, i;
@@ -334,8 +346,10 @@ bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
         return false;
     pend = g->sgi_ipendr0[frame] & g->sgi_isenabler0[frame]
            & 0xFFFFu;
-    if (!pend)
+    if (!pend) {
+        vgic_route_ext(ext_pending(g, frame));
         return false;
+    }
     i = (u32)__builtin_ctz(pend);
     g->sgi_ipendr0[frame] &= ~(1u << i);
     if (intid)
@@ -351,5 +365,5 @@ bool vgic_sgi_pending(const struct vgic *g, u32 frame)
     if (frame >= g->nframes)
         return false;
     return (g->sgi_ipendr0[frame] & g->sgi_isenabler0[frame] & 0xFFFFu)
-           != 0u;
+           != 0u || ext_pending(g, frame);
 }

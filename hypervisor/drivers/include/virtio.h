@@ -55,6 +55,10 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_irq_ready(const struct eshine_vm *vm);
 
+#define VIRTIO_EXT_BASE (VIRTIO_NET_BASE + 0x1000UL)
+bool virtio_ext_pending(struct eshine_vm *vm);
+u64 virtio_ext_mmio(struct eshine_vm *vm, u64 off, bool write, u64 val);
+
 #define VIRTIO_NET_BASE   PLAT_GUEST_VIRTIO_NET_IPA
 #define VIRTIO_NET_F_MAC  (1UL << 5)
 #define VIRTIO_NET_QUEUE_MAX 32UL          /* Allows a full Linux TX chain. */
