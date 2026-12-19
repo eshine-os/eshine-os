@@ -148,6 +148,19 @@ static void rt_irq_trace_add(u32 iar, u32 cur_st, rt_task_t *next, u32 sw)
     e->next_state = next ? next->state : 0xffu;
 }
 
+/* An IRQ that parks in panic will never reach the ordinary EOI. */
+static u64 active_irq[RT_NCPU];
+
+void rt_panic_eoi(void)
+{
+    u64 active = active_irq[rt_cpu_id()];
+
+    vtimer_disable();
+    __asm__ volatile("isb" ::: "memory");
+    if (active)
+        gic_eoir(active - 1);
+}
+
 rt_task_t *rt_irq_dispatch(void)
 {
     u64 iar = gic_claim();
@@ -155,6 +168,9 @@ rt_task_t *rt_irq_dispatch(void)
     rt_task_t *next = NULL, *res = NULL;
     unsigned int i;
     int hit = 0;
+
+    if (iar != GUEST_INTID_SPURIOUS)
+        active_irq[rt_cpu_id()] = iar + 1;
 
     for (i = 0; i < RT_IRQ_MAX; i++) {
         if (rt_irq_tab[i].isr && rt_irq_tab[i].intid == (u32)iar) {
@@ -176,6 +192,7 @@ rt_task_t *rt_irq_dispatch(void)
     }
     if (iar != GUEST_INTID_SPURIOUS)
         gic_eoir(iar);
+    active_irq[rt_cpu_id()] = 0;
     if (rt_need_switch() || rt_cur->state != RT_RUN) {
         next = rt_pick_ready();
 

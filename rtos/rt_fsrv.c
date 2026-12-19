@@ -135,8 +135,20 @@ struct rf_node {
     u32 cow;
 };
 
-static struct rf_node rf_nodes[RF_NODE_MAX];
+static struct rf_node rf_nodes[RF_NODE_MAX + RT_PROC_MAX];
+static u8 core_files[RT_PROC_MAX][RT_CORE_BYTES];
+static u32 core_count;
 static u32 rf_nnode;
+
+static int core_path(const char *path)
+{
+    const char prefix[] = "/var/core/core.";
+
+    for (u32 i = 0; i < sizeof(prefix) - 1; i++)
+        if (path[i] != prefix[i])
+            return 0;
+    return 1;
+}
 
 static u32 rf_hex8(const char *p)
 {
@@ -259,6 +271,31 @@ static int rf_prefix_any(const char *pre, u32 dl)
     return 0;
 }
 
+/* Service-owned nodes never enter the page allocator or the COW path. */
+static void publish_cores(void)
+{
+    char path[] = "/var/core/core.0";
+
+    _Static_assert(RT_PROC_MAX <= 9, "single digit process slots");
+    for (u32 i = 0; i < RT_PROC_MAX; i++) {
+        u32 n = rt_core_take(i + 1, core_files[i]);
+        int idx;
+
+        if (!n)
+            continue;
+        path[sizeof(path) - 2] = '1' + i;
+        idx = rf_find(path);
+        if (idx < 0) {
+            idx = rf_nnode++;
+            core_count++;
+            for (u32 j = 0; j < sizeof(path); j++)
+                rf_nodes[idx].path[j] = path[j];
+        }
+        rf_nodes[idx].cow = (u32)(u64)core_files[i];
+        rf_nodes[idx].size = n;
+    }
+}
+
 static void srv_ramfs(void *arg)
 {
     struct rt_fdreq req;
@@ -283,6 +320,13 @@ static void srv_ramfs(void *arg)
         r = -22;
         switch (req.op) {
         case RT_FDOP_OPEN: {
+            if (core_path(req.data)) {
+                if (ri.from_user) {
+                    r = -1;
+                    break;
+                }
+                publish_cores();
+            }
             int idx = rf_find(req.data);
 
             if (idx >= 0) {
@@ -336,6 +380,10 @@ static void srv_ramfs(void *arg)
                 continue;
             }
             nd = &rf_nodes[o->node];
+            if (ri.from_user && core_path(nd->path)) {
+                r = -1;
+                break;
+            }
             n = req.a > RT_FD_RDATA ? RT_FD_RDATA : req.a;
             if (o->off >= nd->size)
                 n = 0;
@@ -358,6 +406,10 @@ static void srv_ramfs(void *arg)
                 break;
             }
             nd = &rf_nodes[o->node];
+            if (core_path(nd->path)) {
+                r = -1;
+                break;
+            }
             if (o->off + n > 4096u) {
                 r = -12;
                 break;
@@ -441,7 +493,11 @@ static void srv_ramfs(void *arg)
                 r = -17;
                 break;
             }
-            if (rf_nnode >= RF_NODE_MAX) {
+            if (core_path(req.data)) {
+                r = -1;
+                break;
+            }
+            if (rf_nnode - core_count >= RF_NODE_MAX) {
                 r = -12;
                 break;
             }
@@ -466,6 +522,10 @@ static void srv_ramfs(void *arg)
 
             if (idx < 0) {
                 r = -2;
+                break;
+            }
+            if (core_path(req.data)) {
+                r = -1;
                 break;
             }
             if (rf_nodes[idx].cow)
@@ -959,7 +1019,7 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
 
     if (!p)
         return -22;
-    if (!vfs_check(p))
+    if (!vfs_check(p) || (core_path(path) && (p->caps & CAP_USER) != CAP_USER))
         return -1;
     fd = rt_fd_reserve(p, &file);
     if (fd < 0)
@@ -1322,43 +1382,6 @@ out:
     rt_open_file_put(replaced);
     rt_daif_load(d);
     return status;
-}
-
-/* Crash reporting must bypass the normal IPC path. */
-int rt_ramfs_core_store(const char *path, const void *buf, u32 len)
-{
-    struct rf_node *nd;
-    u64 pg = 0;
-    u32 i;
-    int idx = rf_find(path);
-
-    if (len > 4096u)
-        return -12;
-    if (idx < 0) {
-        if (rf_nnode >= RF_NODE_MAX)
-            return -12;
-        idx = (int)rf_nnode++;
-        nd = &rf_nodes[idx];
-        for (i = 0; path[i] && i + 1 < sizeof(nd->path); i++)
-            nd->path[i] = path[i];
-        nd->path[i] = '\0';
-        nd->off = 0;
-        nd->size = 0;
-        nd->cow = 0;
-    }
-    nd = &rf_nodes[idx];
-    if (!nd->cow) {
-        pg = rt_as_page_alloc();
-        if (!pg)
-            return -12;
-        nd->cow = (u32)pg;
-        for (i = 0; i < 4096u; i++)
-            ((char *)(unsigned long)pg)[i] = 0;
-    }
-    for (i = 0; i < len; i++)
-        ((char *)(unsigned long)nd->cow)[i] = ((const char *)buf)[i];
-    nd->size = len;
-    return 0;
 }
 
 void rt_srv_boot(rt_task_t *shell)

@@ -418,7 +418,13 @@ void rt_crash_record(struct rt_proc *p, u64 *frame,
                      u64 esr, u64 elr, u64 far, u32 code);
 void rt_crash_show(void);
 
-int rt_ramfs_core_store(const char *path, const void *buf, u32 len);
+#define RT_CORE_BYTES (512u + RT_POOL_MAX * 412u)
+void rt_crash_snapshot(rt_task_t *t, const u64 *frame);
+u32 rt_core_take(u32 pid, u8 *dst);
+void rt_panic_eoi(void);
+int rt_kdump_save(void);
+u32 rt_log_tail(char *out);
+void rt_kdump_show(bool logs);
 
 void rt_xvm_boot(void);
 

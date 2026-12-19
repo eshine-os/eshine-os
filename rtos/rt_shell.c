@@ -1629,6 +1629,18 @@ static void cmd_crashdemo(void)
     if (pid == (long)RT_FORK_MAGIC) {
         volatile u64 *bad = (volatile u64 *)0x4F000000UL;
 
+        long tid;
+
+        robust_word = 0;
+        tid = ux_sys6(ES_NR_clone, RT_CLONE_NEEDS,
+                      (long)(robust_thr_stack + 512), 0, 0, 0, 0);
+
+        if (!tid) {
+            for (;;)
+                ux_sys4(ES_NR_futex, (long)&robust_word, RT_FUTEX_WAIT, 0, 0);
+        }
+        if (tid < 0)
+            ux_sys1(ES_NR_exit, 1);
         ux_puts("crash: child touching wild va\n");
         __asm__ volatile(
             "stp x29, x30, [sp, #-16]!\n"
@@ -2006,6 +2018,8 @@ ham_usage:
             ux_puts("usage: logctrl [flush|stat|echo on|off]\n");
     } else if (streq(line, "crashdemo")) {
         cmd_crashdemo();
+    } else if (streq(line, "kdump")) {
+        ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 1);
     } else if (streq(line, "crashinfo")) {
         ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 0);
     } else if (starts(line, "gcore ")) {

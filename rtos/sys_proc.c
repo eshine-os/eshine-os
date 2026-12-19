@@ -188,6 +188,7 @@ long sys_fork(u64 *frame)
     ct->ttbr = rt_proc_ttbr(cp);
     ct->tid = (u64)cp->pid;
     cp->leader = ct;
+    rt_crash_snapshot(ct, (const u64 *)ct->sp);
     rt_ready_push(ct);
     return (long)cp->pid;
 }
@@ -634,7 +635,12 @@ long sys_demo(u64 *frame)
         rt_mpart_show();
         break;
     case RT_U_CRASHINFO:
-        rt_crash_show();
+        if (!rt_cur->proc || rt_cur->proc->caps != CAP_ALL)
+            return -1;
+        if (FR(1))
+            rt_kdump_show(true);
+        else
+            rt_crash_show();
         break;
     case RT_U_HEALTH:
         rt_health_show();

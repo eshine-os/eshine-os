@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+import struct
 
 from .. import recipes
 from ..registry import gate
@@ -100,7 +101,7 @@ def gate_obs_ham(ctx):
     s.expect("ham hb1 missed", 120.0, start=p3)
 
 
-@gate("46.obs.coredump", "crashdemo -> crashinfo -> ELF coreparse + gcore ELF parse + health crashes 2",
+@gate("46.obs.coredump", "threaded coreparse + gcore ELF64 + health crashes 2 + retained panic summary",
       fixture="vm0", isolated=True, weight=1, timeout_s=420.0)
 def gate_obs_coredump(ctx):
     s = ctx.s
@@ -125,6 +126,7 @@ def gate_obs_coredump(ctx):
     p_cp = _line(s, "run /bin/coreparse /var/core/core.%s" % core_pid)
     s.expect(("coredump: pid=%s cursig=11 pc=0x" % core_pid).encode(),
              60.0, start=p_cp)
+    s.expect("coredump: threads=2 auxv=4096 loads=1", 45.0, start=p_cp)
     s.expect("far=0x4f000000", 45.0, start=p_cp)
     s.expect("coredump: frames=1 0x", 45.0, start=p_cp)
 
@@ -153,27 +155,48 @@ def gate_obs_coredump(ctx):
     em = core[18] | (core[19] << 8)
     if et != 4 or em != 183:
         raise AssertionError("e_type/e_machine %d/%d != 4/183" % (et, em))
-    phoff = int.from_bytes(core[24:32], "little")
-    phentsize = core[54] | (core[55] << 8)
-    phnum = core[56] | (core[57] << 8)
-    if phoff != 64 or phentsize != 56 or phnum != 1:
-        raise AssertionError("phdr header wrong")
-    if int.from_bytes(core[64:68], "little") != 4:
-        raise AssertionError("phdr[0] not PT_NOTE")
-    npos = 120
-    namesz = int.from_bytes(core[npos:npos + 4], "little")
-    descsz = int.from_bytes(core[npos + 4:npos + 8], "little")
-    ntype = int.from_bytes(core[npos + 8:npos + 12], "little")
-    if ntype != 1 or namesz != 5 or descsz != 368:
-        raise AssertionError("NT_PRSTATUS header wrong (%d/%d/%d)"
-                             % (ntype, namesz, descsz))
-    dpos = npos + 12 + 8
-    si = int.from_bytes(core[dpos:dpos + 4], "little")
-    cursig = int.from_bytes(core[dpos + 12:dpos + 14], "little")
-    prpid = int.from_bytes(core[dpos + 16:dpos + 20], "little")
-    if si != 11 or cursig != 11 or str(prpid) != core_pid:
-        raise AssertionError("prstatus sig/pid wrong (%d/%d/%d vs %s)"
-                             % (si, cursig, prpid, core_pid))
+    header = struct.unpack_from("<16sHHIQQQIHHHHHH", core)
+    if header[0][:7] != b"\x7fELF\x02\x01\x01" or header[3:] != (
+            1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0):
+        raise AssertionError(f"ELF64 header wrong {header}")
+    note = struct.unpack_from("<II6Q", core, 64)
+    load = struct.unpack_from("<II6Q", core, 120)
+    end = 176 + note[5]
+    if note != (4, 0, 176, 0, 0, note[5], 0, 4) or end >= len(core):
+        raise AssertionError(f"PT_NOTE wrong {note}")
+    pos, threads, aux, ext = 176, [], [], []
+    while pos < end:
+        namesz, size, kind = struct.unpack_from("<III", core, pos)
+        if namesz != 5 or core[pos + 12:pos + 17] != b"CORE\x00":
+            raise AssertionError("wrong note owner")
+        pos += 20
+        if pos + size > end:
+            raise AssertionError("note crosses segment")
+        if kind == 1 and size == 392:
+            sig = struct.unpack_from("<I", core, pos)[0]
+            cur = struct.unpack_from("<H", core, pos + 12)[0]
+            tid = struct.unpack_from("<I", core, pos + 32)[0]
+            sp, pc = struct.unpack_from("<QQ", core, pos + 360)
+            if not sp or not pc or cur != sig:
+                raise AssertionError("invalid thread registers or signal")
+            threads.append((tid, sig, sp, pc))
+        elif kind == 6 and size == 32:
+            aux.append(struct.unpack_from("<4Q", core, pos))
+        elif kind == 0x50000064 and size == 72:
+            ext.append(struct.unpack_from("<QQ", core, pos + 16))
+        else:
+            raise AssertionError(f"unexpected note {kind}/{size}")
+        pos += (size + 3) & ~3
+    if (pos != end or len(threads) != 2 or threads[0][:2] != (int(core_pid), 11)
+            or threads[1][0] <= 256 or threads[1][1] or threads[1][2] == threads[0][2]
+            or aux != [(6, 4096, 0, 0)] or ext != [(threads[0][3], 0x4f000000)]):
+        raise AssertionError(f"invalid core notes {threads} {aux} {ext}")
+    sp = threads[0][2]
+    n = min(128, 4096 - sp % 4096)
+    if load != (1, 4, end, sp, 0, n, n, 1) or end + n != len(core):
+        raise AssertionError(f"invalid stack segment {load}")
+    if not any(core[end:]):
+        raise AssertionError("empty stack image")
 
     p_h = _line(s, "health")
     s.expect("health: uptime ", 60.0, start=p_h)
@@ -184,6 +207,27 @@ def gate_obs_coredump(ctx):
     s.expect("mparts 0", 30.0, start=p_h)
     s.expect("crashes 2", 30.0, start=p_h)
     s.expect("xvm seq ", 30.0, start=p_h)
+
+    p = _line(s, "logdemo 16")
+    s.expect("logdemo err line 1", 60.0, start=p)
+    p = _line(s, "overflow")
+    s.expect("kdump: magic=0x504d444b crc32=ok", 60.0, start=p)
+    s.expect("tail=0x400", 10.0, start=p)
+    s.expect("rtos panic: stack overflow", 10.0, start=p)
+    saved = re.search(rb"kdump: task=0x[0-9a-f]+ cpu=0x[01] el=0x4 pc=0x4[0-9a-f]{7}"
+                      rb" tail=0x400\r?\nkdump: crc32=0x[0-9a-f]+", s.buf[p:])
+    if not saved:
+        raise AssertionError("missing panic registers or checksum")
+    recipes.escape_pump(s, "console -> host (escape)", timeout_s=30.0)
+    p = _line(s, "vmkill 0")
+    s.expect("killed (host authority)", 45.0, start=p)
+    recipes.vm0_ready(s, ctx.env, attach=True)
+    p = _line(s, "kdump")
+    s.expect("kdump: magic=0x504d444b crc32=ok", 45.0, start=p)
+    s.expect(saved.group(0), 10.0, start=p)
+    s.expect("kdump: task name=overflower", 10.0, start=p)
+    s.expect("logdemo err line 1", 10.0, start=p)
+    s.expect("kdump: end", 10.0, start=p)
 
 
 @gate("47.obs.psci_lifecycle", "pscidemo AFFINITY_INFO, vmstat quanta, SYSTEM_RESET reboot, SYSTEM_OFF",

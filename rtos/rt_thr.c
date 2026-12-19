@@ -66,6 +66,7 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
     ct->ttbr = rt_proc_ttbr(p);
     ct->proc = p;                   /* share address space, FDs and handlers */
     ct->tid = tid;
+    rt_crash_snapshot(ct, (const u64 *)ct->sp);
     rt_ready_push(ct);
     rt_spin_unlock(&thread_publish_lock, d);
     rt_daif_load(daif);
@@ -124,6 +125,7 @@ void rt_thr_group_kill(struct rt_proc *p)
             rt_timeout_unpend(t);
         t->pend_deadline = 0;
         t->wait_mask = 0;
+        rt_crash_snapshot(t, NULL);
         rt_rdy_leave(t, RT_DEAD);
     }
     rt_daif_load(d);

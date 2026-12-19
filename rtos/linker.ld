@@ -51,5 +51,10 @@ SECTIONS
     __bss_end = .;
     .stack (NOLOAD) : { . = ALIGN(16); . += 0x2000; __stack_top = .; } :data
     .cpu1stack (NOLOAD) : { . = ALIGN(16); . += 0x1000; __cpu1_stack_top = .; } :data
+    ASSERT(. <= 0x401ff000, "kernel overlaps retained panic page")
+    .kdump 0x401ff000 (NOLOAD) : {
+        __kdump = .;
+        . += 0x1000;
+    } :NONE
     /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }
