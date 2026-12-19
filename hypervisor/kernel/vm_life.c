@@ -109,6 +109,7 @@ static int create_reserved(u32 id)
     }
 
     virtio_net_reset(vm);
+    sched_frt_reset_vm(id);
     vm->vmid = id;
     vm->n_mem = 1;
     vm->mem[0].ipa  = VM_RAM_IPA;

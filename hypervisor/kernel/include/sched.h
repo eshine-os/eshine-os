@@ -6,10 +6,33 @@
 #include <stdbool.h>
 
 #include "kernel/include/types.h"
+#include "platform/platform.h"
 
 struct vcpu;
 
-#define SCHED_QUANTUM_TICKS 1UL
+/*
+ * Major Frame FRT static partition parameters (millisecond-derived so
+ * scheduling periods stay invariant across platform host tick rates).
+ */
+#define SCHED_MAJOR_FRAME_MS    100UL
+#define SCHED_MAJOR_FRAME_TICKS ((SCHED_MAJOR_FRAME_MS * PLAT_HOST_TICK_HZ) / 1000UL)
+#define SCHED_QUANTUM_MS        20UL
+#define SCHED_QUANTUM_TICKS     ((SCHED_QUANTUM_MS * PLAT_HOST_TICK_HZ) / 1000UL)
+
+struct sched_frt_stat {
+    u64 budget_ticks;
+    u64 used_ticks;
+    u64 throttled;
+    u32 load_pct;
+};
+
+void sched_frt_init(void);
+void sched_frt_reset_vm(u32 id);
+bool sched_frt_admit(u32 id, u64 *rem_ticks);
+void sched_frt_enter(u32 id);
+bool sched_frt_charge(struct vcpu *v, bool is_tick);
+void sched_frt_leave(u32 id);
+void sched_frt_snapshot(u32 id, struct sched_frt_stat *out);
 
 /* el2_irq_guest returns the preemption decision for this IRQ only. */
 u64 el2_irq_guest(void);

@@ -62,6 +62,7 @@ void main(void)
     console_init();
     gicv3_init();
     timer_init();
+    sched_frt_init();
     vcpu_init();
     console_puts("\n" ESHINE_BANNER "\n");
     LOG_INF("log core up, mods=%u\n", elog_mod_count());
