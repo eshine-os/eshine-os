@@ -5,6 +5,104 @@
 
 #include "rt_chacha20.h"
 
+#define VRNG_BASE          0x0A003000UL
+#define VRNG_REG_MAGIC     0x00u
+#define VRNG_REG_VERSION   0x04u
+#define VRNG_REG_DEVICE_ID 0x08u
+#define VRNG_REG_DRV_FEAT  0x20u
+#define VRNG_REG_QUEUE_SEL 0x30u
+#define VRNG_REG_QUEUE_NUM 0x38u
+#define VRNG_REG_QUEUE_ALN 0x3Cu
+#define VRNG_REG_QUEUE_PFN 0x40u
+#define VRNG_REG_NOTIFY    0x50u
+#define VRNG_REG_INT_ACK   0x64u
+#define VRNG_REG_STATUS    0x70u
+#define VRNG_QNUM          8u
+
+struct vrng_desc {
+    u64 addr;
+    u32 len;
+    u16 flags;
+    u16 next;
+};
+
+struct vrng_ring {
+    struct vrng_desc desc[VRNG_QNUM];
+    volatile u16 avail_flags;
+    volatile u16 avail_idx;
+    volatile u16 avail_ring[VRNG_QNUM];
+    volatile u16 avail_used_event;
+    u8 pad[4096 - 16 * VRNG_QNUM - 6 - 2 * VRNG_QNUM];
+    volatile u16 used_flags;
+    volatile u16 used_idx;
+    volatile struct { u32 id; u32 len; } used_ring[VRNG_QNUM];
+} __attribute__((aligned(4096)));
+
+static struct vrng_ring vrng_vq;
+
+static inline u32 vrng_rd(u32 off)
+{
+    u32 v;
+
+    __asm__ volatile("ldr %w0, [%1]" : "=r"(v)
+                     : "r"(VRNG_BASE + (u64)off) : "memory");
+    return v;
+}
+
+static inline void vrng_wr(u32 off, u32 v)
+{
+    __asm__ volatile("str %w0, [%1]" :: "r"(v),
+                     "r"(VRNG_BASE + (u64)off) : "memory");
+}
+
+static void vrng_seed_from_device(void)
+{
+    static u8 hw_seed[32] __attribute__((aligned(16)));
+    volatile u8 *vp = hw_seed;
+    u8 acc = 0;
+
+    if (vrng_rd(VRNG_REG_MAGIC) != 0x74726976u ||
+        vrng_rd(VRNG_REG_VERSION) != 1u ||
+        vrng_rd(VRNG_REG_DEVICE_ID) != 4u)
+        return;
+
+    {
+        u8 *rp = (u8 *)&vrng_vq;
+
+        for (u32 i = 0; i < sizeof(vrng_vq); i++)
+            rp[i] = 0u;
+    }
+    vrng_wr(VRNG_REG_STATUS, 0u);
+    vrng_wr(VRNG_REG_STATUS, 3u);
+    vrng_wr(VRNG_REG_DRV_FEAT, 0u);
+    vrng_wr(VRNG_REG_QUEUE_SEL, 0u);
+    vrng_wr(VRNG_REG_QUEUE_NUM, VRNG_QNUM);
+    vrng_wr(VRNG_REG_QUEUE_ALN, 4096u);
+    vrng_wr(VRNG_REG_QUEUE_PFN, (u32)((u64)(unsigned long)&vrng_vq >> 12));
+    vrng_wr(VRNG_REG_STATUS, 7u);
+
+    vrng_vq.desc[0].addr = (u64)(unsigned long)hw_seed;
+    vrng_vq.desc[0].len = sizeof(hw_seed);
+    vrng_vq.desc[0].flags = 2u; /* VIRTQ_DESC_F_WRITE */
+    vrng_vq.desc[0].next = 0u;
+    vrng_vq.avail_ring[0] = 0u;
+    __asm__ volatile("dmb ishst" ::: "memory");
+    vrng_vq.avail_idx = 1u;
+    __asm__ volatile("dmb ishst" ::: "memory");
+    vrng_wr(VRNG_REG_NOTIFY, 0u);
+    __asm__ volatile("dmb ishld" ::: "memory");
+
+    if (vrng_vq.used_idx == 1u && vrng_vq.used_ring[0].len == sizeof(hw_seed)) {
+        for (u32 i = 0; i < sizeof(hw_seed); i++)
+            acc |= hw_seed[i];
+        if (acc != 0u)
+            rt_rng_entropy_add(hw_seed, RT_RNG_HARDWARE);
+    }
+    vrng_wr(VRNG_REG_INT_ACK, 1u);
+    for (u32 i = 0; i < sizeof(hw_seed); i++)
+        vp[i] = 0u;
+}
+
 static unsigned long rng_lock;
 static struct {
     u32 key[8];
@@ -142,12 +240,15 @@ static void srv_random(void *arg)
 
 void rt_rng_boot(void)
 {
+    vrng_seed_from_device();
     u64 d = rt_spin_lock(&rng_lock);
 
     rng_init_locked();
     enum rt_rng_quality quality = rng_state.quality;
     rt_spin_unlock(&rng_lock, d);
-    if (quality == RT_RNG_DEGRADED)
+    if (quality == RT_RNG_HARDWARE)
+        rt_puts("rng: virtio-rng entropy seeded\n");
+    else
         rt_puts("rng: RT_RNG_DEGRADED (no hardware entropy)\n");
     if (!rt_task_create("rngsrv", srv_random, NULL, 8))
         rt_puts("srv: rngsrv spawn failed\n");

@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Julian Chu
+# Static SBOM and license ledger for the optional eshine-image-dev recipe.
+# Production eshine-image.bb (minimal) and tools/ramfs-release.allowlist
+# remain completely untouched and free of GPLv3 packages.
+
+image: eshine-image-dev
+layer: meta-eshine
+layerseries_compat: scarthgap
+opt_in_only: true
+minimal_image_recipe: meta-eshine/recipes-eshine/images/eshine-image.bb
+minimal_image_gplv3_free: true
+ramfs_release_allowlist: tools/ramfs-release.allowlist
+ramfs_release_allowlist_gplv3_free: true
+
+packages:
+  - name: dropbear
+    license: MIT
+    oe_layer: openembedded-core
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: Lightweight SSH server and client for VM2 developer access
+
+  - name: openssl
+    license: Apache-2.0
+    oe_layer: openembedded-core
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: TLS and cryptographic CLI utilities for VM2 development
+
+  - name: strace
+    license: LGPL-2.1-or-later AND GPL-2.0-or-later
+    oe_layer: openembedded-core
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: System call tracer for VM2 Linux debugging
+
+  - name: gdb
+    license: GPL-3.0-only AND LGPL-3.0-only
+    oe_layer: openembedded-core
+    gplv3: true
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: Opt-in developer debugger isolated from minimal/release images
+
+  - name: iproute2
+    license: GPL-2.0-only
+    oe_layer: openembedded-core
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: Network interface and routing diagnostics for VM2
+
+  - name: fio
+    license: GPL-2.0-only
+    oe_layer: meta-openembedded/meta-oe
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: Flexible I/O benchmarking for VirtIO block validation
+
+  - name: iperf3
+    license: BSD-3-Clause
+    oe_layer: meta-openembedded/meta-oe
+    gplv3: false
+    in_minimal_image: false
+    in_ramfs_release_allowlist: false
+    role: Network throughput benchmarking for VirtIO net validation

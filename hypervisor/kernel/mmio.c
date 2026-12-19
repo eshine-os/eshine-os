@@ -3,6 +3,9 @@
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/virtio.h"
+#include "drivers/include/virtio_rng.h"
+#include "drivers/include/virtio_con.h"
+#include "drivers/include/virtio_vsock.h"
 #include "drivers/include/vuart.h"
 #include "drivers/include/vgic.h"
 #include "kernel/include/console.h"
@@ -73,6 +76,30 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                 else if (srt != 31)
                     v->gprs[srt] = virtio_net_mmio_read(vm, (u32)vm->vmid,
                                                         ipa - d->ipa);
+                break;
+            case VM_DEV_VIRTIO_RNG:
+                if (wnr)
+                    virtio_rng_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
+                                          srt == 31 ? 0 : v->gprs[srt]);
+                else if (srt != 31)
+                    v->gprs[srt] = virtio_rng_mmio_read(vm, (u32)vm->vmid,
+                                                        ipa - d->ipa);
+                break;
+            case VM_DEV_VIRTIO_CON:
+                if (wnr)
+                    virtio_con_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
+                                          srt == 31 ? 0 : v->gprs[srt]);
+                else if (srt != 31)
+                    v->gprs[srt] = virtio_con_mmio_read(vm, (u32)vm->vmid,
+                                                        ipa - d->ipa);
+                break;
+            case VM_DEV_VIRTIO_VSOCK:
+                if (wnr)
+                    virtio_vsock_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
+                                            srt == 31 ? 0 : v->gprs[srt]);
+                else if (srt != 31)
+                    v->gprs[srt] = virtio_vsock_mmio_read(vm, (u32)vm->vmid,
+                                                          ipa - d->ipa);
                 break;
             case VM_DEV_VGICD:
                 if (wnr) {

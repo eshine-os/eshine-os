@@ -144,6 +144,10 @@ _Static_assert(VM_ALIGNED(PLAT_GUEST_UART_IPA, VM_PAGE_SIZE) &&
                VM_ALIGNED(VM_GICR_SIZE(ESHINE_MAX_VCPUS), VM_PAGE_SIZE) &&
                VM_ALIGNED(PLAT_GUEST_VIRTIO_BLK_IPA, VM_PAGE_SIZE) &&
                VM_ALIGNED(PLAT_GUEST_VIRTIO_NET_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(VIRTIO_EXT_BASE, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_VIRTIO_RNG_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_VIRTIO_CON_IPA, VM_PAGE_SIZE) &&
+               VM_ALIGNED(PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_PAGE_SIZE) &&
                VM_ALIGNED(VM_VIRTIO_SIZE, VM_PAGE_SIZE),
                "Guest MMIO IPA ranges must be 4KB page-aligned");
 _Static_assert(VM_IN_WINDOW(PLAT_GUEST_UART_IPA, VM_UART_SIZE, 0UL, PLAT_GUEST_RAM_IPA) &&
@@ -153,6 +157,14 @@ _Static_assert(VM_IN_WINDOW(PLAT_GUEST_UART_IPA, VM_UART_SIZE, 0UL, PLAT_GUEST_R
                VM_IN_WINDOW(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
                             0UL, PLAT_GUEST_RAM_IPA) &&
                VM_IN_WINDOW(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(VIRTIO_EXT_BASE, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE,
+                            0UL, PLAT_GUEST_RAM_IPA) &&
+               VM_IN_WINDOW(PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE,
                             0UL, PLAT_GUEST_RAM_IPA),
                "Guest MMIO IPAs must reside below guest RAM IPA");
 _Static_assert(VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
@@ -163,18 +175,66 @@ _Static_assert(VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
                                   PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
                                   PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  VIRTIO_EXT_BASE, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_UART_IPA, VM_UART_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
                                   PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS)) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
                                   PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
                                   PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
                                   PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
                                   PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(ESHINE_MAX_VCPUS),
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
                VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
-                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE),
+                                  PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                                  VIRTIO_EXT_BASE, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                                  VIRTIO_EXT_BASE, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(VIRTIO_EXT_BASE, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(VIRTIO_EXT_BASE, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(VIRTIO_EXT_BASE, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE) &&
+               VM_RANGES_DISJOINT(PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE,
+                                  PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE),
                "Guest MMIO IPA ranges must be pairwise non-overlapping");
 
 /*
@@ -218,13 +278,16 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .xvm_eligible = VM0_XVM_ELIGIBLE,
         .xvm_default_allow = VM0_XVM_DEFAULT_ALLOW,
         .has_vnet = VM0_HAS_VNET,
-        .n_mmio = 5U,
+        .n_mmio = 8U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM0_NVCPU) },
-            { PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE },
+            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM0_NVCPU) },
+            { PLAT_GUEST_VIRTIO_NET_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
         },
     },
     [1] = {
@@ -243,12 +306,15 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .xvm_eligible = VM1_XVM_ELIGIBLE,
         .xvm_default_allow = VM1_XVM_DEFAULT_ALLOW,
         .has_vnet = VM1_HAS_VNET,
-        .n_mmio = 4U,
+        .n_mmio = 7U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM1_NVCPU) },
+            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM1_NVCPU) },
+            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
         },
     },
     [2] = {
@@ -267,13 +333,16 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .xvm_eligible = VM2_XVM_ELIGIBLE,
         .xvm_default_allow = VM2_XVM_DEFAULT_ALLOW,
         .has_vnet = VM2_HAS_VNET,
-        .n_mmio = 5U,
+        .n_mmio = 8U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,       VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,       VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,       VM_GICR_SIZE(VM2_NVCPU) },
-            { PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE },
+            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
+            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
+            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM2_NVCPU) },
+            { PLAT_GUEST_VIRTIO_NET_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
+            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
         },
     },
 };

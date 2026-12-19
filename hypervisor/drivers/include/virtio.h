@@ -7,6 +7,7 @@
 
 #include "kernel/include/types.h"
 #include "platform/platform.h"
+#include "drivers/include/virtio_vq.h"
 
 struct eshine_vm;
 
@@ -37,8 +38,6 @@ struct eshine_vm;
 #define VIRTIO_STATUS_DRIVER      0x02u
 #define VIRTIO_STATUS_DRIVER_OK   0x04u
 #define VIRTIO_STATUS_FAILED      0x80u
-
-#define VIRTQ_DESC_F_NEXT        0x01u
 
 struct virtio_mmio {
     u32 status;

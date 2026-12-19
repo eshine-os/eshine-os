@@ -19,6 +19,9 @@
 #define GIC_SPI_VIRTIO   35UL
 #define GIC_SPI_VNET     36UL
 #define GIC_SPI_EXT      37UL
+#define GIC_SPI_VRNG     38UL
+#define GIC_SPI_VCON     39UL
+#define GIC_SPI_VSOCK    40UL
 void vgic_route_ext(bool pending);
 #define IAR_SPURIOUS    1023UL
 
@@ -76,6 +79,7 @@ void vgic_inject_uart(void);
 void vgic_inject_sgi(u32 intid, u8 prio);
 void vgic_inject_virtio(void);
 void vgic_inject_vnet(void);
+void vgic_inject_virtio_spi(u32 intid);
 void vgic_wake_waiter(void);
 
 #endif /* ESHINE_GICV3_H */

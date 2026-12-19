@@ -7,6 +7,9 @@
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/vuart.h"
 #include "drivers/include/virtio.h"
+#include "drivers/include/virtio_rng.h"
+#include "drivers/include/virtio_con.h"
+#include "drivers/include/virtio_vsock.h"
 #include "drivers/include/vgic.h"
 #include "kernel/include/types.h"
 #include "kernel/include/vcpu.h"
@@ -16,14 +19,17 @@
 extern u32 vm_cpu_map[ESHINE_MAX_VMS][ESHINE_MAX_VCPUS];
 /* Each vCPU stays on its assigned physical CPU. */
 #define ESHINE_MAX_MEM    4
-#define ESHINE_MAX_DEV    6
+#define ESHINE_MAX_DEV    10
 #define VM_DEV_EXT 6UL
 
 #define VM_DEV_VUART  1UL
 #define VM_DEV_VIRTIO 2UL
 #define VM_DEV_VGICD  3UL
 #define VM_DEV_VGICR  4UL
-#define VM_DEV_VIRTIO_NET 5UL
+#define VM_DEV_VIRTIO_NET   5UL
+#define VM_DEV_VIRTIO_RNG   7UL
+#define VM_DEV_VIRTIO_CON   8UL
+#define VM_DEV_VIRTIO_VSOCK 9UL
 
 enum vm_state {
     VM_INIT,
@@ -42,10 +48,13 @@ struct eshine_vm {
     struct vcpu       vcpus[ESHINE_MAX_VCPUS];
     struct mem_region mem[ESHINE_MAX_MEM];
     struct vm_device  devices[ESHINE_MAX_DEV];
-    struct vuart      vu;
-    struct virtio_mmio virtio;
-    struct virtio_net vnet;
-    struct vgic       vgic;
+    struct vuart        vu;
+    struct virtio_mmio  virtio;
+    struct virtio_net   vnet;
+    struct virtio_rng   vrng;
+    struct virtio_con   vcon;
+    struct virtio_vsock vsock;
+    struct vgic         vgic;
     struct vm_space   space;
 };
 
