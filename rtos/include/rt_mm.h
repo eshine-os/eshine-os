@@ -38,6 +38,8 @@ struct rt_vma {
     u64 start, end;
     u32 pool;
     u32 shm_id;
+    u32 flags;
+    u32 _pad;
 };
 
 struct rt_proc {

@@ -9,7 +9,8 @@ int rt_copy_from_user(void *dst, const void *src, u64 len);
 int rt_copy_to_user(void *dst, const void *src, u64 len);
 int rt_get_user_u32(u32 *dst, const void *src);
 int rt_put_user_u32(void *dst, u32 val);
-long rt_futex(struct rt_proc *p, u64 uaddr, u32 op, u32 val, u64 ticks);
+long rt_futex(struct rt_proc *p, u64 uaddr, u32 op, u32 val,
+              u64 ticks, u64 uaddr2);
 long rt_futex_wake_key(struct rt_proc *p, u64 va, u32 n);
 int  rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer);
 int  rt_sig_kill(int pid, u32 sig);

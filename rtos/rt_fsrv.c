@@ -661,6 +661,57 @@ static void srv_ramfs(void *arg)
             }
             break;
         }
+        case RT_FDOP_MMAP_PAGE: {
+            struct srv_ocb *o = req.ocb >= RF_DIR_TAG ? NULL :
+                ocb_get((int)req.ocb);
+            struct rf_node *nd;
+            u64 dst_pa = 0;
+            u32 off = req.a, n = 0, i2;
+            const char *src;
+            char *dst;
+
+            if (ri.from_user) {
+                r = -ES_EPERM;
+                break;
+            }
+            if (!o || o->node >= rf_nnode) {
+                r = req.ocb >= RF_DIR_TAG ? -ES_EINVAL : -ES_EBADF;
+                break;
+            }
+            nd = &rf_nodes[o->node];
+            if (!nd->path[0]) {
+                r = -ES_ENOENT;
+                break;
+            }
+            if (core_path(nd->path)) {
+                r = -ES_EPERM;
+                break;
+            }
+            for (i2 = 0; i2 < 8; i2++)
+                dst_pa |= ((u64)(u8)req.data[i2]) << (i2 * 8);
+            if (!rt_as_pool_owned_pa(dst_pa) || (off & 4095u)) {
+                r = -ES_EINVAL;
+                break;
+            }
+            if (req.rsv == 1u && off >= nd->size) {
+                r = -ES_EINVAL;
+                break;
+            }
+            dst = (char *)(unsigned long)dst_pa;
+            if (off < nd->size) {
+                n = nd->size - off;
+                if (n > 4096u)
+                    n = 4096u;
+                src = (nd->cow ? (const char *)(unsigned long)nd->cow
+                               : rt_ramfs_start + nd->off) + off;
+                for (i2 = 0; i2 < n; i2++)
+                    dst[i2] = src[i2];
+            }
+            for (i2 = n; i2 < 4096u; i2++)
+                dst[i2] = 0;
+            r = (long)nd->size;
+            break;
+        }
         default:
             r = -22;
         }
@@ -1107,6 +1158,32 @@ long rt_fd_write(struct rt_proc *p, int fd, const char *kbuf, u32 len)
     if (!file)
         return -9;
     status = rt_fd_write_file(file, kbuf, len);
+    rt_fd_put(file);
+    return status;
+}
+
+long rt_fd_ramfs_mmap_page(struct rt_proc *p, int fd, u32 file_off,
+                           u64 dst_pa, bool check_eof)
+{
+    struct rt_open_file *file = rt_fd_get(p, fd, NULL);
+    struct rt_fdreq req;
+    long status;
+    u32 i;
+
+    if (!file)
+        return -ES_EBADF;
+    if (file->console) {
+        rt_fd_put(file);
+        return -ES_EINVAL;
+    }
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_MMAP_PAGE;
+    req.a = file_off;
+    req.ocb = file->ocb;
+    req.rsv = check_eof ? 1u : 0u;
+    for (i = 0; i < 8; i++)
+        req.data[i] = (char)((dst_pa >> (i * 8)) & 0xFFu);
+    status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
     rt_fd_put(file);
     return status;
 }

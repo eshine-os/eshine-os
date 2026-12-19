@@ -290,6 +290,8 @@ void rt_task_wake_sleepers(void)
                 rt_msg_timeout(t);
             } else if (t->wait_src == RT_WSRC_MUT) {
                 rt_mutex_timeout(t);
+            } else if (t->wait_src == RT_WSRC_FUTX || t->wait_src == RT_WSRC_FPI) {
+                rt_futex_timeout(t);
             } else {
                 rt_timeout_unpend(t);
                 t->pend_deadline = 0;

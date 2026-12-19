@@ -18,3 +18,4 @@ from . import ham_policy     # noqa: F401
 from . import vm2_io         # noqa: F401
 from . import vgic_overflow  # noqa: F401
 from . import hrtimer        # noqa: F401
+from . import mmap_futex     # noqa: F401
