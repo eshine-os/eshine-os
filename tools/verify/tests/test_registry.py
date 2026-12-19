@@ -35,7 +35,7 @@ class RegistryTest(unittest.TestCase):
         green = selection.select(suite="green").gates
         smoke = selection.select(suite="smoke").gates
         heavy = selection.select(suite="heavy").gates
-        self.assertEqual(len(green), 54)
+        self.assertEqual(len(green), 69)
         self.assertEqual(len(smoke), 4)
         self.assertEqual(len(heavy), 2)
 
@@ -89,7 +89,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(unknown, [])
         self.assertTrue(all(
             gid.split(".", 1)[1].startswith("host.") for gid in matched))
-        self.assertEqual(len(matched), 5)
+        self.assertEqual(len(matched), 12)
 
         matched_wc, unknown_wc = selection.resolve_gate_spec(
             "rtos.*,net.vm0_vm2_udp,no.such_gate", all_ids)
