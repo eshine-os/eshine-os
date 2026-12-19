@@ -190,10 +190,14 @@ void rt_syscall_dispatch(u64 *frame)
 
     if (r == ES_ERESTARTSYS) {
         /*
-         * Rewind ELR to the SVC and preserve x0. Sigreturn will retry the
-         * call with its original arguments.
+         * SA_RESTART: rewind ELR to the SVC and preserve x0 so sigreturn
+         * retries the call with its original arguments. Without SA_RESTART
+         * the interrupted call fails with -EINTR instead.
          */
-        frame[0] -= 4;
+        if (rt_sig_restartable())
+            frame[0] -= 4;
+        else
+            FR(0) = -(long)ES_EINTR;
     } else {
         FR(0) = (u64)r;
     }

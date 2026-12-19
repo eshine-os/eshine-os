@@ -34,6 +34,15 @@ struct rt_fd {
 
 enum { RT_PROC_CREATE, RT_PROC_RUN, RT_PROC_ZOMBIE, RT_PROC_EXITING };
 
+/* One queued real-time signal instance; never coalesced, never heap. */
+struct rt_sigq_ent {
+    u32 sig;
+    u32 code;
+    u64 value;
+    u32 sender;
+    u32 _pad;
+};
+
 struct rt_vma {
     u64 start, end;
     u32 pool;
@@ -59,12 +68,22 @@ struct rt_proc {
     u64 sig_hand[RT_SIG_MAX];
     u64 sig_rest[RT_SIG_MAX];
     u64 sig_val[RT_SIG_MAX];
+    u32 sig_flags[RT_SIG_MAX];
+    u32 sig_code[RT_SIG_MAX];
+    u32 sig_sender[RT_SIG_MAX];
+    unsigned long sigq_lock;
+    struct rt_sigq_ent sigq[RT_SIGQ_DEPTH];
+    u32 sigq_head;
+    u32 sigq_cnt;
+    u64 sig_uc_va;              /* delivered ucontext VA, 0 = legacy frame */
     u32 sig_pending;
     u32 sig_blocked;
     u32 sig_active;
     u32 _pad1;
     u64 sig_saved[34];
     u64 sig_saved_usp;
+    /* Kernel-side build buffer for the SA_SIGINFO user-stack frame. */
+    u64 sig_frame_buf[RT_SIGFRAME_BYTES / 8];
     struct rt_task *leader;
     u64 brk;
     u64 caps;

@@ -673,7 +673,7 @@ static void cmd_sigdemo(void)
     long pid, r, st = 0;
     static struct { long sec, nsec; } sig_ts;
 
-    ux_sys2(ES_NR_rt_sigaction, 10, (long)sig_handler);
+    ux_sys4(ES_NR_rt_sigaction, 10, (long)sig_handler, 0, ES_SA_RESTART);
     sig_ts.sec = 10;
     sig_ts.nsec = 0;
     pid = ux_sys0(ES_NR_fork);
@@ -1579,6 +1579,352 @@ static void cmd_sigdemo2(void)
     }
     ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
     ux_puts("sigdemo2: done\n");
+}
+
+/*
+ * siginfodemo: static RT sigqueue (FIFO, no coalescing, -EAGAIN when full),
+ * SA_SIGINFO siginfo_t/ucontext_t delivery, SA_RESTART policy, and
+ * rt_sigreturn PSTATE/PC/SP hardening.
+ */
+static u64 siginfo_vals[RT_SIGQ_DEPTH];
+static u32 siginfo_cnt;
+static u32 siginfo_bad;
+static long siginfo_parent;
+static u32 siginfo_word;
+static struct { long sec, nsec; } siginfo_ts = {10, 0};
+
+static void siginfo_handler(long sig, void *info, void *uc)
+{
+    const u8 *si = (const u8 *)info;
+    u32 signo, code, pid;
+
+    (void)uc;
+    signo = *(const u32 *)(si + RT_SI_SIGNO_OFF);
+    code = *(const u32 *)(si + RT_SI_CODE_OFF);
+    pid = *(const u32 *)(si + RT_SI_PID_OFF);
+    if (signo != (u32)sig || (long)(int)code != ES_SI_QUEUE ||
+        pid != (u32)siginfo_parent)
+        siginfo_bad++;
+    if (siginfo_cnt < RT_SIGQ_DEPTH)
+        siginfo_vals[siginfo_cnt] = *(const u64 *)(si + RT_SI_VALUE_OFF);
+    siginfo_cnt++;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_restart_handler(long sig, long val)
+{
+    (void)sig;
+    (void)val;
+    siginfo_word = 1;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_plain_handler(long sig, long val)
+{
+    (void)sig;
+    (void)val;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_pstate_handler(long sig, void *info, void *uc)
+{
+    (void)sig;
+    (void)info;
+    /* Forge EL1h with DAIF masked; sigreturn must sanitize back to EL0t. */
+    *(u64 *)((u8 *)uc + RT_MC_PSTATE_OFF) = 0x3C5ULL;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_pc_handler(long sig, void *info, void *uc)
+{
+    (void)sig;
+    (void)info;
+    *(u64 *)((u8 *)uc + RT_MC_PC_OFF) = 0x80000000ULL;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_sp_handler(long sig, void *info, void *uc)
+{
+    (void)sig;
+    (void)info;
+    *(u64 *)((u8 *)uc + RT_MC_SP_OFF) = 0x50000000ULL;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_gpr_handler(long sig, void *info, void *uc)
+{
+    (void)sig;
+    (void)info;
+    *(u64 *)((u8 *)uc + RT_MC_REGS_OFF) = 0x1234ULL;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void siginfo_redirect(void)
+{
+    ux_puts("siginfo: pc redirect ok\n");
+    ux_sys1(ES_NR_exit, 0);
+}
+
+static void siginfo_redirect_handler(long sig, void *info, void *uc)
+{
+    (void)sig;
+    (void)info;
+    *(u64 *)((u8 *)uc + RT_MC_PC_OFF) = (u64)(unsigned long)&siginfo_redirect;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+void siginfo_ro_entry(void);
+
+/*
+ * Runs on a read-only mmap stack after exec_setup. Leaf SVCs only: any
+ * stack write would fault before the signal frame does. kill() exit must
+ * fail the SA_SIGINFO frame copy and terminate the process with 139.
+ */
+__asm__(
+    ".balign 4\n"
+    ".global siginfo_ro_entry\n"
+    ".type siginfo_ro_entry, %function\n"
+    "siginfo_ro_entry:\n"
+    "mov     x8, #172\n"
+    "svc     #0\n"
+    "mov     x1, #26\n"
+    "mov     x8, #129\n"
+    "svc     #0\n"
+    "mov     x0, #1\n"
+    "mov     x8, #93\n"
+    "svc     #0\n"
+    ".size siginfo_ro_entry, .-siginfo_ro_entry\n"
+);
+
+static void siginfo_drain(u32 want)
+{
+    u32 i;
+
+    for (i = 0; i < 64 && siginfo_cnt < want; i++)
+        ux_sys0(ES_NR_getpid);
+}
+
+static void siginfo_check_reap(long pid, long want, const char *face)
+{
+    long st = 0;
+
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (st != want) {
+        ux_puts("siginfo: FAIL ");
+        ux_puts(face);
+        ux_puts(" st=");
+        sys_put_dec((u64)st);
+        ux_puts("\n");
+    }
+}
+
+static void cmd_siginfodemo(void)
+{
+    long pid, r, va, fail = 0;
+    u64 block, old;
+    u32 i;
+
+    siginfo_parent = ux_sys0(ES_NR_getpid);
+    ux_sys4(ES_NR_rt_sigaction, ES_SIGRT_MIN, (long)siginfo_handler, 0,
+            ES_SA_SIGINFO);
+
+    /* Face 1: duplicate RT signals queue FIFO without coalescing. */
+    block = 1u << ES_SIGRT_MIN;
+    ux_sys3(ES_NR_rt_sigprocmask, 0, (long)&block, (long)&old);
+    for (i = 0; i < 3; i++)
+        ux_sys3(ES_NR_rt_sigqueueinfo, siginfo_parent, ES_SIGRT_MIN,
+                111 * (i + 1));
+    siginfo_cnt = 0;
+    siginfo_bad = 0;
+    ux_sys3(ES_NR_rt_sigprocmask, 1, (long)&block, (long)&old);
+    siginfo_drain(3);
+    if (siginfo_cnt == 3 && siginfo_vals[0] == 111 &&
+        siginfo_vals[1] == 222 && siginfo_vals[2] == 333)
+        ux_puts("siginfo: fifo 111 222 333 ok\n");
+    else {
+        ux_puts("siginfo: FAIL fifo cnt=");
+        sys_put_dec(siginfo_cnt);
+        ux_puts("\n");
+        fail++;
+    }
+    if (!siginfo_bad)
+        ux_puts("siginfo: fields signo/code/pid ok\n");
+    else {
+        ux_puts("siginfo: FAIL siginfo fields\n");
+        fail++;
+    }
+
+    /* Face 2: a full static ring rejects the next sender with -EAGAIN. */
+    ux_sys3(ES_NR_rt_sigprocmask, 0, (long)&block, (long)&old);
+    for (i = 0; i < RT_SIGQ_DEPTH; i++) {
+        r = ux_sys3(ES_NR_rt_sigqueueinfo, siginfo_parent, ES_SIGRT_MIN,
+                    i + 1);
+        if (r)
+            fail++;
+    }
+    r = ux_sys3(ES_NR_rt_sigqueueinfo, siginfo_parent, ES_SIGRT_MIN, 999);
+    siginfo_cnt = 0;
+    ux_sys3(ES_NR_rt_sigprocmask, 1, (long)&block, (long)&old);
+    siginfo_drain(RT_SIGQ_DEPTH);
+    if (r == -ES_EAGAIN)
+        ux_puts("siginfo: queue full -EAGAIN ok\n");
+    else {
+        ux_puts("siginfo: FAIL queue full r=");
+        sys_put_dec((u64)(-r));
+        ux_puts("\n");
+        fail++;
+    }
+    for (i = 0; i < RT_SIGQ_DEPTH; i++)
+        if (siginfo_vals[i] != i + 1)
+            break;
+    if (siginfo_cnt == RT_SIGQ_DEPTH && i == RT_SIGQ_DEPTH)
+        ux_puts("siginfo: drain 8 fifo ok\n");
+    else {
+        ux_puts("siginfo: FAIL drain cnt=");
+        sys_put_dec(siginfo_cnt);
+        ux_puts("\n");
+        fail++;
+    }
+
+    /* Face 3: SA_RESTART rewinds the interrupted futex wait. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 10, (long)siginfo_restart_handler, 0,
+                ES_SA_RESTART);
+        r = ux_sys4(ES_NR_futex, (long)&siginfo_word, RT_FUTEX_WAIT, 0,
+                    (long)&siginfo_ts);
+        ux_puts(r == -ES_EAGAIN ? "siginfo: SA_RESTART -EAGAIN ok\n"
+                                : "siginfo: FAIL restart r\n");
+        ux_sys1(ES_NR_exit, 7);
+    }
+    ux_sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
+    ux_sys2(ES_NR_kill, pid, 10);
+    siginfo_check_reap(pid, 7, "restart reap");
+
+    /* Face 4: without SA_RESTART the same wait yields -EINTR. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 10, (long)siginfo_plain_handler, 0, 0);
+        r = ux_sys4(ES_NR_futex, (long)&siginfo_word, RT_FUTEX_WAIT, 0,
+                    (long)&siginfo_ts);
+        ux_puts(r == -ES_EINTR ? "siginfo: no SA_RESTART -EINTR ok\n"
+                               : "siginfo: FAIL eintr r\n");
+        ux_sys1(ES_NR_exit, 7);
+    }
+    ux_sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
+    ux_sys2(ES_NR_kill, pid, 10);
+    siginfo_check_reap(pid, 7, "eintr reap");
+
+    /* Face 5: forged PSTATE is sanitized; the process resumes at EL0. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 25, (long)siginfo_pstate_handler, 0,
+                ES_SA_SIGINFO);
+        ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 25);
+        ux_puts("siginfo: forged pstate sanitized ok\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    siginfo_check_reap(pid, 0, "pstate reap");
+
+    /* Face 6: forged kernel PC is rejected with a fault termination. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 25, (long)siginfo_pc_handler, 0,
+                ES_SA_SIGINFO);
+        ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 25);
+        ux_sys1(ES_NR_exit, 1);
+    }
+    {
+        long st = 0;
+
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+        if (st == 139)
+            ux_puts("siginfo: forged pc rejected ok\n");
+        else {
+            ux_puts("siginfo: FAIL pc st=");
+            sys_put_dec((u64)st);
+            ux_puts("\n");
+            fail++;
+        }
+    }
+
+    /* Face 7: forged out-of-window SP is rejected the same way. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 25, (long)siginfo_sp_handler, 0,
+                ES_SA_SIGINFO);
+        ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 25);
+        ux_sys1(ES_NR_exit, 1);
+    }
+    {
+        long st = 0;
+
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+        if (st == 139)
+            ux_puts("siginfo: forged sp rejected ok\n");
+        else {
+            ux_puts("siginfo: FAIL sp st=");
+            sys_put_dec((u64)st);
+            ux_puts("\n");
+            fail++;
+        }
+    }
+
+    /* Face 8: edited ucontext GPRs reach the resumed context. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 27, (long)siginfo_gpr_handler, 0,
+                ES_SA_SIGINFO);
+        r = ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 27);
+        ux_puts(r == 0x1234 ? "siginfo: gpr restore ok\n"
+                            : "siginfo: FAIL gpr r\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    siginfo_check_reap(pid, 0, "gpr reap");
+
+    /* Face 9: a legitimate in-window PC redirect is honored. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 28, (long)siginfo_redirect_handler, 0,
+                ES_SA_SIGINFO);
+        ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 28);
+        ux_sys1(ES_NR_exit, 1);
+    }
+    siginfo_check_reap(pid, 0, "redirect reap");
+
+    /* Face 10: an unwritable user stack terminates cleanly, no panic. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        va = ux_sys3(ES_NR_mmap, 0, 0x2000, UX_PROT_READ | UX_PROT_WRITE);
+        ux_sys4(ES_NR_rt_sigaction, 26, (long)siginfo_handler, 0,
+                ES_SA_SIGINFO);
+        if (va <= 0 ||
+            ux_sys3(UX_NR_MPROTECT, va, 0x2000, UX_PROT_READ))
+            ux_sys1(ES_NR_exit, 1);
+        ux_sys3(ES_NR_exec_setup, (long)siginfo_ro_entry, va + 0x2000, 0);
+        ux_sys1(ES_NR_exit, 1);
+    }
+    {
+        long st = 0;
+
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+        if (st == 139)
+            ux_puts("siginfo: unwritable stack terminated ok\n");
+        else {
+            ux_puts("siginfo: FAIL stack st=");
+            sys_put_dec((u64)st);
+            ux_puts("\n");
+            fail++;
+        }
+    }
+
+    if (!fail)
+        ux_puts("siginfo: all ok\n");
+    else {
+        ux_puts("siginfo: FAIL count=");
+        sys_put_dec((u64)fail);
+        ux_puts("\n");
+    }
 }
 
 static long timer_fire_cnt;
@@ -2599,6 +2945,8 @@ static void shell_line(char *line)
         cmd_scheddemo();
     } else if (streq(line, "sigdemo2")) {
         cmd_sigdemo2();
+    } else if (streq(line, "siginfodemo")) {
+        cmd_siginfodemo();
     } else if (streq(line, "timerdemo")) {
         cmd_timerdemo();
     } else if (streq(line, "robustdemo")) {
@@ -2762,7 +3110,7 @@ ham_usage:
     } else if (line[0]) {
         ux_puts("rtos: try echo <t> | selftest | utest | ps | spawn <n> | sleep [1-9]"
                  " | forkdemo | mmapdemo | exedemo | ipcdemo | pulsedemo | abortdemo | fddemo"
-                 " | futexdemo | sigdemo | sigqdemo | wrdemo | lsdemo | fblkdemo | shmdemo | msgseg | mqdemo | pipedemo | longdemo | run <p>"
+                 " | futexdemo | sigdemo | sigqdemo | siginfodemo | wrdemo | lsdemo | fblkdemo | shmdemo | msgseg | mqdemo | pipedemo | longdemo | run <p>"
                  " | fp | fpdual | fpstat | hb | yield | semdemo | mutexdemo"
                  " | pidemo | eventdemo | queuedemo | smpdemo | ipidemo | fpsmp | tmodemo | swtdemo | irqdemo | lowdemo"
                  " | stkdemo | stackcheck | overflow | host | exit\n");
