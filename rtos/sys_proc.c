@@ -220,7 +220,9 @@ long sys_sigaction(u64 *frame)
 {
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    return rt_sig_action(rt_cur->proc, (u32)FR(0), FR(1), FR(2));
+    /* FR(3) carries flags; legacy 2/3-arg callers pass zero or sigsetsize,
+     * which masks to no supported bits and keeps the classic face. */
+    return rt_sig_action(rt_cur->proc, (u32)FR(0), FR(1), FR(2), (u32)FR(3));
 }
 
 long sys_sigqueueinfo(u64 *frame)
@@ -239,7 +241,17 @@ long sys_sigtimedwait(u64 *frame)
 
 long sys_rt_sigreturn(u64 *frame)
 {
-    return rt_sig_return(frame);
+    int fault = 0;
+    long r = rt_sig_return(frame, &fault);
+
+    if (fault) {
+        /* Forged or unreadable ucontext: terminate with a fault record. */
+        rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, 139u);
+        frame[2] = 139;
+        sys_exit(frame);
+        __builtin_unreachable();
+    }
+    return r;
 }
 
 long sys_set_tid_address(u64 *frame)

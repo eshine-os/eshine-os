@@ -133,6 +133,45 @@ struct rt_fdreq {
 #define ES_NR_rt_sigaction 134
 #define ES_NR_rt_sigreturn 139
 #define RT_SIG_MAX          32u
+
+/* Signal action flags (Linux arm64 values). Only these bits are honored. */
+#define ES_SA_SIGINFO       4u
+#define ES_SA_RESTORER      0x04000000u
+#define ES_SA_RESTART       0x10000000u
+#define ES_SA_SUPPORTED     (ES_SA_SIGINFO | ES_SA_RESTORER | ES_SA_RESTART)
+
+/*
+ * Real-time signal class: 24..31 queue FIFO without coalescing in a static
+ * per-process ring; 1..23 keep the classic coalescing bitmap face.
+ */
+#define ES_SIGRT_MIN        24u
+#define RT_SIGQ_DEPTH       8u
+#define ES_SI_USER          0
+#define ES_SI_QUEUE         (-1)
+
+/*
+ * SA_SIGINFO user-stack frame: siginfo_t (128B) followed by ucontext_t
+ * (4560B) in the Linux arm64 layout. Offsets are from the ucontext base.
+ */
+#define RT_SIGINFO_BYTES    128u
+#define RT_UC_BYTES         4560u
+#define RT_SIGFRAME_BYTES   (RT_SIGINFO_BYTES + RT_UC_BYTES)
+#define RT_SI_SIGNO_OFF     0u
+#define RT_SI_CODE_OFF      8u
+#define RT_SI_PID_OFF       16u
+#define RT_SI_VALUE_OFF     24u
+#define RT_UC_STACK_OFF     16u
+#define RT_UC_MCONTEXT_OFF  48u
+#define RT_MC_FAULT_OFF     48u
+#define RT_MC_REGS_OFF      56u
+#define RT_MC_SP_OFF        304u
+#define RT_MC_PC_OFF        312u
+#define RT_MC_PSTATE_OFF    320u
+#define RT_MC_RESERVED_OFF  336u
+#define RT_UC_SIGMASK_OFF   4432u
+#define RT_ARM64_CTX_MAGIC  0x46508001u
+/* Restored PSTATE keeps NZCV only: EL0t, no debug/DAIF/privilege bits. */
+#define RT_PSTATE_USER_MASK 0xF0000000ULL
 #define RT_FUTEX_WAIT       0u
 #define RT_FUTEX_WAKE       1u
 #define RT_FUTEX_REQUEUE    3u

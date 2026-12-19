@@ -20,3 +20,4 @@ from . import vgic_overflow  # noqa: F401
 from . import hrtimer        # noqa: F401
 from . import mmap_futex     # noqa: F401
 from . import virtio_ext     # noqa: F401
+from . import siginfo        # noqa: F401
