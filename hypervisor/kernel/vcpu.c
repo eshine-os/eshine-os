@@ -10,7 +10,13 @@ static u64 last_vttbr[4];
 
 u64 excp_stacks[4][512] __attribute__((aligned(16)));
 
-#define HCR_GUEST 0x80002031UL
+#define HCR_RW  (1UL << 31)
+#define HCR_TSC (1UL << 19)
+#define HCR_TWI (1UL << 13)
+#define HCR_AMO (1UL << 5)
+#define HCR_IMO (1UL << 4)
+#define HCR_VM  (1UL << 0)
+#define HCR_GUEST (HCR_RW | HCR_TSC | HCR_TWI | HCR_AMO | HCR_IMO | HCR_VM)
 
 #define MDCR_GUEST 0x200UL
 

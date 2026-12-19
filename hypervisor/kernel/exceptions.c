@@ -202,6 +202,81 @@ void guest_fault(struct vcpu *v, u64 esr)
     vcpu_exit();
 }
 
+#define SMCCC_NOT_SUPPORTED (~0UL)
+
+static void smccc_dispatch(struct vcpu *v) __attribute__((noreturn));
+static void smccc_dispatch(struct vcpu *v)
+{
+    u64 fn = v->gprs[0];
+
+    if (fn == 0x84000000UL) {  /* PSCI_VERSION */
+        v->gprs[0] = 0x00010001UL;
+    } else if (fn == 0xc4000003UL) {  /* CPU_ON */
+        struct eshine_vm *tvm = vm_of_vcpu(v);
+        u32 vi = (u32)(v->gprs[1] & 0xffUL);
+        struct vcpu *tv = (vi < ESHINE_MAX_VCPUS) ?
+                          &tvm->vcpus[vi] : NULL;
+
+        if (vi == 0UL || tv == NULL ||
+            tvm->state != VM_RUNNING || tv->wait_state != 1UL) {
+            v->gprs[0] = 0xfffffff6UL;
+        } else {
+            memset(tv->gprs, 0, sizeof(tv->gprs));
+            tv->pc = v->gprs[2];
+            tv->sp = 0UL;
+            tv->pstate = 0x3C5UL;
+            tv->gprs[0] = v->gprs[3];
+            tv->exit_reason = VCPU_EXIT;
+            tv->vtimer_ctl = 0UL;
+            tv->vtimer_cval = 0UL;
+            tv->sp_el0 = 0UL;
+            tv->tpidr_el1 = vi;
+            tv->wait_reason = 0UL;
+            tv->wait_state = 0UL;
+            v->gprs[0] = 0UL;
+            sched_poke_cpu(vm_cpu_map[tvm->vmid][vi]);
+        }
+    } else if (fn == 0x84000002UL) {  /* CPU_OFF */
+        if (v->idx == 0UL) {
+            v->gprs[0] = 0xfffffffdUL;
+            resume_or_preempt(v);
+        }
+        v->wait_state = 1UL;
+        v->wait_reason = 0UL;
+        v->exit_reason = VCPU_WAIT;
+        vcpu_exit();
+    } else if (fn == 0x84000004UL) {  /* AFFINITY_INFO */
+        struct eshine_vm *avm = vm_of_vcpu(v);
+        u32 vi = (u32)(v->gprs[1] & 0xffUL);
+
+        if (vi < vm_vcpu_count(avm->vmid))
+            v->gprs[0] = 0UL;
+        else
+            v->gprs[0] = 0xfffffffdUL;
+    } else if (fn == 0x84000008UL) {  /* SYSTEM_OFF */
+        console_puts("vm");
+        console_putc((char)('0' + vm_of_vcpu(v)->vmid));
+        console_puts(": system off (psci)\n");
+        v->exit_reason = VCPU_EXIT;
+        vcpu_exit();
+    } else if (fn == 0x84000009UL) {  /* SYSTEM_RESET */
+        u32 rid = vm_of_vcpu(v)->vmid;
+
+        console_puts("vm");
+        console_putc((char)('0' + rid));
+        console_puts(": system reset (psci)\n");
+        v->exit_reason = VCPU_RESET;
+        vcpu_exit();
+    } else if (fn == 0x84000010UL) {  /* PSCI_FEATURES */
+        v->gprs[0] = SMCCC_NOT_SUPPORTED;
+    } else if (fn == 0xc4000001UL) {  /* CPU_SUSPEND */
+        v->gprs[0] = 0UL;
+    } else {
+        v->gprs[0] = SMCCC_NOT_SUPPORTED;
+    }
+    resume_or_preempt(v);
+}
+
 void el1_sync(struct vcpu *v) __attribute__((noreturn));
 void el1_sync(struct vcpu *v)
 {
@@ -227,75 +302,15 @@ void el1_sync(struct vcpu *v)
         v->gprs[0] = (v == sched_console_owner) ? 1UL : 0UL;
         resume_or_preempt(v);
     } else if (ec == 0x17 || (ec == 0x16 && imm == 0)) {
-        /* Accept PSCI calls via SMC and HVC #0. */
-        u64 fn = v->gprs[0];
-
-        if (fn == 0x84000000UL) {  /* PSCI_VERSION */
-            v->gprs[0] = 0x00010001UL;
-        } else if (fn == 0xc4000003UL) {  /* CPU_ON */
-            struct eshine_vm *tvm = vm_of_vcpu(v);
-            u32 vi = (u32)(v->gprs[1] & 0xffUL);
-            struct vcpu *tv = (vi < ESHINE_MAX_VCPUS) ?
-                              &tvm->vcpus[vi] : NULL;
-
-            if (vi == 0UL || tv == NULL ||
-                tvm->state != VM_RUNNING || tv->wait_state != 1UL) {
-                v->gprs[0] = 0xfffffff6UL;
-            } else {
-                memset(tv->gprs, 0, sizeof(tv->gprs));
-                tv->pc = v->gprs[2];
-                tv->sp = 0UL;
-                tv->pstate = 0x3C5UL;
-                tv->gprs[0] = v->gprs[3];
-                tv->exit_reason = VCPU_EXIT;
-                tv->vtimer_ctl = 0UL;
-                tv->vtimer_cval = 0UL;
-                tv->sp_el0 = 0UL;
-                tv->tpidr_el1 = vi;
-                tv->wait_reason = 0UL;
-                tv->wait_state = 0UL;
-                v->gprs[0] = 0UL;
-                sched_poke_cpu(vm_cpu_map[tvm->vmid][vi]);
-            }
-        } else if (fn == 0x84000002UL) {  /* CPU_OFF */
-            if (v->idx == 0UL) {
-                v->gprs[0] = 0xfffffffdUL;
+        if (ec == 0x17) {
+            /* TSC saves the trapping SMC address. HVC already points past it. */
+            v->pc += 4UL;
+            if (imm != 0) {
+                v->gprs[0] = SMCCC_NOT_SUPPORTED;
                 resume_or_preempt(v);
             }
-            v->wait_state = 1UL;
-            v->wait_reason = 0UL;
-            v->exit_reason = VCPU_WAIT;
-            vcpu_exit();
-        } else if (fn == 0x84000004UL) {  /* AFFINITY_INFO */
-            struct eshine_vm *avm = vm_of_vcpu(v);
-            u32 vi = (u32)(v->gprs[1] & 0xffUL);
-
-            if (vi < vm_vcpu_count(avm->vmid))
-                v->gprs[0] = 0UL;
-            else
-                v->gprs[0] = 0xfffffffdUL;
-        } else if (fn == 0x84000008UL) {  /* SYSTEM_OFF */
-            console_puts("vm");
-            console_putc((char)('0' + vm_of_vcpu(v)->vmid));
-            console_puts(": system off (psci)\n");
-            v->exit_reason = VCPU_EXIT;
-            vcpu_exit();
-        } else if (fn == 0x84000009UL) {  /* SYSTEM_RESET */
-            u32 rid = vm_of_vcpu(v)->vmid;
-
-            console_puts("vm");
-            console_putc((char)('0' + rid));
-            console_puts(": system reset (psci)\n");
-            v->exit_reason = VCPU_RESET;
-            vcpu_exit();
-        } else if (fn == 0x84000010UL) {  /* PSCI_FEATURES */
-            v->gprs[0] = ~0UL;
-        } else if (fn == 0xc4000001UL) {  /* CPU_SUSPEND */
-            v->gprs[0] = 0UL;
-        } else {
-            v->gprs[0] = ~0UL;
         }
-        resume_or_preempt(v);
+        smccc_dispatch(v);
     } else if (ec == 0x18) {
         u32 iss = (u32)esr;
         u32 rt = (iss >> 5) & 0x1Fu;
