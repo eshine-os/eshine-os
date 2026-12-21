@@ -283,10 +283,7 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
     if (!out)
         return;
     if (id >= ESHINE_MAX_VMS) {
-        out->budget_ticks = 0UL;
-        out->used_ticks = 0UL;
-        out->throttled = 0UL;
-        out->load_pct = 0U;
+        *out = (struct sched_frt_stat){0};
         return;
     }
     tick_cyc = timer_tick_cycles();
@@ -298,9 +295,15 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
         cur_frame = now / frame_cyc;
         frt_sync_frame_locked(f, cur_frame);
     }
+    out->frame_id = f->frame_id;
+    out->budget_cycles = f->budget_cycles;
+    out->used_cycles = f->used_cycles;
+    out->remaining_cycles = f->used_cycles < f->budget_cycles
+                            ? f->budget_cycles - f->used_cycles : 0UL;
     out->budget_ticks = f->budget_ticks;
     out->used_ticks = f->used_ticks;
     out->throttled = f->throttled;
+    out->throttled_frame = f->throttled_frame;
     eff_cyc = (f->used_cycles > f->last_used_cycles) ? f->used_cycles
                                                      : f->last_used_cycles;
     pct = frame_cyc ? ((eff_cyc * 100UL) / frame_cyc) : 0UL;

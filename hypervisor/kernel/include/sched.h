@@ -20,10 +20,15 @@ struct vcpu;
 #define SCHED_QUANTUM_TICKS     ((SCHED_QUANTUM_MS * PLAT_HOST_TICK_HZ) / 1000UL)
 
 struct sched_frt_stat {
+    u64 frame_id;
+    u64 budget_cycles;
+    u64 used_cycles;
+    u64 remaining_cycles;
     u64 budget_ticks;
     u64 used_ticks;
     u64 throttled;
     u32 load_pct;
+    bool throttled_frame;
 };
 
 void sched_frt_init(void);

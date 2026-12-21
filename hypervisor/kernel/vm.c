@@ -111,9 +111,12 @@ static bool vm_info_snapshot(u32 id, struct vm_info *info)
 bool vm_info_dump(u32 id)
 {
     struct vm_info info;
+    struct sched_frt_stat frt;
 
     if (!vm_info_snapshot(id, &info))
         return false;
+    /* Sample accounting independently, after releasing the slot lock. */
+    sched_frt_snapshot(id, &frt);
 
     console_lock();
     vm_id_label(id);
@@ -131,6 +134,16 @@ bool vm_info_dump(u32 id)
         console_puts("=pcpu");
         util_putdec(info.cpu_map[vi]);
     }
+    console_puts("\nfrt: frame=0x");
+    console_puthex(frt.frame_id);
+    console_puts(" budget_cycles=0x");
+    console_puthex(frt.budget_cycles);
+    console_puts(" used_cycles=0x");
+    console_puthex(frt.used_cycles);
+    console_puts(" remaining_cycles=0x");
+    console_puthex(frt.remaining_cycles);
+    console_puts(" throttled_frame=");
+    util_putdec(frt.throttled_frame);
     console_putc('\n');
     console_unlock();
     return true;
