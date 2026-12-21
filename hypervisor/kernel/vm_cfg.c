@@ -20,7 +20,6 @@
  */
 #define VM_PAGE_SIZE            0x1000UL
 #define VM_BLOCK_SIZE           0x200000UL
-#define VM_HOST_CPUS            4U
 #define VM_HOST_CPU_MASK        ((1U << VM_HOST_CPUS) - 1U)
 #define VM_GICD_SIZE            0x10000UL
 #define VM_GICR_SIZE(nv)        ((nv) > 1U ? 0x40000UL : 0x20000UL)
@@ -388,12 +387,48 @@ u32 vm_vcpu_count(u32 id)
  * Device DMA is confined to private RAM. The CPU-only XVM mapping may be
  * revoked while a device request is in flight.
  */
+static enum vm_dma_result dma_private_range(const struct mem_region *ram,
+                                            u64 ipa, u64 size)
+{
+    if (ipa < ram->ipa)
+        return VM_DMA_BELOW_BASE;
+    if (size > ram->size)
+        return VM_DMA_TOO_LONG;
+    /* Empty ranges may start at the exclusive end of RAM. */
+    if (ipa - ram->ipa > ram->size - size)
+        return VM_DMA_PAST_END;
+    return VM_DMA_OK;
+}
+
+/*
+ * A peer or the host may map a queue while holding a device lock. Never
+ * nest the slot lock here. Each physical CPU owns one row per real VM.
+ */
+static void dma_count_reject(const struct eshine_vm *vm, enum vm_dma_result why)
+{
+    u64 id = vm->vmid;
+    u32 cpu = cpu_id();
+    u64 flags, value, *count;
+
+    if (id >= ESHINE_MAX_VMS || vm != &vm_table[id] ||
+        cpu >= VM_HOST_CPUS || (u32)why >= VM_DMA_REJECT_COUNT)
+        return;
+    count = &vm_life[id].dma_rejects[cpu][why];
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(flags) :: "memory");
+    value = __atomic_load_n(count, __ATOMIC_RELAXED);
+    __atomic_store_n(count, value + 1, __ATOMIC_RELAXED);
+    __asm__ volatile("msr daif, %0" :: "r"(flags) : "memory");
+}
+
 u64 vm_ipa_to_pa(const struct eshine_vm *vm, u64 ipa, u64 size)
 {
     const struct mem_region *ram = &vm->mem[0];
+    enum vm_dma_result result = dma_private_range(ram, ipa, size);
 
-    if (ipa < ram->ipa || size > ram->size || ipa - ram->ipa > ram->size - size)
+    if (result != VM_DMA_OK) {
+        dma_count_reject(vm, result);
         return 0;
+    }
     return ram->pa + (ipa - ram->ipa);
 }
 

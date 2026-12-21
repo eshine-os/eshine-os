@@ -9,6 +9,7 @@
  */
 #include "kernel/include/vm.h"
 
+#define VM_HOST_CPUS  4U
 #define VM_RAM_IPA    PLAT_GUEST_RAM_IPA
 #define VM_UART_IPA   PLAT_GUEST_UART_IPA
 #define VM_UART_SIZE  0x1000UL
@@ -18,6 +19,14 @@
 #define HOST_KILL  6UL
 #define HOST_PAUSE 7UL
 #define HOST_RESET 8UL
+
+enum vm_dma_result {
+    VM_DMA_BELOW_BASE,
+    VM_DMA_TOO_LONG,
+    VM_DMA_PAST_END,
+    VM_DMA_REJECT_COUNT,
+    VM_DMA_OK = VM_DMA_REJECT_COUNT
+};
 
 enum vm_event {
     VM_TRAP_HVC,
@@ -43,6 +52,7 @@ struct vm_lifetime {
     u64 reason;
     u64 generation;
     u64 events[ESHINE_MAX_VCPUS][VM_EVENT_COUNT];
+    u64 dma_rejects[VM_HOST_CPUS][VM_DMA_REJECT_COUNT];
 };
 
 struct vm_ipa_range {

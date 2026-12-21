@@ -107,6 +107,7 @@ struct vm_info {
     u32 n_vcpu;
     u32 cpu_map[ESHINE_MAX_VCPUS];
     u64 events[VM_EVENT_COUNT];
+    u64 dma_rejects[VM_DMA_REJECT_COUNT];
 };
 
 static bool vm_info_snapshot(u32 id, struct vm_info *info)
@@ -130,6 +131,14 @@ static bool vm_info_snapshot(u32 id, struct vm_info *info)
             total += __atomic_load_n(&vm_life[id].events[vi][event],
                                      __ATOMIC_RELAXED);
         info->events[event] = total;
+    }
+    for (u32 why = 0; why < VM_DMA_REJECT_COUNT; why++) {
+        u64 total = 0;
+
+        for (u32 cpu = 0; cpu < VM_HOST_CPUS; cpu++)
+            total += __atomic_load_n(&vm_life[id].dma_rejects[cpu][why],
+                                     __ATOMIC_RELAXED);
+        info->dma_rejects[why] = total;
     }
     vm_slot_unlock(id, flags);
 
@@ -192,6 +201,12 @@ bool vm_info_dump(u32 id)
     console_puthex(info.events[VM_EXIT_WAIT]);
     console_puts(" exit=0x");
     console_puthex(info.events[VM_EXIT_NORMAL]);
+    console_puts("\nsoftware_dma_rejects: below_base=0x");
+    console_puthex(info.dma_rejects[VM_DMA_BELOW_BASE]);
+    console_puts(" too_long=0x");
+    console_puthex(info.dma_rejects[VM_DMA_TOO_LONG]);
+    console_puts(" past_end=0x");
+    console_puthex(info.dma_rejects[VM_DMA_PAST_END]);
     console_putc('\n');
     console_unlock();
     return true;
