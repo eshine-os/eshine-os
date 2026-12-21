@@ -35,7 +35,7 @@ git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
 scripts/container.sh build && scripts/container.sh run-lite
 ```
 
-**Native Linux** · Install Git, Make, Python 3, AArch64 cross GCC and binutils, `dtc` and `qemu-system-aarch64` (tested with QEMU 8.2.2). The [build image](docker/Dockerfile.build) lists Ubuntu packages for the full build.
+**Native Linux** · Install Git, Make, Python 3, AArch64 cross GCC and binutils, `dtc` and `qemu-system-aarch64` (smoke-tested with QEMU 8.2.2 and 10.2.1). The [build image](docker/Dockerfile.build) lists Ubuntu packages for the full build.
 
 ```bash
 git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os

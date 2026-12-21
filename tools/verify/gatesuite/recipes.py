@@ -22,6 +22,7 @@ def qemu_args(env: Env, sock: str, *,
         env.qemu,
         "-M", "virt,virtualization=on,gic-version=3",
         "-cpu", "cortex-a57", "-m", "512", "-smp", "4",
+        "-nic", "none",  # Avoid the default PCI NIC and its option ROM.
         "-display", "none", "-monitor", "none",
         "-kernel", env.elf,
         "-device", "loader,file=%s,addr=0x50000000,force-raw=on"

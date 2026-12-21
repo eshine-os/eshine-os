@@ -31,7 +31,7 @@ fi
 if [ "${ESHINE_VM2_EXTNET:-0}" = 1 ]; then
   IO+=(-netdev user,id=vm2wan -device virtio-net-device,netdev=vm2wan,mac=52:54:00:12:34:56)
 fi
-exec "$QEMU" -global virtio-mmio.force-legacy=true "${IO[@]}" \
+exec "$QEMU" -nic none -global virtio-mmio.force-legacy=true "${IO[@]}" \
   -M virt,virtualization=on,gic-version=3 \
   -cpu cortex-a57 -m 512 -smp 4 -nographic \
   -kernel "$D/eshine.elf" \

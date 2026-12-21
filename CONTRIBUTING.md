@@ -25,7 +25,9 @@ To run the full dual-world setup (including VM2 Linux 6.6), run `scripts/contain
 
 ### Option B — Native Linux
 
-Requires `aarch64-linux-gnu-gcc`, `qemu-system-aarch64` (8.2.x), `dtc`, and `python3`:
+Requires `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, `dtc`, and `python3`.
+The container pins QEMU 8.2.2 for reproducibility. Native smoke tests pass
+with both 8.2.2 and 10.2.1. Set `ESHINE_QEMU` to select another executable.
 
 ```bash
 make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)
