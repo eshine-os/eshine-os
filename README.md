@@ -145,6 +145,8 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 | Follow a virtual interrupt | [vgic.c](hypervisor/drivers/vgic.c) |
 | Start VM0, schedule tasks and isolate processes | [rt_main.c](rtos/rt_main.c) → [rt_sched.c](rtos/rt_sched.c) → [rt_as.c](rtos/rt_as.c) |
 
+For a full step-by-step walkthrough from the first EL2 instruction to `run /bin/hello`, including commands, observed output and review checkpoints, see [docs/code-walkthrough.md](docs/code-walkthrough.md).
+
 ## Contributing and licensing
 
 Julian Chu started eshine-os. The project uses cross-model code review and replayable QEMU tests. Start with [Discussion #8](https://github.com/eshine-os/eshine-os/discussions/8), browse [open good first issues](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [report an issue](https://github.com/eshine-os/eshine-os/issues) in English or Chinese. For a pull request, run `make verify-fast` and follow the [DCO sign-off instructions](CONTRIBUTING.md).
