@@ -119,6 +119,10 @@ static int create_reserved(u32 id)
     vm->mem[0].pa   = vm_geo[id].ram_pa;
     vm->mem[0].size = vm_geo[id].ram_size;
     vm->mem[0].attr = S2_ATTR_NORMAL;
+    if (!vm_dma_plan_valid(vm)) {
+        console_puts("denied: invalid DMA policy\n");
+        return -1;
+    }
     if (id == 0 || id == 1) {
         vm->mem[1] = vm_xvm_window;
         if (vm_xvm_acl_flags[id])

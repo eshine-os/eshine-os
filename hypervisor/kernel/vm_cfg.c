@@ -400,6 +400,91 @@ static enum vm_dma_result dma_private_range(const struct mem_region *ram,
     return VM_DMA_OK;
 }
 
+/* Static policy only. No stream is attached or programmed here. */
+#define DMA_STREAM_LIMIT 8U
+#define DMA_READ  1U
+#define DMA_WRITE 2U
+
+struct dma_range {
+    u64 ipa, size;
+    u32 access;
+};
+
+struct dma_stream {
+    bool assigned;
+    u32 sid, owner;
+    struct dma_range grant;
+    struct dma_range leaf;
+    u64 leaf_pa;
+};
+
+static const struct dma_stream dma_streams[DMA_STREAM_LIMIT];
+
+struct dma_domain {
+    struct mem_region ram;
+    u32 access;
+};
+
+static bool dma_domain_build(const struct eshine_vm *vm,
+                             const struct dma_range *grant,
+                             struct dma_domain *domain)
+{
+    const struct mem_region *ram = &vm->mem[0];
+    const struct vm_desc *desc = &vm_descs[vm->vmid];
+
+    if (!vm->n_mem || ram->attr != S2_ATTR_NORMAL ||
+        ram->ipa != desc->ram_ipa || ram->pa != desc->ram_pa ||
+        ram->size != desc->ram_size || !grant->size || !grant->access ||
+        (grant->access & ~(DMA_READ | DMA_WRITE)) ||
+        !VM_ALIGNED(grant->ipa | grant->size, VM_PAGE_SIZE) ||
+        dma_private_range(ram, grant->ipa, grant->size) != VM_DMA_OK)
+        return false;
+    domain->access = grant->access;
+    domain->ram = (struct mem_region) {
+        .ipa = grant->ipa,
+        .pa = ram->pa + (grant->ipa - ram->ipa),
+        .size = grant->size,
+        .attr = S2_ATTR_NORMAL,
+    };
+    return true;
+}
+
+/* One proposed mapping per stream. Check backing and permissions separately
+ * from the approved window before accepting the static configuration. */
+static bool dma_leaf_valid(const struct dma_domain *domain,
+                           const struct dma_range *leaf, u64 pa)
+{
+    const struct mem_region *ram = &domain->ram;
+
+    return leaf->size && leaf->access && !(leaf->access & ~domain->access) &&
+           VM_ALIGNED(leaf->ipa | pa | leaf->size, VM_PAGE_SIZE) &&
+           dma_private_range(ram, leaf->ipa, leaf->size) == VM_DMA_OK &&
+           pa == ram->pa + (leaf->ipa - ram->ipa);
+}
+
+bool vm_dma_plan_valid(const struct eshine_vm *vm)
+{
+    if (vm->vmid >= ESHINE_MAX_VMS || vm != &vm_table[vm->vmid])
+        return false;
+    for (u32 i = 0; i < DMA_STREAM_LIMIT; i++) {
+        const struct dma_stream *s = &dma_streams[i];
+        struct dma_domain domain;
+
+        if (!s->assigned)
+            continue;
+        if (s->owner >= ESHINE_MAX_VMS || s->sid >= 0x10000U)
+            return false;
+        if (s->owner == vm->vmid &&
+            (!dma_domain_build(vm, &s->grant, &domain) ||
+             !dma_leaf_valid(&domain, &s->leaf, s->leaf_pa)))
+            return false;
+        for (u32 j = 0; j < i; j++)
+            if (dma_streams[j].assigned && dma_streams[j].sid == s->sid)
+                return false;
+    }
+    return true;
+}
+
 /*
  * A peer or the host may map a queue while holding a device lock. Never
  * nest the slot lock here. Each physical CPU owns one row per real VM.
