@@ -313,8 +313,10 @@ static void publish_slot(u32 id, bool start)
     u64 flags = vm_slot_lock(id);
 
     if (start) {
-        if (vm_table[id].state == VM_CREATED)
+        if (vm_table[id].state == VM_CREATED) {
+            memset(vm_life[id].events, 0, sizeof(vm_life[id].events));
             vm_life[id].generation++;
+        }
         vm_transition(&vm_table[id], VM_RUNNING);
     }
     vm_life[id].reserved = false;

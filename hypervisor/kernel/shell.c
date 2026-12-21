@@ -47,7 +47,8 @@ static const struct shell_command command_help[] = {
     { "vminfo", 1, 1, "Usage: vminfo <id>\n"
       "  Show VM state, generation, active vCPU mask, reservation and CPU bindings.\n"
       "  Show current frame budget, accounted and remaining cycles, and throttle flag.\n"
-      "  The tick limit can throttle a VM even when cycles remain.\n" },
+      "  The tick limit can throttle a VM even when cycles remain.\n"
+      "  Traps and exits sum all vCPUs this generation. MMIO counts dispatch attempts.\n" },
     { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
     { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
         "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },

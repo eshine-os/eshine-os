@@ -12,7 +12,7 @@
 #include "kernel/include/types.h"
 #include "kernel/include/util.h"
 #include "kernel/include/vcpu.h"
-#include "kernel/include/vm.h"
+#include "kernel/include/vm_internal.h"
 
 void el2_sync(void)
 {
@@ -96,6 +96,8 @@ u64 el2_irq_guest(void)
 {
     u64 preempt = 0;
     u64 intid = gicv3_claim();
+
+    vm_count_event(cur_vcpu, VM_TRAP_IRQ);
 
     if (intid == GIC_PPI_HPTIMER) {
         timer_handler();
@@ -307,6 +309,9 @@ void el1_sync(struct vcpu *v)
     ec = esr >> 26;
     imm = esr & 0xFFFF;
 
+    if (ec == 0x16)
+        vm_count_event(v, VM_TRAP_HVC);
+
     if (ec == 0x16 && imm == 1) {
         v->exit_reason = VCPU_EXIT;
         vcpu_exit();
@@ -387,6 +392,7 @@ void el1_sync(struct vcpu *v)
         }
         guest_fault(v, esr);
     } else if (ec == 0x24) {
+        vm_count_event(v, VM_TRAP_MMIO);
         mmio_dispatch(v, esr);
     } else if (ec == 0x01 && (imm & 1) == 0) {
         /* WFI can leave a partial console line buffered indefinitely. */

@@ -14,6 +14,19 @@
 #define VM_UART_SIZE  0x1000UL
 #define VM_DTB_BUDGET 0x10000UL
 
+enum vm_event {
+    VM_TRAP_HVC,
+    VM_TRAP_MMIO,
+    VM_TRAP_IRQ,
+    VM_EXIT_PREEMPT,
+    VM_EXIT_YIELD,
+    VM_EXIT_RESET,
+    VM_EXIT_FAULT,
+    VM_EXIT_WAIT,
+    VM_EXIT_NORMAL,
+    VM_EVENT_COUNT
+};
+
 /*
  * Admission and retirement use the same per-slot lock. No guest, device
  * cleanup or console output runs inside the critical section.
@@ -24,6 +37,7 @@ struct vm_lifetime {
     bool reserved;
     u64 reason;
     u64 generation;
+    u64 events[ESHINE_MAX_VCPUS][VM_EVENT_COUNT];
 };
 
 struct vm_ipa_range {
@@ -76,6 +90,7 @@ const struct vm_desc *vm_desc_get(u32 id);
 extern u16 vm_wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
 extern u64 vm_wake_retries_cval[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
 
+void vm_count_event(const struct vcpu *v, enum vm_event event);
 void vm_id_label(u32 id);
 void vm_finish_drain(u32 id, u64 reason);
 

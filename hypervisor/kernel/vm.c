@@ -79,6 +79,26 @@ void vm_dbg_dump(void)
     }
 }
 
+void vm_count_event(const struct vcpu *v, enum vm_event event)
+{
+    if ((u32)event >= VM_EVENT_COUNT)
+        return;
+
+    for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
+        for (u32 vi = 0; vi < ESHINE_MAX_VCPUS; vi++) {
+            if (v != &vm_table[id].vcpus[vi])
+                continue;
+            /* Only the active pump for this vCPU writes. Readers can
+             * sample concurrently and generation changes require drain. */
+            u64 *count = &vm_life[id].events[vi][event];
+            u64 value = __atomic_load_n(count, __ATOMIC_RELAXED);
+
+            __atomic_store_n(count, value + 1, __ATOMIC_RELAXED);
+            return;
+        }
+    }
+}
+
 struct vm_info {
     enum vm_state state;
     u64 generation;
@@ -86,6 +106,7 @@ struct vm_info {
     bool reserved;
     u32 n_vcpu;
     u32 cpu_map[ESHINE_MAX_VCPUS];
+    u64 events[VM_EVENT_COUNT];
 };
 
 static bool vm_info_snapshot(u32 id, struct vm_info *info)
@@ -100,9 +121,18 @@ static bool vm_info_snapshot(u32 id, struct vm_info *info)
     /* create_reserved can change state outside the slot lock. */
     info->state = info->reserved ? VM_STATE_MAX : vm_table[id].state;
     info->generation = vm_life[id].generation;
+    info->n_vcpu = vm_vcpu_count(id);
+    /* The lock pins the generation. Active vCPUs can still add events. */
+    for (u32 event = 0; event < VM_EVENT_COUNT; event++) {
+        u64 total = 0;
+
+        for (u32 vi = 0; vi < info->n_vcpu; vi++)
+            total += __atomic_load_n(&vm_life[id].events[vi][event],
+                                     __ATOMIC_RELAXED);
+        info->events[event] = total;
+    }
     vm_slot_unlock(id, flags);
 
-    info->n_vcpu = vm_vcpu_count(id);
     for (u32 vi = 0; vi < info->n_vcpu; vi++)
         info->cpu_map[vi] = vm_cpu_map[id][vi];
     return true;
@@ -144,6 +174,24 @@ bool vm_info_dump(u32 id)
     console_puthex(frt.remaining_cycles);
     console_puts(" throttled_frame=");
     util_putdec(frt.throttled_frame);
+    console_puts("\ntraps: hvc=0x");
+    console_puthex(info.events[VM_TRAP_HVC]);
+    console_puts(" mmio=0x");
+    console_puthex(info.events[VM_TRAP_MMIO]);
+    console_puts(" irq=0x");
+    console_puthex(info.events[VM_TRAP_IRQ]);
+    console_puts("\nexits: preempt=0x");
+    console_puthex(info.events[VM_EXIT_PREEMPT]);
+    console_puts(" yield=0x");
+    console_puthex(info.events[VM_EXIT_YIELD]);
+    console_puts(" reset=0x");
+    console_puthex(info.events[VM_EXIT_RESET]);
+    console_puts(" fault=0x");
+    console_puthex(info.events[VM_EXIT_FAULT]);
+    console_puts(" wait=0x");
+    console_puthex(info.events[VM_EXIT_WAIT]);
+    console_puts(" exit=0x");
+    console_puthex(info.events[VM_EXIT_NORMAL]);
     console_putc('\n');
     console_unlock();
     return true;

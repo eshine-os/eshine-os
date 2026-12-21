@@ -367,9 +367,11 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     cur_vcpu = NULL;
     __asm__ volatile("msr daifclr, #2");
     if (reason == VCPU_PREEMPT) {
+        vm_count_event(v, VM_EXIT_PREEMPT);
         sched_preempts++;
         vm_preempt_tick(id);
     } else if (reason == VCPU_WAIT) {
+        vm_count_event(v, VM_EXIT_WAIT);
         v->pc += 4;
         v->wait_state = 1UL;
         v->wait_reason = (v->vtimer_ctl & 1UL) ? VCPU_WAIT_TIMER
@@ -385,6 +387,20 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
             trail_add(16, ((u64)id << 4) | vi, v->wait_reason);
         }
     } else {
+        switch (reason) {
+        case VCPU_YIELD:
+            vm_count_event(v, VM_EXIT_YIELD);
+            break;
+        case VCPU_RESET:
+            vm_count_event(v, VM_EXIT_RESET);
+            break;
+        case VCPU_FAULT:
+            vm_count_event(v, VM_EXIT_FAULT);
+            break;
+        case VCPU_EXIT:
+            vm_count_event(v, VM_EXIT_NORMAL);
+            break;
+        }
         *result = reason;
     }
     return true;
