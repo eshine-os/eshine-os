@@ -3,14 +3,18 @@
 /* Keep frame offsets in sync with the assertions in vcpu.h. */
 .section .text
 
-.global el1_trap
-el1_trap:
+/* Capture the interrupted guest before either C handler can clobber it. */
+.macro save_guest_frame serror=0
     str     x0, [sp, #-16]!
     str     x1, [sp, #-16]!
     mrs     x1, tpidr_el2
     adrp    x0, cur_vcpus
     add     x0, x0, :lo12:cur_vcpus
     ldr     x0, [x0, x1, lsl #3]
+    .if \serror
+    /* With no current guest, retain the fatal EL2 diagnostic path. */
+    cbz     x0, .Lserror_no_guest
+    .endif
     ldr     x1, [sp], #16
     stp     x1, x2,  [x0, #8]
     stp     x3, x4,  [x0, #24]
@@ -46,6 +50,19 @@ el1_trap:
     add     x9, x9, x1, lsl #12
     add     x9, x9, #0x1000
     mov     sp, x9
+.endm
+
+.global el1_serror_entry
+el1_serror_entry:
+    save_guest_frame serror=1
+    b       el1_serror
+.Lserror_no_guest:
+    add     sp, sp, #32
+    b       el1_serror
+
+.global el1_trap
+el1_trap:
+    save_guest_frame
     ldr     x9, [x0, #248]
     movz    x10, #0x4018, lsl #16
     movk    x10, #0x8e00

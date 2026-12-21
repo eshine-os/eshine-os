@@ -23,7 +23,7 @@ el2_vector_table:
     VENTRY el1_trap
     VENTRY el2_trap_guest
     VENTRY el2_unexpected
-    VENTRY el1_serror
+    VENTRY el1_serror_entry
     /* Lower EL, AArch32 */
     VENTRY el2_unexpected
     VENTRY el2_unexpected

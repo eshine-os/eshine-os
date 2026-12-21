@@ -145,15 +145,12 @@ void el2_unexpected(void);
 
 void el1_serror(void)
 {
-    u64 esr, far, elr;
+    u64 esr, elr;
 
     __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
-    __asm__ volatile("mrs %0, far_el2" : "=r"(far));
     __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
     console_puts("[SERROR-from-EL1] ESR=");
     console_puthex(esr);
-    console_puts(" FAR=");
-    console_puthex(far);
     console_puts(" ELR=");
     console_puthex(elr);
     console_puts("\n");
@@ -196,16 +193,22 @@ void guest_fault(struct vcpu *v, u64 esr) __attribute__((noreturn));
 void guest_fault(struct vcpu *v, u64 esr)
 {
     u64 far, hpfar;
+    bool serror = (esr >> 26) == 0x2f;
 
     err_guest_fault(v, esr);
-    __asm__ volatile("mrs %0, far_el2" : "=r"(far));
-    __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
+    if (!serror) {
+        __asm__ volatile("mrs %0, far_el2" : "=r"(far));
+        __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
+    }
     console_puts("fault: ESR=0x");
     console_puthex(esr);
-    console_puts(" FAR=0x");
-    console_puthex(far);
-    console_puts(" HPFAR=0x");
-    console_puthex(hpfar);
+    /* An asynchronous SError has no associated FAR/HPFAR pair. */
+    if (!serror) {
+        console_puts(" FAR=0x");
+        console_puthex(far);
+        console_puts(" HPFAR=0x");
+        console_puthex(hpfar);
+    }
     console_puts(" pc=0x");
     console_puthex(v->pc);
     console_puts(" sp=0x");
