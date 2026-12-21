@@ -44,6 +44,8 @@ static const struct shell_command command_help[] = {
     { "vwdgstat", 0, 0, "Usage: vwdgstat\n  Show watchdog deadlines.\n" },
     { "rebootlog", 0, 0, "Usage: rebootlog\n  Show checked recovery records.\n" },
     { "vmstat", 0, 0, "Usage: vmstat\n  Show VM states and scheduling counters.\n" },
+    { "vminfo", 1, 1, "Usage: vminfo <id>\n"
+      "  Show VM state, generation, active vCPU mask, reservation and CPU bindings.\n" },
     { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
     { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
         "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
@@ -91,7 +93,7 @@ static void cmd_help(const char *args)
     if (!*args) {
         console_puts(
             "Hypervisor commands\n"
-            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet\n"
+            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo\n"
             "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump  vdev\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
@@ -416,6 +418,12 @@ static void dispatch(char *line)
         reboot_record_dump();
     } else if (strncmp(line, "vmstat", 64) == 0) {
         cmd_vmstat();
+    } else if (strncmp(line, "vminfo", 64) == 0) {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (!ok || !vm_info_dump(id))
+            console_puts(cmd->text);
     } else if (strncmp(line, "xvmacl", 6) == 0 && line[6] == '\0') {
         const char *p = args;
         u32 id;

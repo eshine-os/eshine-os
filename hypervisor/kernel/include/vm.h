@@ -74,6 +74,7 @@ u64 vm_ipa_to_pa(const struct eshine_vm *vm, u64 ipa, u64 size);
 /* Zero means accepted. Wait for VM_DEAD for completion. */
 int  vm_kill(u32 id);
 void vm_list(void);
+bool vm_info_dump(u32 id);
 bool vm_guest_ram_contains(u64 pa, u64 len);
 void vm_dbg_dump(void);
 void vm_s2_ram_dump(u32 id);

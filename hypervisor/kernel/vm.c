@@ -79,6 +79,63 @@ void vm_dbg_dump(void)
     }
 }
 
+struct vm_info {
+    enum vm_state state;
+    u64 generation;
+    u32 active;
+    bool reserved;
+    u32 n_vcpu;
+    u32 cpu_map[ESHINE_MAX_VCPUS];
+};
+
+static bool vm_info_snapshot(u32 id, struct vm_info *info)
+{
+    u64 flags;
+
+    if (id >= ESHINE_MAX_VMS)
+        return false;
+    flags = vm_slot_lock(id);
+    info->active = vm_life[id].active;
+    info->reserved = vm_life[id].reserved;
+    /* create_reserved can change state outside the slot lock. */
+    info->state = info->reserved ? VM_STATE_MAX : vm_table[id].state;
+    info->generation = vm_life[id].generation;
+    vm_slot_unlock(id, flags);
+
+    info->n_vcpu = vm_vcpu_count(id);
+    for (u32 vi = 0; vi < info->n_vcpu; vi++)
+        info->cpu_map[vi] = vm_cpu_map[id][vi];
+    return true;
+}
+
+bool vm_info_dump(u32 id)
+{
+    struct vm_info info;
+
+    if (!vm_info_snapshot(id, &info))
+        return false;
+
+    console_lock();
+    vm_id_label(id);
+    console_puts("state=");
+    console_puts(info.reserved ? "busy" : vm_state_name(info.state));
+    console_puts(" generation=0x");
+    console_puthex(info.generation);
+    console_puts(" active=0x");
+    console_puthex(info.active);
+    console_puts(" reserved=");
+    util_putdec(info.reserved);
+    for (u32 vi = 0; vi < info.n_vcpu; vi++) {
+        console_puts(" vcpu");
+        util_putdec(vi);
+        console_puts("=pcpu");
+        util_putdec(info.cpu_map[vi]);
+    }
+    console_putc('\n');
+    console_unlock();
+    return true;
+}
+
 void vm_list(void)
 {
     u32 i;
