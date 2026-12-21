@@ -38,13 +38,16 @@ make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
 
 ## Pull Request Guidelines
 
-1. **Keep commits clean and verifiable:**
-   - Include a standard [DCO 1.1](https://developercertificate.org/) sign-off (use `git commit -s`):
+1. **Follow the Linux kernel commit template and DCO:**
+   - Run `scripts/install-hooks.sh` once per clone to enable `.gitmessage` (`commit.template`) and the lightweight DCO hook (`.githooks/commit-msg`).
+   - Subject: `<subsystem>: <concise imperative summary>` (conventionally <= 72 chars, no trailing period — guideline, not strictly policed).
+   - Body: leave a blank line after the subject and explain *why* the change is needed, root cause or mechanism, and any trade-offs (wrap around 72 columns).
+   - Optional standard Linux kernel trailers: `Fixes:`, `Link:`, `Closes:`, `Reported-by:`, `Suggested-by:`, `Tested-by:`, `Reviewed-by:`, `Acked-by:`, `Co-developed-by:`.
+   - Required [DCO 1.1](https://developercertificate.org/) sign-off (use `git commit -s`):
      ```text
      Signed-off-by: Your Name <you@domain.com>
      ```
-   - Recommended subject format: `<subsystem>: concise summary`, e.g. `hypervisor: validate gdump length bound`.
-   - External contributors do **not** need `Model:` or `Review-Ref:` trailers (these are enforced on maintainer commits only; external PRs and merged contributor commits only require a valid `Signed-off-by:` DCO line).
+   - No AI attribution trailers (`Model:`, `Assisted-by:`) are required; hooks and CI enforce DCO `Signed-off-by:` and non-empty subjects only.
 2. **SPDX & Clean-Room Licensing:**
    - Every new file must follow the layered license policy in [LICENSING.md](LICENSING.md) with valid SPDX license and copyright headers (`GPL-2.0-only` for `hypervisor/` & `rtos/`, `GPL-2.0-only OR BSD-2-Clause` for `common/` & `guest/*.h`, `BSD-2-Clause` for tools/scripts/examples) and pass REUSE 3.3 lint.
    - Cite only public hardware and protocol specifications (ARM ARM, GICv3, OASIS VirtIO, POSIX, Linux ABI).

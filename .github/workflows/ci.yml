@@ -3,7 +3,7 @@
 #
 # Fixture-based CI. Gates run independently (a fresh QEMU per gate, or a
 # shared-boot batch for stateless host/vm0 commands), so one red gate cannot
-# block the rest. `static` runs checkout-only checks (trailers, host
+# block the rest. `static` runs checkout-only checks (DCO, host
 # independence, syntax, registry/ledger tests, SBOM); `artifacts` builds (and
 # caches) external Linux/busybox artifacts once per generation; `green` runs
 # every active non-heavy gate across three weight-balanced offline shards inside
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: trailer validation
+      - name: DCO sign-off check
         run: |
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             echo "tag push: no new commit range to validate"
@@ -43,11 +43,7 @@ jobs:
              ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base="HEAD~1"
           fi
-          extra_flags=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            extra_flags="--external-pr"
-          fi
-          python3 scripts/check-commit-msg.py $extra_flags --range "$base..HEAD"
+          python3 scripts/check-commit-msg.py --range "$base..HEAD"
       - name: host independence
         run: scripts/check-host-independence.sh
       - name: shell & python syntax
