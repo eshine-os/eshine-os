@@ -139,7 +139,7 @@ rm -f "$SOCK"
 exec "${ESHINE_QEMU:-qemu-system-aarch64}" \
     -M virt,virtualization=on,gic-version=3 \
     -cpu cortex-a57 -m 512 -smp 4 \
-    -display none -monitor none \
+    -nic none -display none -monitor none \
     -kernel "$DIR/boot/eshine.elf" \
     -device loader,file="$DIR/boot/rtos.bin",addr=0x50000000,force-raw=on \
     -device loader,file="$DIR/boot/guest2.bin",addr=0x51000000,force-raw=on \

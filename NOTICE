@@ -37,7 +37,7 @@ upstream notices are archived under 3rd/notices/):
     without inheriting GPLv3. Downstream environments whose policies forbid
     even GCC-exception-3.1 runtime bytes must evaluate an alternative toolchain.
   binutils 2.42 (GPL-3.0) — host cross toolchain (prebuilt)
-  qemu 8.2.2 (GPL-2.0) — verification platform (prebuilt)
+  qemu 10.2.1 (GPL-2.0) — verification platform (prebuilt)
 
 Prebuilt in-repo EL0 ELF binary attribution summary (tools/ramfs/bin/*):
   - beat, coreparse, cyclictest, hello, initmark, pt, sockdemo:

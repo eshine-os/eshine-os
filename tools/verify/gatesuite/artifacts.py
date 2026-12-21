@@ -12,7 +12,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 WORK = os.environ.get("ESHINE_WORK", os.path.join(REPO, ".work"))
 RUN_DIR = os.environ.get("ESHINE_RUN_DIR", os.path.join(WORK, "run"))
 LOG_DIR = os.environ.get("ESHINE_LOG_DIR", os.path.join(WORK, "logs"))
-QEMU = os.environ.get("ESHINE_QEMU", "qemu-system-aarch64")
+_local_qemu = os.path.join(WORK, "qemu-10.2.1", "bin", "qemu-system-aarch64")
+QEMU = os.environ.get("ESHINE_QEMU") or (
+    _local_qemu if os.path.isfile(_local_qemu) and os.access(_local_qemu, os.X_OK) else "qemu-system-aarch64")
 GDB = os.environ.get("ESHINE_GDB", "gdb-multiarch")
 ELF = os.path.join(REPO, "eshine.elf")
 RTOS_BIN = os.path.join(REPO, "rtos.bin")

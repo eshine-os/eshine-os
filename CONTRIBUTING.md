@@ -17,7 +17,7 @@ Thanks for checking out **eshine-os**! Questions, bug reports, architecture disc
 
 ```bash
 git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
-scripts/container.sh build      # Ubuntu 24.04 + cross-gcc + QEMU 8.2.2
+scripts/container.sh build      # Ubuntu 24.04 + cross-gcc + QEMU 10.2.1
 scripts/container.sh run-lite   # Boot EL2 + VM0 RTOS + VM1 in seconds
 ```
 
@@ -26,8 +26,10 @@ To run the full dual-world setup (including VM2 Linux 6.6), run `scripts/contain
 ### Option B — Native Linux
 
 Requires `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, `dtc`, and `python3`.
-The container pins QEMU 8.2.2 for reproducibility. Native smoke tests pass
-with both 8.2.2 and 10.2.1. Set `ESHINE_QEMU` to select another executable.
+The verification baseline is QEMU 10.2.1. To use a project-local build,
+place the executable at `$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64`
+(default work directory `.work`). Native runs prefer this executable over
+the one on `PATH`. An explicit `ESHINE_QEMU` takes precedence over both.
 
 ```bash
 make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)

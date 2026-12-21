@@ -19,7 +19,18 @@ SECTION = "base"
 PV = "27.04"
 
 # Use the cross tools listed in HOSTTOOLS instead of building gcc-cross.
-SRC_URI = "file://eshine-os-${PV}.tar.gz"
+ESHINE_ARCHIVE = "eshine-os-${PV}.tar.gz"
+SRC_URI = "file://${ESHINE_ARCHIVE}"
+
+# The local fetcher extracts the tarball without keeping it in WORKDIR.
+# Preserve the original bytes for the corresponding source in do_deploy.
+python do_unpack:append() {
+    import os
+    name = d.getVar("ESHINE_ARCHIVE")
+    archive = bb.fetch2.localpath("file://" + name, d)
+    bb.utils.copyfile(archive, os.path.join(d.getVar("WORKDIR"), name))
+}
+
 S = "${WORKDIR}/eshine-os-${PV}"
 
 INHIBIT_DEFAULT_DEPS = "1"
@@ -43,7 +54,7 @@ do_deploy () {
     install -m 0644 tools/ramfs-release.allowlist ${DEPLOYDIR}/compliance/ramfs-release.allowlist
     install -m 0644 LICENSES/*.txt ${DEPLOYDIR}/compliance/LICENSES/
     install -m 0644 3rd/notices/*.txt ${DEPLOYDIR}/compliance/3rd/notices/
-    install -m 0644 ${WORKDIR}/eshine-os-${PV}.tar.gz ${DEPLOYDIR}/source/eshine-os-${PV}-src.tar.gz
+    install -m 0644 ${WORKDIR}/${ESHINE_ARCHIVE} ${DEPLOYDIR}/source/eshine-os-${PV}-src.tar.gz
 }
 addtask deploy after do_compile before do_build
 

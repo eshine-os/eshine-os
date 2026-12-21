@@ -18,6 +18,8 @@ PV = "27.04"
 INHIBIT_DEFAULT_DEPS = "1"
 DEPENDS = ""
 inherit deploy nopackages
+# This deployment-only recipe must not advertise an eshine-image-dev package.
+PACKAGES = ""
 
 do_deploy[depends] += "eshine-rtos:do_deploy"
 
@@ -83,7 +85,7 @@ rm -f "\$SOCK"
 exec "\${ESHINE_QEMU:-qemu-system-aarch64}" \\
     -M "${ESHINE_QEMU_MACHINE}" \\
     -cpu "${ESHINE_QEMU_CPU}" -m "${ESHINE_QEMU_MEMORY}" -smp "${ESHINE_QEMU_CPUS}" \\
-    -display none -monitor none \\
+    -nic none -display none -monitor none \\
     -kernel "\$DIR/boot/eshine.elf" \\
     -device loader,file="\$DIR/boot/rtos.bin",addr=${ESHINE_QEMU_KERNEL_ADDR},force-raw=on \\
     -device loader,file="\$DIR/boot/guest2.bin",addr=${ESHINE_QEMU_GUEST2_ADDR},force-raw=on \\

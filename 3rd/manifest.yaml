@@ -60,8 +60,8 @@ components:
     note: 宿主交叉工具链(aarch64-linux-gnu-ld/objcopy/ar)
 
   - name: qemu
-    version: 8.2.2
+    version: 10.2.1
     license: GPL-2.0
-    source: Debian 1:8.2.2+ds-0ubuntu1.18
+    source: Ubuntu 26.04 (1:10.2.1+ds-1ubuntu3.4)
     in-repo: false
     note: 验证平台(qemu-system-aarch64 -M virt)

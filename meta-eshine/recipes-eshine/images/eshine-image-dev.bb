@@ -60,6 +60,6 @@ eshine_write_dev_sbom () {
     {"name": "fio",      "license": "GPL-2.0-only", "gplv3": false},
     {"name": "iperf3",   "license": "BSD-3-Clause", "gplv3": false}
   ]
-}
+  }
 SBOMEOF
 }

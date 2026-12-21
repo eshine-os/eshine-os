@@ -4,6 +4,28 @@
 # Pinned toolchain container: same tree, same binaries, any machine.
 # The host-side version audit is scripts/docker-build.sh (it compares
 # gcc/binutils/qemu against 3rd/manifest.yaml).
+# Keep the emulator and its newer glibc private to the AArch64 process.
+ARG QEMU_BASE=ubuntu:26.04
+FROM ${QEMU_BASE} AS emulator
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
+    && mkdir -p /opt/qemu/lib \
+    && cp /usr/bin/qemu-system-aarch64 /opt/qemu/ \
+    && ldd /opt/qemu/qemu-system-aarch64 > /tmp/libs \
+    && awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\/.*ld-linux/ {print $1}' /tmp/libs \
+       | xargs cp -L -t /opt/qemu/lib/
+RUN set -eu; \
+    test -s /tmp/libs; \
+    ! grep -q 'not found' /tmp/libs; \
+    ld=$(awk '$1 ~ /^\/.*ld-linux/ {print $1; exit}' /tmp/libs); \
+    test -n "$ld"; \
+    ln -sf "$(basename "$ld")" /opt/qemu/lib/ld-linux.so; \
+    for p in /lib/*/libgcc_s.so.1 /usr/lib/*/libgcc_s.so.1 \
+             /lib/*/libnss_*.so.2 /usr/lib/*/libnss_*.so.2; do \
+        if [ -e "$p" ]; then cp -L "$p" /opt/qemu/lib/; fi; \
+    done; \
+    test -e /opt/qemu/lib/libgcc_s.so.1
+
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
 ARG http_proxy=
@@ -13,7 +35,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils-aarch64-linux-gnu \
         gcc \
         libc6-dev \
-        qemu-system-arm \
         device-tree-compiler \
         python3 \
         make \
@@ -32,11 +53,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         cpio \
         wget \
     && rm -rf /var/lib/apt/lists/*
-# QEMU virt resolves efi-virtio.rom from ipxe-qemu; the Ubuntu
-# qemu-system-arm package alone omits it and boot fails with
-# "failed to find romfile efi-virtio.rom".
-RUN apt-get update && apt-get install -y --no-install-recommends ipxe-qemu \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=emulator /opt/qemu /opt/qemu
+RUN printf '%s\n' '#!/bin/sh' \
+    'exec /opt/qemu/lib/ld-linux.so --inhibit-cache --library-path /opt/qemu/lib /opt/qemu/qemu-system-aarch64 "$@"' \
+    > /usr/local/bin/qemu-system-aarch64 \
+    && chmod 755 /usr/local/bin/qemu-system-aarch64 \
+    && qemu-system-aarch64 --version | grep -E '^QEMU emulator version 10\.2\.1( |$)'
+ENV ESHINE_QEMU=/usr/local/bin/qemu-system-aarch64
 ENV LC_ALL=C
 ENV ESHINE_WORK=/work
 WORKDIR /src
