@@ -147,6 +147,74 @@ static bool vm_info_snapshot(u32 id, struct vm_info *info)
     return true;
 }
 
+/* Host inventory only. No guest mapping, BARs or physical devices. */
+#define VPCI_SLOTS 4U
+
+struct vpci_slot {
+    bool assigned;
+    u16 vendor, device;
+};
+
+static const struct vpci_slot vpci_slots[ESHINE_MAX_VMS][VPCI_SLOTS];
+
+struct vpci_addr {
+    u32 bus, device, function, reg;
+};
+
+/* A single logical bus, addressed relative to the start of its window. */
+static bool vpci_decode(u64 offset, u32 width, struct vpci_addr *addr)
+{
+    if (offset >= (1ULL << 20))
+        return false;
+    addr->bus = offset >> 20;
+    addr->device = (offset >> 15) & 31U;
+    addr->function = (offset >> 12) & 7U;
+    addr->reg = offset & 4095U;
+    if (width != 1 && width != 2 && width != 4)
+        return false;
+    return addr->reg <= 4096U - width && !(addr->reg & (width - 1));
+}
+
+static bool vpci_read(u32 id, u64 offset, u32 width, u32 *value)
+{
+    struct vpci_addr addr;
+    const struct vpci_slot *slot;
+    u32 mask, identity;
+
+    if (id >= ESHINE_MAX_VMS || !vpci_decode(offset, width, &addr))
+        return false;
+    mask = 0xffffffffU >> (32U - width * 8U);
+    if (addr.bus || addr.function || addr.device >= VPCI_SLOTS ||
+        !vpci_slots[id][addr.device].assigned) {
+        *value = mask;
+        return true;
+    }
+    slot = &vpci_slots[id][addr.device];
+    identity = ((u32)slot->device << 16) | slot->vendor;
+    *value = addr.reg < 4 ? (identity >> (8U * addr.reg)) & mask : 0;
+    return true;
+}
+
+static void vpci_dump(u32 id)
+{
+    u32 count = 0;
+
+    for (u32 dev = 0; dev < VPCI_SLOTS; dev++) {
+        u32 identity;
+
+        if (!vpci_read(id, dev << 15, 4, &identity) ||
+            (identity & 0xffffU) == 0xffffU)
+            continue;
+        console_puts("\nvpci_dev");
+        util_putdec(dev);
+        console_puts(" device_vendor=0x");
+        console_puthex(identity);
+        count++;
+    }
+    console_puts("\nvpci_configured=");
+    util_putdec(count);
+}
+
 bool vm_info_dump(u32 id)
 {
     struct vm_info info;
@@ -207,6 +275,7 @@ bool vm_info_dump(u32 id)
     console_puthex(info.dma_rejects[VM_DMA_TOO_LONG]);
     console_puts(" past_end=0x");
     console_puthex(info.dma_rejects[VM_DMA_PAST_END]);
+    vpci_dump(id);
     console_putc('\n');
     console_unlock();
     return true;
