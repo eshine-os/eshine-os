@@ -6,7 +6,7 @@
 **[Quick start](#quick-start) · [Demos](#qemu-demos) · [Architecture](#system-architecture) · [中文快速体验](https://www.eshine-os.org/zh/#quickstart) · [Community](#contributing-and-licensing)**
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
-[![Green suite and commit](https://www.eshine-os.org/ci/green.svg)](https://www.eshine-os.org/#verification)
+[![Green suite and commit](https://www.eshine-os.org/ci/badge)](https://www.eshine-os.org/#verification)
 
 eshine-os is an open-source ARM64 Type-1 hypervisor with its own 2-vCPU SMP RTOS. On QEMU `virt`, you can run the **same static musl ELF** in the RTOS (VM0) and upstream Linux 6.6 (VM2). In a separate isolation test, VM1 faults when it accesses a revoked shared page while VM0 keeps running.
 
