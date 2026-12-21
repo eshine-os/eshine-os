@@ -38,6 +38,8 @@ static const struct shell_command command_help[] = {
     { "vmpause", 1, 1, "Usage: vmpause 1\n"
       "  Pause running VM1 between slices with idle devices and no armed timers.\n"
       "  Resume with vmrun 1.\n" },
+    { "vmreset", 1, 1, "Usage: vmreset 1\n"
+      "  Rebuild paused VM1 and start a new generation.\n" },
     { "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
         "  Attach to a running VM or select the host console.\n"
         "  Ctrl-] returns to the hypervisor from a guest.\n"
@@ -99,7 +101,7 @@ static void cmd_help(const char *args)
     if (!*args) {
         console_puts(
             "Hypervisor commands\n"
-            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo  vmpause\n"
+            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo  vmpause  vmreset\n"
             "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump  vdev\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
@@ -412,6 +414,24 @@ static void dispatch(char *line)
             console_puts("vm");
             util_putdec(id);
             console_puts(": denied: pause unavailable\n");
+            console_unlock();
+        }
+    } else if (strncmp(line, "vmreset", 64) == 0) {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (!ok) {
+            console_puts("usage: vmreset 1\n");
+        } else {
+            int status = vm_reset(id);
+
+            console_lock();
+            console_puts("vm");
+            util_putdec(id);
+            if (status < 0)
+                console_puts(": denied: reset unavailable\n");
+            else
+                console_puts(status ? ": host reset failed\n" : ": host reset complete\n");
             console_unlock();
         }
     } else if (strncmp(line, "vmconsole", 64) == 0) {

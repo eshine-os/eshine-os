@@ -65,6 +65,8 @@ void vm_state_demo(void);
 int  vm_create(u32 id);
 int  vm_start(u32 id);
 int  vm_pause(u32 id);
+/* Synchronous reset: negative if denied, zero on success, positive on failure. */
+int  vm_reset(u32 id);
 struct vcpu *vm_vcpu(u32 id);
 struct vcpu *vm_vcpu_idx(u32 id, u32 vidx);
 struct eshine_vm *vm_of_vcpu(struct vcpu *v);

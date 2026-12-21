@@ -127,6 +127,9 @@ u64 err_drain_locked(u32 id, u64 reason)
     if (policy[id].fatal) {
         cause = policy[id].fault;
         reason = VCPU_FAULT;
+    } else if (reason == HOST_RESET) {
+        /* A host request neither spends nor replenishes the guest budget. */
+        cause = ERR_HOST_RESET;
     } else if (reason == VCPU_RESET) {
         cause = policy[id].timeout ? ERR_VWDG_TIMEOUT : ERR_REBOOT;
         if (policy[id].count < MAX_REBOOTS)

@@ -21,9 +21,6 @@ struct eshine_vm vm_table[ESHINE_MAX_VMS];
  * Admission and retirement use the same per-slot lock. No guest, device
  * cleanup or console output runs inside the critical section.
  */
-#define HOST_KILL 6UL
-#define HOST_PAUSE 7UL
-
 struct vm_lifetime vm_life[ESHINE_MAX_VMS];
 
 u64 vm_slot_lock(u32 id)
@@ -440,12 +437,30 @@ int vm_pause(u32 id)
     return 0;
 }
 
+static bool reserve_reset(u32 id)
+{
+    u64 flags;
+    bool ready;
+
+    if (id != 1)
+        return false;
+    flags = vm_slot_lock(id);
+    ready = !vm_life[id].reserved && !vm_life[id].active &&
+            vm_table[id].state == VM_PAUSED;
+    if (ready) {
+        vm_life[id].reserved = true;
+        vm_life[id].reason = HOST_RESET;
+        vm_transition(&vm_table[id], VM_TEARDOWN);
+    }
+    vm_slot_unlock(id, flags);
+    return ready;
+}
+
 /* Only the last departure, or the closer of an idle slot, gets here. */
-void vm_finish_drain(u32 id, u64 reason)
+static u64 retire_slot(u32 id, u64 reason)
 {
     struct eshine_vm *vm = &vm_table[id];
     struct vcpu *owner = sched_console_owner;
-    bool restart = false;
     u64 flags;
 
     vm->vu.flush_at = 0;
@@ -468,7 +483,7 @@ void vm_finish_drain(u32 id, u64 reason)
         if (reason != VCPU_YIELD)
             vm_transition(vm, VM_DEAD);
     }
-    vm_life[id].reserved = reason == VCPU_RESET;
+    vm_life[id].reserved = reason == VCPU_RESET || reason == HOST_RESET;
     vm_slot_unlock(id, flags);
 
     console_lock();
@@ -482,12 +497,34 @@ void vm_finish_drain(u32 id, u64 reason)
     else
         console_puts(reason == VCPU_FAULT ? "faulted -> VM_DEAD\n" : "VM_DEAD\n");
     console_unlock();
-    if (reason == VCPU_RESET) {
-        restart = !create_reserved(id) && !start_reserved(id);
-        publish_slot(id, restart);
-        if (!restart)
-            console_puts("PSCI reset failed\n");
-    }
+    return reason;
+}
+
+static bool restart_reserved(u32 id)
+{
+    bool restart = !create_reserved(id) && !start_reserved(id);
+
+    publish_slot(id, restart);
+    return restart;
+}
+
+void vm_finish_drain(u32 id, u64 reason)
+{
+    if (retire_slot(id, reason) == VCPU_RESET && !restart_reserved(id))
+        console_puts("PSCI reset failed\n");
+}
+
+int vm_reset(u32 id)
+{
+    if (!reserve_reset(id))
+        return -1;
+    console_lock();
+    vm_id_label(id);
+    console_puts("host reset accepted\n");
+    console_unlock();
+    if (retire_slot(id, HOST_RESET) != HOST_RESET)
+        return 1;
+    return restart_reserved(id) ? 0 : 1;
 }
 
 int vm_kill(u32 id)

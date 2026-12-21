@@ -14,6 +14,11 @@
 #define VM_UART_SIZE  0x1000UL
 #define VM_DTB_BUDGET 0x10000UL
 
+/* Host-only drain reasons, distinct from vCPU return values. */
+#define HOST_KILL  6UL
+#define HOST_PAUSE 7UL
+#define HOST_RESET 8UL
+
 enum vm_event {
     VM_TRAP_HVC,
     VM_TRAP_MMIO,
