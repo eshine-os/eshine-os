@@ -154,3 +154,34 @@ jobs:
             .work/logs
             .work/logs/gates-summary.json
           if-no-files-found: warn
+      - name: upload shard summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: green-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: .work/logs/gates-summary.json
+          if-no-files-found: warn
+
+  report:
+    needs: [static, artifacts, green]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: green-${{ github.run_attempt }}-*
+          path: evidence
+      - id: summary
+        if: always()
+        run: python3 tools/verify/ci_report.py
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.summary.outcome == 'success'
+        with:
+          name: ${{ steps.summary.outputs.name }}
+          path: verification.json
+          if-no-files-found: error
