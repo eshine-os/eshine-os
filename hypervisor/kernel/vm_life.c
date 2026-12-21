@@ -9,6 +9,7 @@
 #include "kernel/include/vcpu.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
+#include "drivers/include/vwdg.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/vm.h"
 #include "platform/platform.h"
@@ -21,6 +22,7 @@ struct eshine_vm vm_table[ESHINE_MAX_VMS];
  * cleanup or console output runs inside the critical section.
  */
 #define HOST_KILL 6UL
+#define HOST_PAUSE 7UL
 
 struct vm_lifetime vm_life[ESHINE_MAX_VMS];
 
@@ -296,7 +298,9 @@ static int start_reserved(u32 id)
     }
     console_lock();
     vm_id_label(id);
-    if (resumed)
+    if (resumed && vm_life[id].reason == HOST_PAUSE)
+        console_puts("resumed (host pause)\n");
+    else if (resumed)
         console_puts("resumed (breakpoint)\n");
     else
         console_puts("entering EL1 via stage-2 (non-identity map)\n");
@@ -357,6 +361,85 @@ static int manage_slot(u32 id, bool start)
 int vm_create(u32 id) { return manage_slot(id, false); }
 int vm_start(u32 id) { return manage_slot(id, true); }
 
+/* The shell can stop only its local, single-vCPU VM between pump calls. */
+static bool pause_eligible_locked(u32 id)
+{
+    return id == 1 && vm_vcpu_count(id) == 1 &&
+           vm_cpu_map[id][0] == cpu_id() && !vm_life[id].reserved &&
+           !vm_life[id].active && vm_table[id].state == VM_RUNNING &&
+           !vwdg_armed_locked(id) && !(vm_table[id].vcpus[0].vtimer_ctl & 1UL);
+}
+
+/*
+ * VM1 MMIO runs synchronously on the shell CPU, has no network attachment
+ * or permitted vsock peer, and takes console input only from this shell.
+ * Check the idle block ring outside the slot lock. No queue is consumed.
+ */
+static bool pause_devices_idle(const struct eshine_vm *vm)
+{
+    const struct virtio_mmio *blk = &vm->virtio;
+    struct virtq_view q;
+    u16 pending;
+
+    if (sched_console_owner == &vm->vcpus[0] || vuart_rx_has_data(&vm->vu) ||
+        vm->vu.tx_len || vm->vnet.attached || vm->vrng.status ||
+        vm->vrng.vq.pfn || vm->vrng.int_pend || vm->vcon.status ||
+        vm->vcon.int_pend || vm->vcon.ctrl_count || vm->vsock.status ||
+        vm->vsock.int_pend || vm->vsock.rx_count || blk->int_pend)
+        return false;
+    for (u32 i = 0; i < VIRTIO_CON_QUEUES; i++)
+        if (vm->vcon.vq[i].pfn)
+            return false;
+    for (u32 i = 0; i < VIRTIO_CON_MAX_PORTS; i++)
+        if (vm->vcon.ports[i].rx_count || vm->vcon.ports[i].tx_len)
+            return false;
+    for (u32 i = 0; i < VIRTIO_VSOCK_QUEUES; i++)
+        if (vm->vsock.vq[i].pfn)
+            return false;
+
+    if (!blk->status && !blk->queue_pfn)
+        return true;
+    return blk->status == (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
+                           VIRTIO_STATUS_DRIVER_OK) &&
+           blk->queue_align == 4096 && virtq_map(vm, blk->queue_pfn,
+                   blk->queue_num, VIRTIO_QUEUE_MAX, &q) &&
+           virtq_avail_pending(&q, blk->last_avail, &pending) && !pending &&
+           q.used->idx == blk->last_avail;
+}
+
+static bool reserve_pause(u32 id)
+{
+    u64 flags, generation;
+    bool ready;
+
+    if (id != 1)
+        return false;
+    flags = vm_slot_lock(id);
+    ready = pause_eligible_locked(id);
+    generation = vm_life[id].generation;
+    vm_slot_unlock(id, flags);
+    if (!ready || !pause_devices_idle(&vm_table[id]))
+        return false;
+
+    flags = vm_slot_lock(id);
+    ready = pause_eligible_locked(id) && vm_life[id].generation == generation;
+    if (ready) {
+        vm_life[id].reserved = true;
+        vm_life[id].reason = HOST_PAUSE;
+        vm_transition(&vm_table[id], VM_PAUSED);
+    }
+    vm_slot_unlock(id, flags);
+    return ready;
+}
+
+int vm_pause(u32 id)
+{
+    if (!reserve_pause(id))
+        return -1;
+    vm_finish_drain(id, HOST_PAUSE);
+    return 0;
+}
+
 /* Only the last departure, or the closer of an idle slot, gets here. */
 void vm_finish_drain(u32 id, u64 reason)
 {
@@ -372,7 +455,7 @@ void vm_finish_drain(u32 id, u64 reason)
         if (reason == HOST_KILL)
             console_puts("console -> host\n");
     }
-    if (reason != VCPU_YIELD) {
+    if (reason != VCPU_YIELD && reason != HOST_PAUSE) {
         virtio_net_reset(vm);
         virtio_rng_reset(vm);
         virtio_con_reset(vm);
@@ -380,9 +463,11 @@ void vm_finish_drain(u32 id, u64 reason)
     }
     vcpu_flush_tables(vm->space.vttbr);
     flags = vm_slot_lock(id);
-    reason = err_drain_locked(id, reason);
-    if (reason != VCPU_YIELD)
-        vm_transition(vm, VM_DEAD);
+    if (reason != HOST_PAUSE) {
+        reason = err_drain_locked(id, reason);
+        if (reason != VCPU_YIELD)
+            vm_transition(vm, VM_DEAD);
+    }
     vm_life[id].reserved = reason == VCPU_RESET;
     vm_slot_unlock(id, flags);
 
@@ -390,6 +475,8 @@ void vm_finish_drain(u32 id, u64 reason)
     vm_id_label(id);
     if (reason == HOST_KILL)
         console_puts("killed (host authority)\n");
+    else if (reason == HOST_PAUSE)
+        console_puts("paused by host (vmrun to resume)\n");
     else if (reason == VCPU_YIELD)
         console_puts("yielded -> PAUSED (vmrun to resume)\n");
     else

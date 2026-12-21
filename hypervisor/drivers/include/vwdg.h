@@ -6,6 +6,7 @@
 
 bool vwdg_arm(u32 id);
 bool vwdg_feed(u32 id);
+bool vwdg_armed_locked(u32 id);
 void vwdg_disarm_locked(u32 id);
 void vwdg_poll(void);
 void vwdg_dump(void);

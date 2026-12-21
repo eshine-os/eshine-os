@@ -35,6 +35,9 @@ static const struct shell_command command_help[] = {
     { "vmls", 0, 0, "Usage: vmls\n  List VM slots and their current state.\n" },
     { "vmcreate", 1, 1, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
     { "vmrun", 1, 1, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
+    { "vmpause", 1, 1, "Usage: vmpause 1\n"
+      "  Pause running VM1 between slices with idle devices and no armed timers.\n"
+      "  Resume with vmrun 1.\n" },
     { "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
         "  Attach to a running VM or select the host console.\n"
         "  Ctrl-] returns to the hypervisor from a guest.\n"
@@ -96,7 +99,7 @@ static void cmd_help(const char *args)
     if (!*args) {
         console_puts(
             "Hypervisor commands\n"
-            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo\n"
+            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo  vmpause\n"
             "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump  vdev\n"
             "  Logs:    logmods  loglevel  logdump  logdemo\n"
             "  System:  help  version  echo  state  tick\n"
@@ -398,6 +401,19 @@ static void dispatch(char *line)
             vm_start(id);
         else
             console_puts("usage: vmrun <id>\n");
+    } else if (strncmp(line, "vmpause", 64) == 0) {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (!ok)
+            console_puts("usage: vmpause 1\n");
+        else if (vm_pause(id)) {
+            console_lock();
+            console_puts("vm");
+            util_putdec(id);
+            console_puts(": denied: pause unavailable\n");
+            console_unlock();
+        }
     } else if (strncmp(line, "vmconsole", 64) == 0) {
         if (strncmp(args, "host", 64) == 0) {
             console_to_host();

@@ -43,6 +43,11 @@ static bool refresh(u32 id, bool arm)
 bool vwdg_arm(u32 id) { return refresh(id, true); }
 bool vwdg_feed(u32 id) { return refresh(id, false); }
 
+bool vwdg_armed_locked(u32 id)
+{
+    return timers[id].armed;
+}
+
 void vwdg_disarm_locked(u32 id)
 {
     timers[id].armed = false;
