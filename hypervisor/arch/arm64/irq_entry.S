@@ -128,6 +128,8 @@ preempt_save_frame:
     str     x0, [x29, #248]
     mrs     x0, sp_el0
     str     x0, [x29, #416]
+    mrs     x0, tpidr_el1             /* Match el1_trap before trap_resume. */
+    str     x0, [x29, #432]
     mrs     x0, elr_el2
     str     x0, [x29, #256]
     mrs     x0, spsr_el2
