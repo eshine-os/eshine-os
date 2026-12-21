@@ -94,6 +94,15 @@ bool vm_transition(struct eshine_vm *vm, enum vm_state next)
     return true;
 }
 
+/* Only active guest dispatch or the reserved slot owner may sample this.
+ * Neither can overlap publication of another generation. */
+u64 vm_device_generation(const struct eshine_vm *vm)
+{
+    if (!vm || vm->vmid >= ESHINE_MAX_VMS || vm != &vm_table[vm->vmid])
+        return 0;
+    return vm_life[vm->vmid].generation;
+}
+
 static int create_reserved(u32 id)
 {
     struct eshine_vm *vm = &vm_table[id];
@@ -108,12 +117,12 @@ static int create_reserved(u32 id)
         return -1;
     }
 
+    vm->vmid = id;
     virtio_net_reset(vm);
     virtio_rng_reset(vm);
     virtio_con_reset(vm);
     virtio_vsock_reset(vm);
     sched_frt_reset_vm(id);
-    vm->vmid = id;
     vm->n_mem = 1;
     vm->mem[0].ipa  = VM_RAM_IPA;
     vm->mem[0].pa   = vm_geo[id].ram_pa;

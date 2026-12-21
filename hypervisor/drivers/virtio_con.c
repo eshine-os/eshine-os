@@ -20,7 +20,81 @@ _Static_assert(sizeof(struct virtio_con_ctrl) == 8,
                "virtio_con_ctrl must be 8 bytes");
 
 static unsigned long con_lock[ESHINE_MAX_VMS];
-static u8 con_scratch[VIRTIO_CON_BUF_SZ];
+static u8 con_buffers[ESHINE_MAX_VMS][VIRTIO_CON_BUF_SZ];
+
+/* Only VM2 control TX uses this synchronous service. con_lock[2]
+ * protects the slot, its counters and all terminal side effects. */
+#define CON_SERVICE_VM 2u
+
+struct con_ticket {
+    u64 generation, service, sequence;
+    u32 vmid;
+};
+
+static struct {
+    u64 service, sequence;
+    struct con_ticket owner;
+    struct virtio_con_ctrl payload;
+    bool pending;
+} con_request;
+
+static bool con_claim(const struct eshine_vm *vm, struct con_ticket *ticket)
+{
+    u64 generation = vm_device_generation(vm);
+
+    if (vm->vmid != CON_SERVICE_VM || !generation || con_request.pending ||
+        !con_request.service || con_request.service == ~0UL ||
+        con_request.sequence == ~0UL)
+        return false;
+    *ticket = (struct con_ticket){
+        .vmid = vm->vmid,
+        .generation = generation,
+        .service = con_request.service,
+        .sequence = ++con_request.sequence,
+    };
+    con_request.owner = *ticket;
+    con_request.pending = true;
+    return true;
+}
+
+static bool con_matches(const struct eshine_vm *vm, const struct con_ticket *ticket)
+{
+    const struct con_ticket *owner = &con_request.owner;
+
+    return con_request.pending && vm->vmid == CON_SERVICE_VM &&
+           ticket->vmid == vm->vmid && ticket->vmid == owner->vmid &&
+           ticket->generation == vm_device_generation(vm) &&
+           ticket->generation == owner->generation &&
+           ticket->service == con_request.service &&
+           ticket->service == owner->service &&
+           ticket->sequence == owner->sequence;
+}
+
+/* Revoke the ticket before writeback. The lock stays held through
+ * publishing the used entry, so reuse cannot overtake completion. */
+static bool con_finish(const struct eshine_vm *vm, const struct con_ticket *ticket)
+{
+    if (!con_matches(vm, ticket))
+        return false;
+    con_request.pending = false;
+    return true;
+}
+
+static void con_cancel_generation(const struct eshine_vm *vm)
+{
+    if (con_request.pending)
+        con_finish(vm, &con_request.owner);
+}
+
+static void con_reset_locked(struct eshine_vm *vm)
+{
+    if (vm->vmid == CON_SERVICE_VM) {
+        con_cancel_generation(vm);
+        if (con_request.service != ~0UL)
+            con_request.service++;
+    }
+    memset(&vm->vcon, 0, sizeof(vm->vcon));
+}
 
 static u32 port_rx_queue(u32 port)
 {
@@ -109,6 +183,7 @@ static void ctrl_drain_rx(struct eshine_vm *vm)
 
 static void con_drain_port_rx(struct eshine_vm *vm, u32 port)
 {
+    u8 *con_scratch = con_buffers[vm->vmid];
     struct virtio_con *vc = &vm->vcon;
     struct virtio_con_port *p;
     u32 qid;
@@ -174,15 +249,24 @@ static void con_process_ctrl_tx(struct eshine_vm *vm)
         u16 head;
         u32 len = 0;
         struct virtio_con_ctrl msg;
+        struct con_ticket ticket;
+        bool serviced = vm->vmid == CON_SERVICE_VM;
 
         if (!virtq_pop_head(&q, vc->vq[3].last_avail, &head)) {
             vc->bad_desc++;
             break;
         }
-        if (virtq_chain_copy_from_guest(vm, &q, head, con_scratch,
-                                        (u32)sizeof(msg), &len) &&
-            len == sizeof(msg)) {
-            memcpy(&msg, con_scratch, sizeof(msg));
+        if (serviced && !con_claim(vm, &ticket))
+            return;
+        u8 *dst = serviced ? (u8 *)&con_request.payload : (u8 *)&msg;
+        bool valid = virtq_chain_copy_from_guest(vm, &q, head, dst,
+                                                 sizeof(msg), &len) &&
+                     len == sizeof(msg);
+        if (serviced && !con_finish(vm, &ticket))
+            return;
+        if (valid) {
+            if (serviced)
+                msg = con_request.payload;
             if (msg.event == VIRTIO_CON_DEVICE_READY && msg.value != 0u) {
                 for (u32 pid = 0; pid < VIRTIO_CON_MAX_PORTS; pid++)
                     ctrl_enqueue(vc, pid, VIRTIO_CON_PORT_ADD, 1u);
@@ -212,6 +296,7 @@ static void con_process_ctrl_tx(struct eshine_vm *vm)
 
 static void con_process_port_tx(struct eshine_vm *vm, u32 qid, u32 port)
 {
+    u8 *con_scratch = con_buffers[vm->vmid];
     struct virtio_con *vc = &vm->vcon;
     struct virtio_con_port *p = &vc->ports[port];
     struct virtq_view q;
@@ -317,7 +402,7 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         return;
     case VIRTIO_REG_STATUS:
         if (val == 0UL) {
-            memset(vc, 0, sizeof(*vc));
+            con_reset_locked(vm);
         } else {
             vc->status = (u32)val & 0xFFu;
             if ((vc->status & VIRTIO_STATUS_DRIVER_OK) &&
@@ -386,7 +471,7 @@ void virtio_con_reset(struct eshine_vm *vm)
     if (!vm || vm->vmid >= ESHINE_MAX_VMS)
         return;
     u64 flags = virtio_spin_lock(&con_lock[vm->vmid]);
-    memset(&vm->vcon, 0, sizeof(vm->vcon));
+    con_reset_locked(vm);
     virtio_spin_unlock(&con_lock[vm->vmid], flags);
 }
 
