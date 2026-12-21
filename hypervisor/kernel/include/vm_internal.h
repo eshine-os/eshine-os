@@ -41,6 +41,17 @@ enum vm_event {
     VM_EVENT_COUNT
 };
 
+/* One VM-local software event. No hardware interrupt identifier. */
+#define VCON_QUEUE_EVENT 0U /* interrupt status bit 0 */
+struct vm_event_route {
+    u64 generation;
+    u32 owner;
+    u32 device;
+    u32 event;
+    u32 target;
+    bool bound;
+};
+
 /*
  * Admission and retirement use the same per-slot lock. No guest, device
  * cleanup or console output runs inside the critical section.
@@ -51,6 +62,7 @@ struct vm_lifetime {
     bool reserved;
     u64 reason;
     u64 generation;
+    struct vm_event_route con_route;
     u64 events[ESHINE_MAX_VCPUS][VM_EVENT_COUNT];
     u64 dma_rejects[VM_HOST_CPUS][VM_DMA_REJECT_COUNT];
 };

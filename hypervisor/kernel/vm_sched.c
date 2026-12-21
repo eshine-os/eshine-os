@@ -202,6 +202,21 @@ u32 sched_vtimer_sweep(void)
     return woke;
 }
 
+/* Admission pins the route until the last active vCPU leaves. */
+static bool con_event_ready(const struct eshine_vm *vm, u32 id, u32 vi)
+{
+    const struct vm_lifetime *life = &vm_life[id];
+    const struct vm_event_route *route = &life->con_route;
+
+    return route->bound && route->owner == id && vm->vmid == id &&
+           route->generation == life->generation &&
+           route->device == VM_DEV_VIRTIO_CON &&
+           route->event == VCON_QUEUE_EVENT && route->target == vi &&
+           route->target < vm_vcpu_count(id) &&
+           virtio_con_irq_ready(vm) &&
+           vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON);
+}
+
 static bool run_admitted(u32 id, u32 vi, u64 *result)
 {
     struct eshine_vm *vm = &vm_table[id];
@@ -216,8 +231,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         bool ext_virtio_irq =
             (virtio_rng_irq_ready(vm) &&
              vgic_spi_enabled(&vm->vgic, GIC_SPI_VRNG)) ||
-            (virtio_con_irq_ready(vm) &&
-             vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON)) ||
+            con_event_ready(vm, id, vi) ||
             (virtio_vsock_irq_ready(vm) &&
              vgic_spi_enabled(&vm->vgic, GIC_SPI_VSOCK));
 
@@ -324,8 +338,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         vgic_spi_enabled(&vm->vgic, GIC_SPI_VRNG)) {
         vgic_inject_virtio_spi(GIC_SPI_VRNG);
     }
-    if (vi == 0 && virtio_con_irq_ready(vm) &&
-        vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON)) {
+    if (vi == 0 && con_event_ready(vm, id, vi)) {
         vgic_inject_virtio_spi(GIC_SPI_VCON);
     }
     if (vi == 0 && virtio_vsock_irq_ready(vm) &&

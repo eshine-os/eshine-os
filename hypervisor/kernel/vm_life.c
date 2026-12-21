@@ -322,6 +322,14 @@ static void publish_slot(u32 id, bool start)
             memset(vm_life[id].events, 0, sizeof(vm_life[id].events));
             memset(vm_life[id].dma_rejects, 0, sizeof(vm_life[id].dma_rejects));
             vm_life[id].generation++;
+            vm_life[id].con_route = (struct vm_event_route){
+                .generation = vm_life[id].generation,
+                .owner = id,
+                .device = VM_DEV_VIRTIO_CON,
+                .event = VCON_QUEUE_EVENT,
+                .target = 0,
+                .bound = true,
+            };
         }
         vm_transition(&vm_table[id], VM_RUNNING);
     }
@@ -461,6 +469,14 @@ static bool reserve_reset(u32 id)
     return ready;
 }
 
+static void revoke_con_event_locked(u32 id, u64 generation)
+{
+    struct vm_event_route *route = &vm_life[id].con_route;
+
+    if (route->owner == id && route->generation == generation)
+        route->bound = false;
+}
+
 /* Only the last departure, or the closer of an idle slot, gets here. */
 static u64 retire_slot(u32 id, u64 reason)
 {
@@ -485,8 +501,10 @@ static u64 retire_slot(u32 id, u64 reason)
     flags = vm_slot_lock(id);
     if (reason != HOST_PAUSE) {
         reason = err_drain_locked(id, reason);
-        if (reason != VCPU_YIELD)
+        if (reason != VCPU_YIELD) {
+            revoke_con_event_locked(id, vm_life[id].generation);
             vm_transition(vm, VM_DEAD);
+        }
     }
     vm_life[id].reserved = reason == VCPU_RESET || reason == HOST_RESET;
     vm_slot_unlock(id, flags);
