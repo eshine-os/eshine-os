@@ -280,24 +280,9 @@ static u32 vnet_queue_max(void)
 void virtio_net_attach(struct eshine_vm *vm)
 {
     if (vm->vmid == 2) {
-        bool has_ext = false;
-
         host_io_start();
         memset(&ext, 0, sizeof(ext));
         ext.attached = host_has_net();
-        for (u32 i = 0; i < vm->n_dev; i++) {
-            if (vm->devices[i].dev == VM_DEV_EXT) {
-                has_ext = true;
-                break;
-            }
-        }
-        /* Both trapped pages remain unmapped in Stage-2. */
-        if (!has_ext && vm->n_dev < ESHINE_MAX_DEV) {
-            u32 slot = vm->n_dev++;
-            vm->devices[slot] = vm->devices[4];
-            vm->devices[slot].ipa = VIRTIO_EXT_BASE;
-            vm->devices[slot].dev = VM_DEV_EXT;
-        }
     }
     u64 daif = vnet_lock();
     vm->vnet.attached = true;

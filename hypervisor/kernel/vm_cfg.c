@@ -264,6 +264,9 @@ _Static_assert(VM_IN_WINDOW(PLAT_XVM_SHM_IPA, PLAT_XVM_SHM_SIZE,
                             PLAT_RAM_BASE, PLAT_RAM_BASE + PLAT_RAM_SIZE),
                "XVM window must fit inside host RAM and guest RAM IPA bounds");
 
+#define EMULATED(base, len, kind) \
+    { .ipa = (base), .size = (len), .attr = S2_ATTR_EMULATED, .dev = (kind) }
+
 const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
     [0] = {
         .id = 0U,
@@ -283,14 +286,14 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .has_vnet = VM0_HAS_VNET,
         .n_mmio = 8U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM0_NVCPU) },
-            { PLAT_GUEST_VIRTIO_NET_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
+            EMULATED(PLAT_GUEST_UART_IPA, VM_UART_SIZE, VM_DEV_VUART),
+            EMULATED(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO),
+            EMULATED(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE, VM_DEV_VGICD),
+            EMULATED(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(VM0_NVCPU), VM_DEV_VGICR),
+            EMULATED(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_NET),
+            EMULATED(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_RNG),
+            EMULATED(PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_CON),
+            EMULATED(PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_VSOCK),
         },
     },
     [1] = {
@@ -311,13 +314,13 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .has_vnet = VM1_HAS_VNET,
         .n_mmio = 7U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM1_NVCPU) },
-            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
+            EMULATED(PLAT_GUEST_UART_IPA, VM_UART_SIZE, VM_DEV_VUART),
+            EMULATED(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO),
+            EMULATED(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE, VM_DEV_VGICD),
+            EMULATED(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(VM1_NVCPU), VM_DEV_VGICR),
+            EMULATED(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_RNG),
+            EMULATED(PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_CON),
+            EMULATED(PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_VSOCK),
         },
     },
     [2] = {
@@ -336,29 +339,22 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
         .xvm_eligible = VM2_XVM_ELIGIBLE,
         .xvm_default_allow = VM2_XVM_DEFAULT_ALLOW,
         .has_vnet = VM2_HAS_VNET,
-        .n_mmio = 8U,
+        .n_mmio = 9U,
         .mmio = {
-            { PLAT_GUEST_UART_IPA,         VM_UART_SIZE },
-            { PLAT_GUEST_VIRTIO_BLK_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_GICD_IPA,         VM_GICD_SIZE },
-            { PLAT_GUEST_GICR_IPA,         VM_GICR_SIZE(VM2_NVCPU) },
-            { PLAT_GUEST_VIRTIO_NET_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_RNG_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_CON_IPA,   VM_VIRTIO_SIZE },
-            { PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE },
+            EMULATED(PLAT_GUEST_UART_IPA, VM_UART_SIZE, VM_DEV_VUART),
+            EMULATED(PLAT_GUEST_VIRTIO_BLK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO),
+            EMULATED(PLAT_GUEST_GICD_IPA, VM_GICD_SIZE, VM_DEV_VGICD),
+            EMULATED(PLAT_GUEST_GICR_IPA, VM_GICR_SIZE(VM2_NVCPU), VM_DEV_VGICR),
+            EMULATED(PLAT_GUEST_VIRTIO_NET_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_NET),
+            EMULATED(PLAT_GUEST_VIRTIO_RNG_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_RNG),
+            EMULATED(PLAT_GUEST_VIRTIO_CON_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_CON),
+            EMULATED(PLAT_GUEST_VIRTIO_VSOCK_IPA, VM_VIRTIO_SIZE, VM_DEV_VIRTIO_VSOCK),
+            EMULATED(VIRTIO_EXT_BASE, VM_VIRTIO_SIZE, VM_DEV_EXT),
         },
     },
 };
 
-/* Compatibility view for vm_life.c, generated from the same compile-time specs. */
-const struct vm_geometry vm_geo[ESHINE_MAX_VMS] = {
-    [0] = { VM0_RAM_PA, VM0_RAM_SIZE, VM0_ENTRY, VM0_NVCPU, VM0_DTB_OFF,
-            eshine_dtb, eshine_dtb_end },
-    [1] = { VM1_RAM_PA, VM1_RAM_SIZE, VM1_ENTRY, VM1_NVCPU, VM1_DTB_OFF,
-            eshine_dtb, eshine_dtb_end },
-    [2] = { VM2_RAM_PA, VM2_RAM_SIZE, VM2_ENTRY, VM2_NVCPU, VM2_DTB_OFF,
-            eshine_linux_dtb, eshine_linux_dtb_end },
-};
+#undef EMULATED
 
 const struct vm_desc *vm_desc_get(u32 id)
 {

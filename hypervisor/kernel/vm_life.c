@@ -125,8 +125,8 @@ static int create_reserved(u32 id)
     sched_frt_reset_vm(id);
     vm->n_mem = 1;
     vm->mem[0].ipa  = VM_RAM_IPA;
-    vm->mem[0].pa   = vm_geo[id].ram_pa;
-    vm->mem[0].size = vm_geo[id].ram_size;
+    vm->mem[0].pa   = vm_descs[id].ram_pa;
+    vm->mem[0].size = vm_descs[id].ram_size;
     vm->mem[0].attr = S2_ATTR_NORMAL;
     if (!vm_dma_plan_valid(vm)) {
         console_puts("denied: invalid DMA policy\n");
@@ -137,89 +137,40 @@ static int create_reserved(u32 id)
         if (vm_xvm_acl_flags[id])
             vm->n_mem = 2;
     }
-    vm->devices[0].ipa  = VM_UART_IPA;
-    vm->devices[0].pa   = 0;
-    vm->devices[0].size = VM_UART_SIZE;
-    vm->devices[0].attr = S2_ATTR_EMULATED;
-    vm->devices[0].dev  = VM_DEV_VUART;
-    vm->devices[1].ipa  = VIRTIO_BASE;
-    vm->devices[1].pa   = 0;
-    vm->devices[1].size = 0x1000UL;
-    vm->devices[1].attr = S2_ATTR_EMULATED;
-    vm->devices[1].dev  = VM_DEV_VIRTIO;
+    vm->n_dev = vm_descs[id].n_mmio;
+    memcpy(vm->devices, vm_descs[id].mmio,
+           vm->n_dev * sizeof(vm->devices[0]));
 
     /*
      * VM2 uses the end of RAM, past the Linux Image and initramfs. The
      * bare-metal slots retain their existing DTB address.
      */
     {
-        const unsigned char *blob = vm_geo[id].dtb;
-        u64 dtb_size = (u64)(vm_geo[id].dtb_end - blob);
+        const unsigned char *blob = vm_descs[id].dtb;
+        u64 dtb_size = (u64)(vm_descs[id].dtb_end - blob);
         u32 be32_0 = ((u32)blob[0] << 24) | ((u32)blob[1] << 16) |
                      ((u32)blob[2] << 8) | (u32)blob[3];
         u32 be32_4 = ((u32)blob[4] << 24) | ((u32)blob[5] << 16) |
                      ((u32)blob[6] << 8) | (u32)blob[7];
         if (be32_0 != 0xd00dfeedUL || be32_4 != dtb_size ||
             dtb_size > VM_DTB_BUDGET ||
-            vm_geo[id].dtb_off > vm_geo[id].ram_size ||
-            dtb_size > vm_geo[id].ram_size - vm_geo[id].dtb_off) {
+            vm_descs[id].dtb_off > vm_descs[id].ram_size ||
+            dtb_size > vm_descs[id].ram_size - vm_descs[id].dtb_off) {
             console_lock();
             vm_id_label(id);
             console_puts("dtb rejected (bad blob)\n");
             console_unlock();
             return -1;
         }
-        memcpy((void *)(vm_geo[id].ram_pa + vm_geo[id].dtb_off), blob, dtb_size);
+        memcpy((void *)(vm_descs[id].ram_pa + vm_descs[id].dtb_off), blob, dtb_size);
     }
     vuart_init(&vm->vu);
     memset(&vm->virtio, 0, sizeof(vm->virtio));
-    vgic_reset(&vm->vgic, vm_geo[id].n_vcpu);
+    vgic_reset(&vm->vgic, vm_descs[id].n_vcpu);
 
-    vm->devices[2].ipa  = PLAT_GUEST_GICD_IPA;
-    vm->devices[2].pa   = 0;
-    vm->devices[2].size = 0x10000UL;
-    vm->devices[2].attr = S2_ATTR_EMULATED;
-    vm->devices[2].dev  = VM_DEV_VGICD;
-    vm->devices[3].ipa  = PLAT_GUEST_GICR_IPA;
-    vm->devices[3].pa   = 0;
-    vm->devices[3].size = (vm_geo[id].n_vcpu > 1) ? 0x40000UL
-                                    : 0x20000UL;
-    vm->devices[3].attr = S2_ATTR_EMULATED;
-    vm->devices[3].dev  = VM_DEV_VGICR;
-    /*
-     * Linux discovers the NIC from its DTB; VM0 probes the fixed MMIO address
-     * on socket open. VM1 has no network device mapping.
-     */
-    vm->n_dev = 4;
-    if (id != 1) {
-        vm->devices[vm->n_dev].ipa  = VIRTIO_NET_BASE;
-        vm->devices[vm->n_dev].pa   = 0;
-        vm->devices[vm->n_dev].size = 0x1000UL;
-        vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
-        vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_NET;
-        vm->n_dev++;
-    }
-    vm->devices[vm->n_dev].ipa  = VIRTIO_RNG_BASE;
-    vm->devices[vm->n_dev].pa   = 0;
-    vm->devices[vm->n_dev].size = 0x1000UL;
-    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
-    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_RNG;
-    vm->n_dev++;
-    vm->devices[vm->n_dev].ipa  = VIRTIO_CON_BASE;
-    vm->devices[vm->n_dev].pa   = 0;
-    vm->devices[vm->n_dev].size = 0x1000UL;
-    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
-    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_CON;
-    vm->n_dev++;
-    vm->devices[vm->n_dev].ipa  = VIRTIO_VSOCK_BASE;
-    vm->devices[vm->n_dev].pa   = 0;
-    vm->devices[vm->n_dev].size = 0x1000UL;
-    vm->devices[vm->n_dev].attr = S2_ATTR_EMULATED;
-    vm->devices[vm->n_dev].dev  = VM_DEV_VIRTIO_VSOCK;
-    vm->n_dev++;
     {
         /* Secondary vCPUs wait for PSCI CPU_ON. */
-        u32 nvc = vm_geo[id].n_vcpu;
+        u32 nvc = vm_descs[id].n_vcpu;
         u32 vi;
 
         for (vi = 0; vi < nvc; vi++) {
@@ -232,10 +183,10 @@ static int create_reserved(u32 id)
             v->idx = vi;
             v->tpidr_el1 = vi;
             if (vi == 0) {
-                v->pc = vm_geo[id].entry;
+                v->pc = vm_descs[id].entry;
                 v->sp = 0x40200000UL;
                 v->pstate = 0x3C5UL;
-                v->gprs[0] = VM_RAM_IPA + vm_geo[id].dtb_off;
+                v->gprs[0] = VM_RAM_IPA + vm_descs[id].dtb_off;
             } else {
                 v->pc = 0UL;
                 v->sp = 0UL;
@@ -280,8 +231,8 @@ static int start_reserved(u32 id)
         return -1;
     }
     if (!resumed && id == 2) {
-        u32 magic = *(volatile u32 *)(vm_geo[2].ram_pa +
-                                      (vm_geo[2].entry - VM_RAM_IPA) + 0x38);
+        u32 magic = *(volatile u32 *)(vm_descs[2].ram_pa +
+                                      (vm_descs[2].entry - VM_RAM_IPA) + 0x38);
         if (magic != 0x644d5241u) {
             console_lock();
             vm_id_label(id);

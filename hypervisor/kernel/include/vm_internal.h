@@ -67,11 +67,6 @@ struct vm_lifetime {
     u64 dma_rejects[VM_HOST_CPUS][VM_DMA_REJECT_COUNT];
 };
 
-struct vm_ipa_range {
-    u64 ipa;
-    u64 size;
-};
-
 struct vm_desc {
     u32 id;
     const char *name;
@@ -89,17 +84,7 @@ struct vm_desc {
     u8  xvm_default_allow;
     u8  has_vnet;
     u32 n_mmio;
-    struct vm_ipa_range mmio[ESHINE_MAX_DEV];
-};
-
-struct vm_geometry {
-    u64 ram_pa;
-    u64 ram_size;
-    u64 entry;
-    u32 n_vcpu;
-    u64 dtb_off;                   /* Offset into this VM's private RAM. */
-    const unsigned char *dtb;
-    const unsigned char *dtb_end;
+    struct vm_device mmio[ESHINE_MAX_DEV];
 };
 
 extern struct eshine_vm vm_table[ESHINE_MAX_VMS];
@@ -107,7 +92,6 @@ extern struct vm_lifetime vm_life[ESHINE_MAX_VMS];
 
 /* Fixed configuration and memory windows (vm_cfg.c). */
 extern const struct vm_desc vm_descs[ESHINE_MAX_VMS];
-extern const struct vm_geometry vm_geo[ESHINE_MAX_VMS];
 extern const struct mem_region vm_xvm_window;
 extern u8 vm_xvm_acl_flags[ESHINE_MAX_VMS];
 
