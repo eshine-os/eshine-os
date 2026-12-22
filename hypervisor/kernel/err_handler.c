@@ -34,9 +34,10 @@ void err_system(struct vcpu *v, bool reboot)
     vcpu_exit();
 }
 
-/* HVC #6 arrives through the unhandled-trap hook. Never index by x1. */
-static void self_service(struct vcpu *v, u32 id)
+/* Derive ownership from the trapped vCPU, never from the caller's x1. */
+void err_self_service(struct vcpu *v)
 {
+    u32 id = vm_of_vcpu(v)->vmid;
     u64 op = v->gprs[0];
 
     v->gprs[0] = ~0UL;
@@ -61,8 +62,6 @@ static void self_service(struct vcpu *v, u32 id)
 
 static enum err_action guest_action(struct vcpu *v, u64 esr)
 {
-    if ((esr >> 26) == 0x16 && (esr & 0xffff) == 6)
-        return ACTION_LOG_ONLY;
     /* Only reflect a lower-EL AArch64 data abort into a live EL1 vector. */
     if ((esr >> 26) == 0x24 && !(v->pstate & 0x1f) && v->slice_left)
         return ACTION_INJECT_ABORT;
@@ -76,9 +75,6 @@ void err_guest_fault(struct vcpu *v, u64 esr)
     u64 flags, vector;
 
     switch (guest_action(v, esr)) {
-    case ACTION_LOG_ONLY:
-        self_service(v, id);
-        break;
     case ACTION_INJECT_ABORT:
         __asm__ volatile("mrs %0, vbar_el1" : "=r"(vector));
         if (vector && vm_table[id].state == VM_RUNNING) {

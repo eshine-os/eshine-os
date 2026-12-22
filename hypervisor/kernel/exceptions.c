@@ -326,6 +326,8 @@ void el1_sync(struct vcpu *v)
     } else if (ec == 0x16 && imm == 5) {
         v->gprs[0] = (v == sched_console_owner) ? 1UL : 0UL;
         resume_or_preempt(v);
+    } else if (ec == 0x16 && imm == 6) {
+        err_self_service(v);
     } else if (ec == 0x17 || (ec == 0x16 && imm == 0)) {
         if (ec == 0x17) {
             /* TSC saves the trapping SMC address. HVC already points past it. */
