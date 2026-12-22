@@ -307,6 +307,10 @@ skip:
             }
             ux_puts("svc: ");
             ux_puts(s->policy.name);
+            if (t == 100) {
+                ux_puts(" gate timeout\n");
+                continue;
+            }
             ux_puts(" gate open\n");
         }
         argc = ux_split(s->path, argv, 4);
