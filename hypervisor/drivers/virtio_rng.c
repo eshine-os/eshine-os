@@ -167,8 +167,7 @@ static void rng_process_queue(struct eshine_vm *vm)
     struct virtq_view q;
     u16 pending;
 
-    if ((vr->status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED)) !=
-        VIRTIO_STATUS_DRIVER_OK)
+    if (!virtio_ready(vr->status))
         return;
     if (!virtq_map(vm, vr->vq.pfn, vr->vq.num, VIRTIO_RNG_QUEUE_MAX, &q) ||
         !virtq_avail_pending(&q, vr->vq.last_avail, &pending)) {
@@ -249,7 +248,7 @@ static void rng_write_locked(struct eshine_vm *vm, u64 off, u64 val)
             vr->bytes_served = bytes;
             vr->bad_desc = bad;
         } else {
-            vr->status = (u32)val & 0xFFu;
+            vr->status = virtio_status_write(vr->status, val);
         }
         return;
     default:
@@ -324,9 +323,7 @@ bool virtio_rng_irq_ready(const struct eshine_vm *vm)
     if (!vm || vm->vmid >= ESHINE_MAX_VMS)
         return false;
     u64 flags = virtio_spin_lock(&rng_dev_lock[vm->vmid]);
-    bool ready = ((vm->vrng.status &
-                  (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED)) ==
-                  VIRTIO_STATUS_DRIVER_OK) &&
+    bool ready = (virtio_ready(vm->vrng.status)) &&
                  ((vm->vrng.int_pend & 1u) != 0u);
     virtio_spin_unlock(&rng_dev_lock[vm->vmid], flags);
     return ready;

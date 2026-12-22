@@ -170,7 +170,7 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
         vt->last_avail = 0;
         return;
     case VIRTIO_REG_QUEUE_NOTIFY:
-        if ((u32)val == 0u)
+        if ((u32)val == 0u && virtio_ready(vt->status))
             virtio_process_avail(vm);
         return;
     case VIRTIO_REG_INT_ACK:
@@ -179,7 +179,7 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
     case VIRTIO_REG_STATUS:
         if (!val)
             memset(vt, 0, sizeof(*vt));
-        vt->status = (u32)val & 0xFFu;
+        vt->status = virtio_status_write(vt->status, val);
         return;
     default:
         return;
@@ -243,7 +243,7 @@ u64 virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
 
 bool virtio_irq_ready(const struct eshine_vm *vm)
 {
-    return (vm->virtio.status & VIRTIO_STATUS_DRIVER_OK) != 0u &&
+    return virtio_ready(vm->virtio.status) &&
            (vm->virtio.int_pend & 1u) != 0u;
 }
 
@@ -344,8 +344,7 @@ static void vnet_complete(struct virtio_net *vn, const struct vnet_queue *q,
 static bool vnet_live(const struct eshine_vm *vm)
 {
     return vm->vnet.attached &&
-           (vm->vnet.status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED))
-           == VIRTIO_STATUS_DRIVER_OK;
+           virtio_ready(vm->vnet.status);
 }
 
 static void vnet_deliver(struct eshine_vm *vm, u32 len)
@@ -462,7 +461,7 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
 static void ext_tx(struct eshine_vm *vm)
 {
     struct vnet_queue tx;
-    if (!(ext.status & VIRTIO_STATUS_DRIVER_OK) ||
+    if (!virtio_ready(ext.status) ||
         !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
         return;
     u16 last = ext.last_avail[VIRTIO_NET_TX];
@@ -488,7 +487,7 @@ bool virtio_ext_pending(struct eshine_vm *vm)
     u64 flags = io_lock(&ext_lock);
     u16 last = ext.last_avail[0];
     u16 count;
-    if ((ext.status & VIRTIO_STATUS_DRIVER_OK) &&
+    if (virtio_ready(ext.status) &&
         vnet_queue(vm, 0, &ext, &rx) &&
         (count = (u16)(rx.avail[1] - last)) && count <= rx.size) {
         __asm__ volatile("dmb ishld" ::: "memory");
@@ -508,7 +507,7 @@ bool virtio_ext_pending(struct eshine_vm *vm)
             }
         }
     }
-    bool pending = ext.int_pend != 0;
+    bool pending = virtio_ready(ext.status) && ext.int_pend != 0;
     io_unlock(&ext_lock, flags);
     return pending;
 }
@@ -561,7 +560,7 @@ static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64
             memset(vn, 0, sizeof(*vn));
             vn->attached = true;   /* Guest reset leaves the port attached. */
         } else {
-            vn->status = (u32)val & 0xffu;
+            vn->status = virtio_status_write(vn->status, val);
         }
         return;
     default:

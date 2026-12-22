@@ -66,8 +66,7 @@ bool virtio_vsock_acl_allowed(u64 src_cid, u64 dst_cid, u32 dst_port)
 
 static bool vsock_live(const struct virtio_vsock *vs)
 {
-    return (vs->status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED)) ==
-           VIRTIO_STATUS_DRIVER_OK;
+    return virtio_ready(vs->status);
 }
 
 static struct eshine_vm *vm_by_cid(u64 cid)
@@ -463,7 +462,7 @@ static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val)
             conn_close_for_cid(VIRTIO_VSOCK_CID_VM(vm->vmid));
             memset(vs, 0, sizeof(*vs));
         } else {
-            vs->status = (u32)val & 0xFFu;
+            vs->status = virtio_status_write(vs->status, val);
         }
         return;
     default:

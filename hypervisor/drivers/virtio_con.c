@@ -129,8 +129,7 @@ static bool queue_to_port_tx(u32 qid, u32 *port_out)
 
 static bool con_live(const struct virtio_con *vc)
 {
-    return (vc->status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED)) ==
-           VIRTIO_STATUS_DRIVER_OK;
+    return virtio_ready(vc->status);
 }
 
 static void ctrl_enqueue(struct virtio_con *vc, u32 id, u16 event, u16 value)
@@ -403,8 +402,8 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         if (val == 0UL) {
             con_reset_locked(vm);
         } else {
-            vc->status = (u32)val & 0xFFu;
-            if ((vc->status & VIRTIO_STATUS_DRIVER_OK) &&
+            vc->status = virtio_status_write(vc->status, val);
+            if (virtio_ready(vc->status) &&
                 !(vc->drv_features & VIRTIO_CON_F_MULTIPORT)) {
                 vc->ports[0].ready = true;
                 vc->ports[0].guest_open = true;

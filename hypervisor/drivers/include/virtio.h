@@ -39,6 +39,18 @@ struct eshine_vm;
 #define VIRTIO_STATUS_DRIVER_OK   0x04u
 #define VIRTIO_STATUS_FAILED      0x80u
 
+static inline bool virtio_ready(u32 status)
+{
+    return (status & (VIRTIO_STATUS_DRIVER_OK | VIRTIO_STATUS_FAILED)) ==
+           VIRTIO_STATUS_DRIVER_OK;
+}
+
+/* Only a device reset may clear a latched failure. */
+static inline u32 virtio_status_write(u32 old, u64 value)
+{
+    return value ? (old & VIRTIO_STATUS_FAILED) | ((u32)value & 0xffu) : 0;
+}
+
 struct virtio_mmio {
     u32 status;
     u32 drv_features;
