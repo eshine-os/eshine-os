@@ -94,15 +94,13 @@ $(EL2_DIR)/%.o: %.S
 $(OBJS): VERSION Makefile
 
 # Dependency generation misses blobs included by the assembler.
-tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb: tools/dtb/eshine-vm.dts tools/dtb/eshine-linux.dts
-	@if [ -n "$(DTC)" ]; then \
-	    $(DTC) -q -I dts -O dtb -o tools/dtb/eshine-vm.dtb tools/dtb/eshine-vm.dts && \
-	    $(DTC) -q -I dts -O dtb -o tools/dtb/eshine-linux.dtb tools/dtb/eshine-linux.dts; \
+tools/dtb/eshine-%.dtb: tools/dtb/eshine-%.dts
+	@if command -v $(DTC) >/dev/null 2>&1; then \
+	    $(DTC) -q -I dts -O dtb -o $@ $<; \
 	else \
-	    test -f tools/dtb/eshine-vm.dtb -a -f tools/dtb/eshine-linux.dtb || { \
-	        echo "ERROR: dtc missing and committed dtb absent" >&2; exit 1; }; \
-	    echo "WARNING: dtc missing; using committed dtb (may be stale)" >&2; \
-	    touch tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb; \
+	    test -f $@ || { echo "ERROR: dtc missing and $@ absent" >&2; exit 1; }; \
+	    echo "WARNING: dtc missing; using committed $@ (may be stale)" >&2; \
+	    touch $@; \
 	fi
 $(EL2_DIR)/hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
 
