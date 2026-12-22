@@ -28,6 +28,8 @@ typedef unsigned char u8;
 
 #include "include/rt_sched.h"
 
+#include "include/rt_errno.h"
+
 #define ES_NR_read        63
 #define ES_NR_write       64
 #define ES_NR_getpid      172
@@ -35,9 +37,6 @@ typedef unsigned char u8;
 #define ES_NR_hvc         513
 #define ES_NR_demo        514
 #define ES_NR_MAX         600
-#define ES_ENOSYS         38
-#define ES_ERESTARTSYS    (-512)
-#define ES_EINVAL         22
 
 #define ES_NR_exit        93
 #define ES_NR_munmap      215
@@ -193,6 +192,8 @@ struct rt_fdreq {
 
 #define ES_NR_ioctl         29
 #define ES_NR_lseek         62
+#include "include/rt_errno.h"
+
 #define ES_NR_readv         65
 #define ES_NR_writev        66
 #define ES_NR_exit_group    94
@@ -219,7 +220,6 @@ struct rt_fdreq {
 #define ES_CLOCK_REALTIME    0u
 #define ES_CLOCK_MONOTONIC   1u
 #define ES_TIMER_ABSTIME     1u
-#define ES_EINTR             4
 #define ES_NR_gettimeofday   169
 #define ES_NR_getuid         174
 #define ES_NR_geteuid        175
@@ -241,24 +241,6 @@ struct rt_fdreq {
 #define ES_NR_sendto      206
 #define ES_NR_recvfrom    207
 #define ES_NR_shutdown    210
-#define ES_EAFNOSUPPORT  97
-#define ES_EPIPE         32
-#define ES_EPFNOSUPPORT  96
-#define ES_EPROTONOSUPPORT 93
-#define ES_ENOENT         2
-#define ES_EAGAIN        11
-#define ES_ETIMEDOUT    110
-#define ES_EBADF          9
-#define ES_ENOMEM        12
-#define ES_ENOTSOCK      88
-#define ES_EWOULDBLOCK ES_EAGAIN
-#define ES_ENOTCONN    107
-#define ES_EFAULT        14
-#define ES_EEXIST        17
-#define ES_EACCES        13
-#define ES_EDEADLK       35
-#define ES_ENAMETOOLONG  36
-#define ES_EPERM          1
 #define CAP_VFS    0x1ULL
 #define CAP_SPAWN  0x2ULL
 #define CAP_KILL   0x4ULL

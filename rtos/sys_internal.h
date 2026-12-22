@@ -12,19 +12,11 @@
 /* The saved x0 occupies a padded slot. See the frame layout in vec.S. */
 #define FR(i) (*(u64 *)((char *)frame + ((i) == 0 ? 16 : 24 + 8 * (i))))
 
-#define ES_EFAULT 14
-
 #define ES_PROT_READ  1u
 #define ES_PROT_WRITE 2u
 #define ES_PROT_EXEC  4u
 #define ES_NR_MPROTECT 226u
 #define RT_U_SECPROBE 0x186u
-
-#define ES_EAGAIN 11
-#define ES_ENOMEM 12
-
-#define ES_EEXIST 17
-#define ES_ESRCH   3
 
 extern int rt_load_user_u32(u32 *dst, const void *src);
 extern int rt_store_user_u32(void *dst, u32 val);
