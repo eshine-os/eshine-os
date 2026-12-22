@@ -448,7 +448,7 @@ struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code);
 void rt_proc_reap(struct rt_proc *p);
 rt_task_t *rt_ps_first(unsigned int *idx);
 rt_task_t *rt_ps_next(unsigned int *idx);
-rt_task_t *rt_idle_task(void);
+rt_task_t *rt_idle_task(unsigned int cpu);
 int rt_task_in_pool(rt_task_t *t);
 int rt_task_slot(rt_task_t *t);
 
@@ -487,7 +487,6 @@ u32  rt_cpart_used(void);
 u32  rt_mpart_used(void);
 u32  rt_proc_count(void);
 int  rt_as_user_mapped(struct rt_proc *p, u64 va);
-rt_task_t *rt_idle1_task(void);
 void rtos_secondary_main(u32 cpu);
 void rtos_secondary_entry(void);
 extern char __stack_top[];

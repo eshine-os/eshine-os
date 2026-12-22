@@ -28,7 +28,7 @@ static u64 psci_rtos_cpu_on(u64 target, void *entry, u64 ctx)
 
 void rtos_secondary_main(u32 cpu)
 {
-    rt_task_t *idle = rt_idle1_task();
+    rt_task_t *idle = rt_idle_task(1);
 
     (void)cpu;
     rt_mm0_init();
@@ -218,7 +218,7 @@ void rt_idle_loop(void)
 
 void guest_main(void)
 {
-    rt_task_t *idle = rt_idle_task();
+    rt_task_t *idle = rt_idle_task(0);
 
     __asm__ volatile("msr tpidr_el1, %0" :: "r"(0UL));
     rt_mm0_init();

@@ -53,7 +53,7 @@ void rt_health_show(void)
     rt_task_t *t;
 
     while ((t = rt_ps_next(&idx)) != NULL) {
-        if (t != rt_idle_task() && t->state != RT_FREE &&
+        if (t != rt_idle_task(0) && t->state != RT_FREE &&
             t->state != RT_DEAD)
             tasks++;
     }

@@ -33,7 +33,7 @@ static u8 task_stacks[RT_POOL_MAX][4368] __attribute__((aligned(16)));
 #define STK_MAGIC_OFF 264u
 #define STK_USABLE    272u
 #define RT_STACK_MAGIC 0x544B434753544B52ULL
-static rt_task_t idle_task;
+static rt_task_t idle_tasks[RT_NCPU];
 
 static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
                              void *arg, u32 prio, u32 cpu)
@@ -618,7 +618,7 @@ rt_task_t *rt_ps_next(unsigned int *idx)
     if (*idx < RT_POOL_MAX)
         return &pool[*idx];
     if (*idx == RT_POOL_MAX)
-        return &idle_task;
+        return &idle_tasks[0];
     return NULL;
 }
 
@@ -632,14 +632,7 @@ int rt_task_slot(rt_task_t *t)
     return rt_task_in_pool(t) ? (int)(t - pool) : -1;
 }
 
-rt_task_t *rt_idle_task(void)
+rt_task_t *rt_idle_task(unsigned int cpu)
 {
-    return &idle_task;
-}
-
-static rt_task_t idle1_task;
-
-rt_task_t *rt_idle1_task(void)
-{
-    return &idle1_task;
+    return cpu < RT_NCPU ? &idle_tasks[cpu] : NULL;
 }

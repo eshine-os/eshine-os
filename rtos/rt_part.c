@@ -102,7 +102,7 @@ int rt_cpart_tick(rt_task_t *t)
         rt_task_t *o;
 
         while ((o = rt_ps_next(&idx)) != NULL) {
-            if (o == t || o == rt_idle_task())
+            if (o == t || o == rt_idle_task(0))
                 continue;
             if (o->state == RT_READY || o->state == RT_RUN)
                 goto throttle;
