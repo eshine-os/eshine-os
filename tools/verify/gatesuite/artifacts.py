@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
@@ -13,8 +14,10 @@ WORK = os.environ.get("ESHINE_WORK", os.path.join(REPO, ".work"))
 RUN_DIR = os.environ.get("ESHINE_RUN_DIR", os.path.join(WORK, "run"))
 LOG_DIR = os.environ.get("ESHINE_LOG_DIR", os.path.join(WORK, "logs"))
 _local_qemu = os.path.join(WORK, "qemu-10.2.1", "bin", "qemu-system-aarch64")
-QEMU = os.environ.get("ESHINE_QEMU") or (
-    _local_qemu if os.path.isfile(_local_qemu) and os.access(_local_qemu, os.X_OK) else "qemu-system-aarch64")
+QEMU = os.environ.get("ESHINE_QEMU") or "qemu-system-aarch64"
+if (not os.environ.get("ESHINE_QEMU") and not shutil.which(QEMU)
+        and os.path.isfile(_local_qemu) and os.access(_local_qemu, os.X_OK)):
+    QEMU = _local_qemu
 GDB = os.environ.get("ESHINE_GDB", "gdb-multiarch")
 ELF = os.path.join(REPO, "eshine.elf")
 RTOS_BIN = os.path.join(REPO, "rtos.bin")

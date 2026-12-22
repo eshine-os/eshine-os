@@ -27,7 +27,9 @@ ESHINE_INITRAMFS=${ESHINE_INITRAMFS:-$ESHINE_LINUX_DIR/initramfs.cpio}
 ESHINE_BUSYBOX=${ESHINE_BUSYBOX:-$REPO/tools/ramfs/bin/busybox}
 
 CROSS=${CROSS:-aarch64-linux-gnu-}
-if [ -z "${ESHINE_QEMU:-}" ] && [ -f "$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64" ] && [ -x "$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64" ]; then
+if [ -z "${ESHINE_QEMU:-}" ] && ! command -v qemu-system-aarch64 >/dev/null 2>&1 &&
+   [ -f "$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64" ] &&
+   [ -x "$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64" ]; then
     ESHINE_QEMU="$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64"
 fi
 ESHINE_QEMU=${ESHINE_QEMU:-qemu-system-aarch64}

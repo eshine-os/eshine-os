@@ -26,10 +26,10 @@ To run the full dual-world setup (including VM2 Linux 6.6), run `scripts/contain
 ### Option B — Native Linux
 
 Requires `aarch64-linux-gnu-gcc`, `qemu-system-aarch64`, `dtc`, and `python3`.
-The verification baseline is QEMU 10.2.1. To use a project-local build,
-place the executable at `$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64`
-(default work directory `.work`). Native runs prefer this executable over
-the one on `PATH`. An explicit `ESHINE_QEMU` takes precedence over both.
+The verification baseline is QEMU 10.2.1. Native runs and verification use
+`ESHINE_QEMU` when set, then look for `qemu-system-aarch64` on `PATH`.
+If neither is available, they fall back to
+`$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64` (default work directory `.work`).
 
 ```bash
 make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)
