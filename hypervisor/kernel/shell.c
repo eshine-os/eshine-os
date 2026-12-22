@@ -38,15 +38,52 @@ static const char *const group_labels[] = {
     [CMD_SYSTEM] = "  System:  ",
 };
 
+struct shell_call {
+    const char *args;
+    const char *usage;
+};
+
+typedef void shell_handler(struct shell_call);
+
+static shell_handler run_help;
+static shell_handler run_version;
+static shell_handler run_tick;
+static shell_handler run_vmrx;
+static shell_handler run_vmtrail;
+static shell_handler run_vmcreate;
+static shell_handler run_vmrun;
+static shell_handler run_vmpause;
+static shell_handler run_vmreset;
+static shell_handler run_vmconsole;
+static shell_handler run_vwdg;
+static shell_handler run_rebootlog;
+static shell_handler run_vmstat;
+static shell_handler run_xvmacl;
+static shell_handler run_vmnet;
+static shell_handler run_vmdbg;
+static shell_handler run_cntpstat;
+static shell_handler run_vgicstat;
+static shell_handler run_el2mmu;
+static shell_handler run_board;
+static shell_handler run_vms2;
+static shell_handler run_gdump;
+static shell_handler run_vdev;
+static shell_handler run_logdemo;
+static shell_handler run_loglevel;
+static shell_handler run_logdump;
+static shell_handler run_vmkill;
+static shell_handler run_echo;
+
 struct shell_command {
     enum command_group group;
     const char *name;
     u8 min_args, max_args;
+    shell_handler *run;
     const char *text;
 };
 
 static const struct shell_command command_help[] = {
-    { CMD_VM, "vmstat", 0, 1, "Usage: vmstat [id]\n"
+    { CMD_VM, "vmstat", 0, 1, run_vmstat, "Usage: vmstat [id]\n"
       "  Without an ID, list VM slots, states and scheduling counters.\n"
       "  With ID 0, 1 or 2, show state, generation, active vCPU mask,\n"
       "  reservation and CPU bindings for that VM.\n"
@@ -54,50 +91,50 @@ static const struct shell_command command_help[] = {
       "  The tick limit can throttle a VM even when cycles remain.\n"
       "  Traps and exits sum all vCPUs this generation. MMIO counts dispatch attempts.\n"
       "  Software DMA rejects count failed private RAM translations this generation.\n" },
-    { CMD_VM, "vmcreate", 1, 1, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
-    { CMD_VM, "vmrun", 1, 1, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
-    { CMD_VM, "vmpause", 1, 1, "Usage: vmpause 1\n"
+    { CMD_VM, "vmcreate", 1, 1, run_vmcreate, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
+    { CMD_VM, "vmrun", 1, 1, run_vmrun, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
+    { CMD_VM, "vmpause", 1, 1, run_vmpause, "Usage: vmpause 1\n"
       "  Pause running VM1 between slices with idle devices and no armed timers.\n"
       "  Resume with vmrun 1.\n" },
-    { CMD_VM, "vmreset", 1, 1, "Usage: vmreset 1\n"
+    { CMD_VM, "vmreset", 1, 1, run_vmreset, "Usage: vmreset 1\n"
       "  Rebuild paused VM1 and start a new generation.\n" },
-    { CMD_VM, "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
-    { CMD_VM, "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
+    { CMD_VM, "vmkill", 1, 1, run_vmkill, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
+    { CMD_VM, "vmconsole", 1, 1, run_vmconsole, "Usage: vmconsole <id|host>\n"
         "  Attach to a running VM or select the host console.\n"
         "  Ctrl-] returns to the hypervisor from a guest.\n"
         "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
         "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
-    { CMD_CONFIG, "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
+    { CMD_CONFIG, "xvmacl", 2, 2, run_xvmacl, "Usage: xvmacl <id> <on|off>\n"
         "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
-    { CMD_CONFIG, "vmnet", 1, 1, "Usage: vmnet <on|off>\n"
+    { CMD_CONFIG, "vmnet", 1, 1, run_vmnet, "Usage: vmnet <on|off>\n"
         "  Configure the private VM0-VM2 Ethernet link before creating either VM.\n" },
-    { CMD_INSPECT, "vmrx", 0, 0, "Usage: vmrx\n  Show console owner, UART RX queues and interrupt state.\n" },
-    { CMD_INSPECT, "vmtrail", 0, 2, "Usage: vmtrail [N] [cpu0-3]\n"
+    { CMD_INSPECT, "vmrx", 0, 0, run_vmrx, "Usage: vmrx\n  Show console owner, UART RX queues and interrupt state.\n" },
+    { CMD_INSPECT, "vmtrail", 0, 2, run_vmtrail, "Usage: vmtrail [N] [cpu0-3]\n"
         "  Show the latest scheduler trace entries, optionally filtered by CPU.\n"
         "  N defaults to 512. Use 0 to show the full trace buffer.\n" },
-    { CMD_INSPECT, "vmdbg", 0, 0, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n" },
-    { CMD_INSPECT, "cntpstat", 0, 0, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
-    { CMD_INSPECT, "vgicstat", 0, 0, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
-    { CMD_INSPECT, "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
-    { CMD_INSPECT, "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
-    { CMD_INSPECT, "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
+    { CMD_INSPECT, "vmdbg", 0, 0, run_vmdbg, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n" },
+    { CMD_INSPECT, "cntpstat", 0, 0, run_cntpstat, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
+    { CMD_INSPECT, "vgicstat", 0, 0, run_vgicstat, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
+    { CMD_INSPECT, "vms2", 1, 1, run_vms2, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
+    { CMD_INSPECT, "el2mmu", 0, 0, run_el2mmu, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
+    { CMD_INSPECT, "gdump", 1, 2, run_gdump, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
         "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
-    { CMD_INSPECT, "vdev", 0, 4, "Usage: vdev [test|con <vm> <port> <msg>]\n"
+    { CMD_INSPECT, "vdev", 0, 4, run_vdev, "Usage: vdev [test|con <vm> <port> <msg>]\n"
         "  Show VirtIO RNG, Console and vsock statistics.\n  Use test for self-tests or con to queue console input.\n" },
-    { CMD_RECOVERY, "vwdg", 0, 1, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n" },
-    { CMD_RECOVERY, "rebootlog", 0, 0, "Usage: rebootlog\n  Show checked recovery records.\n" },
-    { CMD_LOGS, "loglevel", 0, 2, "Usage: loglevel [[<module>] <level>]\n"
+    { CMD_RECOVERY, "vwdg", 0, 1, run_vwdg, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n" },
+    { CMD_RECOVERY, "rebootlog", 0, 0, run_rebootlog, "Usage: rebootlog\n  Show checked recovery records.\n" },
+    { CMD_LOGS, "loglevel", 0, 2, run_loglevel, "Usage: loglevel [[<module>] <level>]\n"
         "  With no arguments, list module and global log levels.\n"
         "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n" },
-    { CMD_LOGS, "logdump", 0, 0, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
-    { CMD_LOGS, "logdemo", 0, 0, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
-    { CMD_SYSTEM, "help", 0, 1, "Usage: help [command]\n"
+    { CMD_LOGS, "logdump", 0, 0, run_logdump, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
+    { CMD_LOGS, "logdemo", 0, 0, run_logdemo, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
+    { CMD_SYSTEM, "help", 0, 1, run_help, "Usage: help [command]\n"
         "  List commands or show usage for a single command.\n" },
-    { CMD_SYSTEM, "version", 0, 0, "Usage: version\n  Show build and platform information.\n" },
-    { CMD_SYSTEM, "board", 0, 0, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
-    { CMD_SYSTEM, "echo", 0, SHELL_BUF_MAX, "Usage: echo [text]\n  Print text back to the console.\n" },
-    { CMD_SYSTEM, "tick", 0, 0, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
+    { CMD_SYSTEM, "version", 0, 0, run_version, "Usage: version\n  Show build and platform information.\n" },
+    { CMD_SYSTEM, "board", 0, 0, run_board, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
+    { CMD_SYSTEM, "echo", 0, SHELL_BUF_MAX, run_echo, "Usage: echo [text]\n  Print text back to the console.\n" },
+    { CMD_SYSTEM, "tick", 0, 0, run_tick, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
 };
 
 static const struct shell_command *find_command(const char *name)
@@ -321,6 +358,396 @@ static bool normalize_separator(char *p)
     return *p == ' ';
 }
 
+static void run_help(struct shell_call call)
+{
+    const char *args = call.args;
+
+    cmd_help(args);
+}
+
+static void run_version(struct shell_call call)
+{
+    (void)call;
+    cmd_version();
+}
+
+static void run_tick(struct shell_call call)
+{
+    (void)call;
+    cmd_tick();
+}
+
+static void run_vmrx(struct shell_call call)
+{
+    (void)call;
+    vm_rx_dump();
+}
+
+static void run_vmtrail(struct shell_call call)
+{
+    const char *args = call.args;
+
+    u32 n = 512;
+    int cpu_f = -1;
+    bool got_count = false;
+    const char *p = args;
+    while (*p) {
+        u64 count;
+        if (cpu_f < 0 && strncmp(p, "cpu", 3) == 0 &&
+            p[3] >= '0' && p[3] <= '3' && (!p[4] || p[4] == ' ')) {
+            cpu_f = p[3] - '0';
+            p += 4;
+        } else if (!got_count && parse_uint(&p, 10, &count) && count <= ~(u32)0) {
+            n = (u32)count;
+            got_count = true;
+        } else {
+            console_puts(call.usage);
+            return;
+        }
+        while (*p == ' ')
+            p++;
+    }
+    vm_trail_dump(n, cpu_f);
+}
+
+static void run_vmcreate(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (ok)
+        vm_create(id);
+    else
+        console_puts("usage: vmcreate <id>\n");
+}
+
+static void run_vmrun(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (ok)
+        vm_start(id);
+    else
+        console_puts("usage: vmrun <id>\n");
+}
+
+static void run_vmpause(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (!ok)
+        console_puts("usage: vmpause 1\n");
+    else if (vm_pause(id)) {
+        console_lock();
+        console_puts("vm");
+        util_putdec(id);
+        console_puts(": denied: pause unavailable\n");
+        console_unlock();
+    }
+}
+
+static void run_vmreset(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (!ok) {
+        console_puts("usage: vmreset 1\n");
+    } else {
+        int status = vm_reset(id);
+
+        console_lock();
+        console_puts("vm");
+        util_putdec(id);
+        if (status < 0)
+            console_puts(": denied: reset unavailable\n");
+        else
+            console_puts(status ? ": host reset failed\n" : ": host reset complete\n");
+        console_unlock();
+    }
+}
+
+static void run_vmconsole(struct shell_call call)
+{
+    const char *args = call.args;
+
+    if (strncmp(args, "host", 64) == 0) {
+        console_to_host();
+    } else {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (ok && id < ESHINE_MAX_VMS)
+            console_to_vm(id);
+        else
+            console_puts("usage: vmconsole <id|host>\n");
+    }
+}
+
+static void run_vwdg(struct shell_call call)
+{
+    const char *args = call.args;
+
+    if (!*args) {
+        vwdg_dump();
+    } else {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        console_puts(ok && vwdg_arm(id) ? "watchdog armed\n" : "watchdog denied\n");
+    }
+}
+
+static void run_rebootlog(struct shell_call call)
+{
+    (void)call;
+    reboot_record_dump();
+}
+
+static void run_vmstat(struct shell_call call)
+{
+    const char *args = call.args;
+
+    if (!*args) {
+        cmd_vmstat();
+    } else {
+        bool ok;
+        u32 id = parse_id(args, &ok);
+
+        if (!ok || !vm_info_dump(id))
+            console_puts(call.usage);
+    }
+}
+
+static void run_xvmacl(struct shell_call call)
+{
+    const char *args = call.args;
+
+    const char *p = args;
+    u32 id;
+    int on = -1;
+
+    if (p[0] >= '0' && p[0] <= '9' && (p[1] == ' ' || p[1] == '\0')) {
+        id = (u32)(p[0] - '0');
+        p++;
+        while (*p == ' ')
+            p++;
+        if (p[0] == 'o' && p[1] == 'n' && (p[2] == '\0' || p[2] == ' '))
+            on = 1;
+        else if (p[0] == 'o' && p[1] == 'f' && p[2] == 'f'
+                 && (p[3] == '\0' || p[3] == ' '))
+            on = 0;
+    }
+    if (on >= 0 && id < ESHINE_MAX_VMS && (id == 0 || id == 1)) {
+        if (vm_xvm_acl(id, (u32)on) == 0)
+            console_puts(on ? "xvm: window granted\n"
+                            : "xvm: window revoked\n");
+    } else {
+        console_puts("usage: xvmacl <id> <on|off> (id 0|1)\n");
+    }
+}
+
+static void run_vmnet(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool on = strncmp(args, "on", 64) == 0;
+
+    if (!on && strncmp(args, "off", 64) != 0)
+        console_puts("usage: vmnet <on|off>\n");
+    else if (vm_net_configure(on) != 0)
+        console_puts("vmnet: stop VM0 and VM2 first\n");
+    else
+        console_puts(on ? "vmnet: private link enabled\n" :
+                          "vmnet: private link disabled\n");
+}
+
+static void run_vmdbg(struct shell_call call)
+{
+    (void)call;
+    vm_dbg_dump();
+}
+
+static void run_cntpstat(struct shell_call call)
+{
+    (void)call;
+    cntp_dump();
+}
+
+static void run_vgicstat(struct shell_call call)
+{
+    (void)call;
+    vgic_dump_stats();
+}
+
+static void run_el2mmu(struct shell_call call)
+{
+    (void)call;
+    el2_mmu_dump();
+}
+
+static void run_board(struct shell_call call)
+{
+    (void)call;
+    cmd_board();
+}
+
+static void run_vms2(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (ok && id < ESHINE_MAX_VMS)
+        vm_s2_ram_dump(id);
+    else
+        console_puts("usage: vms2 <id>\n");
+}
+
+static void run_gdump(struct shell_call call)
+{
+    const char *args = call.args;
+
+    u64 pa, ln = 0x40;
+    const char *p = args;
+
+    if (!parse_uint(&p, 16, &pa)) {
+        console_puts(call.usage);
+        return;
+    }
+    while (*p == ' ')
+        p++;
+    if (*p && !parse_uint(&p, 16, &ln)) {
+        console_puts(call.usage);
+        return;
+    }
+    if (ln > 0x400)
+        ln = 0x400;
+    if (!vm_guest_ram_contains(pa, ln)) {
+        console_puts("gdump: range outside guest RAM\n");
+        return;
+    }
+    console_puts("gdump @");
+    console_puthex(pa);
+    console_puts(" len=");
+    console_puthex(ln);
+    console_puts("\n");
+    for (u64 o = 0; o < ln; o += 16UL) {
+        console_puthex(pa + o);
+        console_puts(": ");
+        for (u32 k = 0; k < 16u && o + k < ln; k++) {
+            const u8 *b = (const u8 *)(pa + o + k);
+
+            console_puthex(*b & 0xFFu);
+            console_puts(" ");
+        }
+        console_puts("\n");
+    }
+}
+
+static void run_vdev(struct shell_call call)
+{
+    const char *args = call.args;
+
+    if (!*args) {
+        console_puts("vdev:\n");
+        for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
+            virtio_rng_dump(id);
+            virtio_con_dump(id);
+        }
+        virtio_vsock_dump();
+    } else if (strncmp(args, "test", 64) == 0) {
+        virtio_ext_selftest();
+    } else if (strncmp(args, "con ", 4) == 0) {
+        const char *p = args + 4;
+        u64 vmid, port;
+
+        while (*p == ' ')
+            p++;
+        if (!parse_uint(&p, 10, &vmid) || vmid >= ESHINE_MAX_VMS) {
+            console_puts(call.usage);
+            return;
+        }
+        while (*p == ' ')
+            p++;
+        if (!parse_uint(&p, 10, &port) || port >= VIRTIO_CON_MAX_PORTS) {
+            console_puts(call.usage);
+            return;
+        }
+        while (*p == ' ')
+            p++;
+        if (!*p) {
+            console_puts(call.usage);
+            return;
+        }
+        {
+            u8 buf[64];
+            u32 n = 0;
+            struct eshine_vm *vm = vm_of_vcpu(vm_vcpu((u32)vmid));
+
+            while (*p && n + 1u < sizeof(buf))
+                buf[n++] = (u8)*p++;
+            buf[n++] = '\n';
+            if (virtio_con_push_rx(vm, (u32)port, buf, n))
+                console_puts("vdev: con rx queued\n");
+            else
+                console_puts("vdev: con rx full\n");
+        }
+    } else {
+        console_puts(call.usage);
+    }
+}
+
+static void run_logdemo(struct shell_call call)
+{
+    (void)call;
+    elog_logdemo();
+}
+
+static void run_loglevel(struct shell_call call)
+{
+    const char *args = call.args;
+
+    elog_loglevel_args(args);
+}
+
+static void run_logdump(struct shell_call call)
+{
+    (void)call;
+    elog_logdump();
+}
+
+static void run_vmkill(struct shell_call call)
+{
+    const char *args = call.args;
+
+    bool ok;
+    u32 id = parse_id(args, &ok);
+
+    if (ok)
+        vm_kill(id);
+    else
+        console_puts("usage: vmkill <id>\n");
+}
+
+static void run_echo(struct shell_call call)
+{
+    const char *args = call.args;
+
+    cmd_echo(args);
+}
+
 static void dispatch(char *line)
 {
     while (normalize_separator(line))
@@ -342,8 +769,8 @@ static void dispatch(char *line)
         console_puts(" (try help)\n");
         return;
     }
-    if (strncmp(line, "echo", SHELL_BUF_MAX) == 0) {
-        cmd_echo(args);
+    if (cmd->run == run_echo) {
+        cmd->run((struct shell_call){ args, cmd->text });
         return;
     }
 
@@ -362,266 +789,7 @@ static void dispatch(char *line)
         return;
     }
 
-    if (strncmp(line, "help", 64) == 0) {
-        cmd_help(args);
-    } else if (strncmp(line, "version", 64) == 0) {
-        cmd_version();
-    } else if (strncmp(line, "tick", 64) == 0) {
-        cmd_tick();
-    } else if (strncmp(line, "vmrx", 64) == 0) {
-        vm_rx_dump();
-    } else if (strncmp(line, "vmtrail", 64) == 0) {
-        u32 n = 512;
-        int cpu_f = -1;
-        bool got_count = false;
-        const char *p = args;
-        while (*p) {
-            u64 count;
-            if (cpu_f < 0 && strncmp(p, "cpu", 3) == 0 &&
-                p[3] >= '0' && p[3] <= '3' && (!p[4] || p[4] == ' ')) {
-                cpu_f = p[3] - '0';
-                p += 4;
-            } else if (!got_count && parse_uint(&p, 10, &count) && count <= ~(u32)0) {
-                n = (u32)count;
-                got_count = true;
-            } else {
-                console_puts(cmd->text);
-                return;
-            }
-            while (*p == ' ')
-                p++;
-        }
-        vm_trail_dump(n, cpu_f);
-    } else if (strncmp(line, "vmcreate", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (ok)
-            vm_create(id);
-        else
-            console_puts("usage: vmcreate <id>\n");
-    } else if (strncmp(line, "vmrun", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (ok)
-            vm_start(id);
-        else
-            console_puts("usage: vmrun <id>\n");
-    } else if (strncmp(line, "vmpause", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (!ok)
-            console_puts("usage: vmpause 1\n");
-        else if (vm_pause(id)) {
-            console_lock();
-            console_puts("vm");
-            util_putdec(id);
-            console_puts(": denied: pause unavailable\n");
-            console_unlock();
-        }
-    } else if (strncmp(line, "vmreset", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (!ok) {
-            console_puts("usage: vmreset 1\n");
-        } else {
-            int status = vm_reset(id);
-
-            console_lock();
-            console_puts("vm");
-            util_putdec(id);
-            if (status < 0)
-                console_puts(": denied: reset unavailable\n");
-            else
-                console_puts(status ? ": host reset failed\n" : ": host reset complete\n");
-            console_unlock();
-        }
-    } else if (strncmp(line, "vmconsole", 64) == 0) {
-        if (strncmp(args, "host", 64) == 0) {
-            console_to_host();
-        } else {
-            bool ok;
-            u32 id = parse_id(args, &ok);
-
-            if (ok && id < ESHINE_MAX_VMS)
-                console_to_vm(id);
-            else
-                console_puts("usage: vmconsole <id|host>\n");
-        }
-    } else if (strncmp(line, "vwdg", 64) == 0) {
-        if (!argc) {
-            vwdg_dump();
-        } else {
-            bool ok;
-            u32 id = parse_id(args, &ok);
-
-            console_puts(ok && vwdg_arm(id) ? "watchdog armed\n" : "watchdog denied\n");
-        }
-    } else if (strncmp(line, "rebootlog", 64) == 0) {
-        reboot_record_dump();
-    } else if (strncmp(line, "vmstat", 64) == 0) {
-        if (!argc) {
-            cmd_vmstat();
-        } else {
-            bool ok;
-            u32 id = parse_id(args, &ok);
-
-            if (!ok || !vm_info_dump(id))
-                console_puts(cmd->text);
-        }
-    } else if (strncmp(line, "xvmacl", 6) == 0 && line[6] == '\0') {
-        const char *p = args;
-        u32 id;
-        int on = -1;
-
-        if (p[0] >= '0' && p[0] <= '9' && (p[1] == ' ' || p[1] == '\0')) {
-            id = (u32)(p[0] - '0');
-            p++;
-            while (*p == ' ')
-                p++;
-            if (p[0] == 'o' && p[1] == 'n' && (p[2] == '\0' || p[2] == ' '))
-                on = 1;
-            else if (p[0] == 'o' && p[1] == 'f' && p[2] == 'f'
-                     && (p[3] == '\0' || p[3] == ' '))
-                on = 0;
-        }
-        if (on >= 0 && id < ESHINE_MAX_VMS && (id == 0 || id == 1)) {
-            if (vm_xvm_acl(id, (u32)on) == 0)
-                console_puts(on ? "xvm: window granted\n"
-                                : "xvm: window revoked\n");
-        } else {
-            console_puts("usage: xvmacl <id> <on|off> (id 0|1)\n");
-        }
-    } else if (strncmp(line, "vmnet", 64) == 0) {
-        bool on = strncmp(args, "on", 64) == 0;
-
-        if (!on && strncmp(args, "off", 64) != 0)
-            console_puts("usage: vmnet <on|off>\n");
-        else if (vm_net_configure(on) != 0)
-            console_puts("vmnet: stop VM0 and VM2 first\n");
-        else
-            console_puts(on ? "vmnet: private link enabled\n" :
-                              "vmnet: private link disabled\n");
-    } else if (strncmp(line, "vmdbg", 64) == 0) {
-        vm_dbg_dump();
-    } else if (strncmp(line, "cntpstat", 64) == 0) {
-        cntp_dump();
-    } else if (strncmp(line, "vgicstat", 64) == 0) {
-        vgic_dump_stats();
-    } else if (strncmp(line, "el2mmu", 64) == 0) {
-        el2_mmu_dump();
-    } else if (strncmp(line, "board", 64) == 0) {
-        cmd_board();
-    } else if (strncmp(line, "vms2", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (ok && id < ESHINE_MAX_VMS)
-            vm_s2_ram_dump(id);
-        else
-            console_puts("usage: vms2 <id>\n");
-    } else if (strncmp(line, "gdump", 64) == 0) {
-        u64 pa, ln = 0x40;
-        const char *p = args;
-
-        if (!parse_uint(&p, 16, &pa)) {
-            console_puts(cmd->text);
-            return;
-        }
-        while (*p == ' ')
-            p++;
-        if (*p && !parse_uint(&p, 16, &ln)) {
-            console_puts(cmd->text);
-            return;
-        }
-        if (ln > 0x400)
-            ln = 0x400;
-        if (!vm_guest_ram_contains(pa, ln)) {
-            console_puts("gdump: range outside guest RAM\n");
-            return;
-        }
-        console_puts("gdump @");
-        console_puthex(pa);
-        console_puts(" len=");
-        console_puthex(ln);
-        console_puts("\n");
-        for (u64 o = 0; o < ln; o += 16UL) {
-            console_puthex(pa + o);
-            console_puts(": ");
-            for (u32 k = 0; k < 16u && o + k < ln; k++) {
-                const u8 *b = (const u8 *)(pa + o + k);
-
-                console_puthex(*b & 0xFFu);
-                console_puts(" ");
-            }
-            console_puts("\n");
-        }
-    } else if (strncmp(line, "vdev", 64) == 0) {
-        if (!*args) {
-            console_puts("vdev:\n");
-            for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
-                virtio_rng_dump(id);
-                virtio_con_dump(id);
-            }
-            virtio_vsock_dump();
-        } else if (strncmp(args, "test", 64) == 0) {
-            virtio_ext_selftest();
-        } else if (strncmp(args, "con ", 4) == 0) {
-            const char *p = args + 4;
-            u64 vmid, port;
-
-            while (*p == ' ')
-                p++;
-            if (!parse_uint(&p, 10, &vmid) || vmid >= ESHINE_MAX_VMS) {
-                console_puts(cmd->text);
-                return;
-            }
-            while (*p == ' ')
-                p++;
-            if (!parse_uint(&p, 10, &port) || port >= VIRTIO_CON_MAX_PORTS) {
-                console_puts(cmd->text);
-                return;
-            }
-            while (*p == ' ')
-                p++;
-            if (!*p) {
-                console_puts(cmd->text);
-                return;
-            }
-            {
-                u8 buf[64];
-                u32 n = 0;
-                struct eshine_vm *vm = vm_of_vcpu(vm_vcpu((u32)vmid));
-
-                while (*p && n + 1u < sizeof(buf))
-                    buf[n++] = (u8)*p++;
-                buf[n++] = '\n';
-                if (virtio_con_push_rx(vm, (u32)port, buf, n))
-                    console_puts("vdev: con rx queued\n");
-                else
-                    console_puts("vdev: con rx full\n");
-            }
-        } else {
-            console_puts(cmd->text);
-        }
-    } else if (strncmp(line, "logdemo", 64) == 0) {
-        elog_logdemo();
-    } else if (strncmp(line, "loglevel", 64) == 0) {
-        elog_loglevel_args(args);
-    } else if (strncmp(line, "logdump", 64) == 0) {
-        elog_logdump();
-    } else if (strncmp(line, "vmkill", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
-
-        if (ok)
-            vm_kill(id);
-        else
-            console_puts("usage: vmkill <id>\n");
-    }
+    cmd->run((struct shell_call){ args, cmd->text });
 }
 
 void shell_run(void)
