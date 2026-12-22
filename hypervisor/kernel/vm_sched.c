@@ -303,8 +303,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     vgic_vcpu_load(v);
     if (v->wait_state == 2UL) {
         if (v->wait_reason == VCPU_WAIT_TIMER) {
-            if (vgic_ppi_enabled(&vm->vgic, GIC_PPI_VTIMER)) {
-                vgic_inject_vtimer(vgic_ppi_prio(&vm->vgic,
+            if (vgic_ppi_enabled(&vm->vgic, vi, GIC_PPI_VTIMER)) {
+                vgic_inject_vtimer(vgic_ppi_prio(&vm->vgic, vi,
                                                  GIC_PPI_VTIMER));
             }
             trail_add(5, v->vtimer_ctl, v->vtimer_cval);

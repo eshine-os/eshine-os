@@ -81,9 +81,9 @@ static void host_vtimer_irq(void)
         struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
 
         gicv3_eoi_drop(GIC_PPI_VTIMER);
-        if (ovm && vgic_ppi_enabled(&ovm->vgic, GIC_PPI_VTIMER)) {
+        if (ovm && vgic_ppi_enabled(&ovm->vgic, ov->idx, GIC_PPI_VTIMER)) {
             vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-                vgic_ppi_prio(&ovm->vgic, GIC_PPI_VTIMER)));
+                vgic_ppi_prio(&ovm->vgic, ov->idx, GIC_PPI_VTIMER)));
             trail_add(16, 1, 0);
         }
         vm_slot_unlock(slot, flags);
@@ -99,11 +99,11 @@ static void guest_vtimer_irq(void)
     gicv3_eoi_drop(GIC_PPI_VTIMER);
     trail_add(14, timer_ticks(), cur_vcpu ? 1 : 0);
     if (ov == cur_vcpu) {
-        vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic,
+        vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic, cur_vcpu->idx,
                                          GIC_PPI_VTIMER));
     } else if (ov) {
         vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-            vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER)));
+            vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, ov->idx, GIC_PPI_VTIMER)));
         trail_add(17, 1, 0);
     }
     vm_slot_unlock(slot, flags);

@@ -60,8 +60,8 @@ bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio);
 bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target);
 bool vgic_spi_pending_for(struct vgic *g, u32 frame);
 
-bool vgic_ppi_enabled(struct vgic *g, u32 intid);
-u8   vgic_ppi_prio(struct vgic *g, u32 intid);
+bool vgic_ppi_enabled(struct vgic *g, u32 frame, u32 intid);
+u8   vgic_ppi_prio(struct vgic *g, u32 frame, u32 intid);
 
 bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio);
 u32  vgic_sgi1r_write(struct vgic *g, u64 val);

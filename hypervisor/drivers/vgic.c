@@ -490,23 +490,23 @@ bool vgic_spi_pending_for(struct vgic *g, u32 frame)
     return spi_scan(g, &frame, false, NULL, NULL, NULL);
 }
 
-bool vgic_ppi_enabled(struct vgic *g, u32 intid)
+bool vgic_ppi_enabled(struct vgic *g, u32 frame, u32 intid)
 {
-    if (intid >= 32u)
+    if (intid >= 32u || frame >= g->nframes)
         return false;
     u64 flags = vgic_dist_lock(g);
-    bool result = (g->sgi_isenabler0[0] >> intid) & 1u;
+    bool result = (g->sgi_isenabler0[frame] >> intid) & 1u;
 
     vgic_dist_unlock(g, flags);
     return result;
 }
 
-u8 vgic_ppi_prio(struct vgic *g, u32 intid)
+u8 vgic_ppi_prio(struct vgic *g, u32 frame, u32 intid)
 {
-    if (intid >= 32u)
+    if (intid >= 32u || frame >= g->nframes)
         return 0u;
     u64 flags = vgic_dist_lock(g);
-    u8 result = g->sgi_ipriorityr[0][intid];
+    u8 result = g->sgi_ipriorityr[frame][intid];
 
     vgic_dist_unlock(g, flags);
     return result;
