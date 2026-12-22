@@ -14,6 +14,20 @@
 #include "kernel/include/vcpu.h"
 #include "kernel/include/vm.h"
 
+/* These transports share a signature. UART, EXT and GIC need extra context. */
+struct mmio_ops {
+    u64 (*read)(struct eshine_vm *, u32, u64);
+    void (*write)(struct eshine_vm *, u32, u64, u64);
+};
+
+static const struct mmio_ops transports[] = {
+    [VM_DEV_VIRTIO] = { virtio_mmio_read, virtio_mmio_write },
+    [VM_DEV_VIRTIO_NET] = { virtio_net_mmio_read, virtio_net_mmio_write },
+    [VM_DEV_VIRTIO_RNG] = { virtio_rng_mmio_read, virtio_rng_mmio_write },
+    [VM_DEV_VIRTIO_CON] = { virtio_con_mmio_read, virtio_con_mmio_write },
+    [VM_DEV_VIRTIO_VSOCK] = { virtio_vsock_mmio_read, virtio_vsock_mmio_write },
+};
+
 void mmio_dispatch(struct vcpu *v, u64 esr) __attribute__((noreturn));
 
 void mmio_dispatch(struct vcpu *v, u64 esr)
@@ -56,51 +70,11 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                 else if (srt != 31)
                     v->gprs[srt] = vuart_mmio_read(&vm->vu, ipa - d->ipa);
                 break;
-            case VM_DEV_VIRTIO:
-                if (wnr)
-                    virtio_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                      wval);
-                else if (srt != 31)
-                    v->gprs[srt] = virtio_mmio_read(vm, (u32)vm->vmid,
-                                                    ipa - d->ipa);
-                break;
             case VM_DEV_EXT:
                 if (wnr)
                     virtio_ext_mmio(vm, ipa - d->ipa, true, wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_ext_mmio(vm, ipa - d->ipa, false, 0);
-                break;
-            case VM_DEV_VIRTIO_NET:
-                if (wnr)
-                    virtio_net_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          wval);
-                else if (srt != 31)
-                    v->gprs[srt] = virtio_net_mmio_read(vm, (u32)vm->vmid,
-                                                        ipa - d->ipa);
-                break;
-            case VM_DEV_VIRTIO_RNG:
-                if (wnr)
-                    virtio_rng_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          wval);
-                else if (srt != 31)
-                    v->gprs[srt] = virtio_rng_mmio_read(vm, (u32)vm->vmid,
-                                                        ipa - d->ipa);
-                break;
-            case VM_DEV_VIRTIO_CON:
-                if (wnr)
-                    virtio_con_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          wval);
-                else if (srt != 31)
-                    v->gprs[srt] = virtio_con_mmio_read(vm, (u32)vm->vmid,
-                                                        ipa - d->ipa);
-                break;
-            case VM_DEV_VIRTIO_VSOCK:
-                if (wnr)
-                    virtio_vsock_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                            wval);
-                else if (srt != 31)
-                    v->gprs[srt] = virtio_vsock_mmio_read(vm, (u32)vm->vmid,
-                                                          ipa - d->ipa);
                 break;
             case VM_DEV_VGICD:
                 if (wnr) {
@@ -147,8 +121,18 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                                                              size);
                 }
                 break;
-            default:
-                guest_fault(v, esr);
+            default: {
+                if (d->dev >= sizeof(transports) / sizeof(transports[0]) ||
+                    !transports[d->dev].read)
+                    guest_fault(v, esr);
+                const struct mmio_ops *ops = &transports[d->dev];
+
+                if (wnr)
+                    ops->write(vm, vm->vmid, ipa - d->ipa, wval);
+                else if (srt != 31)
+                    v->gprs[srt] = ops->read(vm, vm->vmid, ipa - d->ipa);
+                break;
+            }
             }
         }
         v->pc += 4UL;
