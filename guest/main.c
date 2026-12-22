@@ -157,34 +157,22 @@ static void cmd_cntptest(void)
 
 static unsigned char vgicd_read8(unsigned long off)
 {
-    unsigned long addr = VGICD_BASE + off;
-    unsigned int v;
-
-    __asm__ volatile("ldrb %w0, [%1]" : "=r"(v) : "r"(addr));
-    return (unsigned char)v;
+    return mmio_read8(VGICD_BASE + off);
 }
 
 static void vgicd_write8(unsigned long off, unsigned char v)
 {
-    unsigned long addr = VGICD_BASE + off;
-
-    __asm__ volatile("strb %w0, [%1]" :: "r"((unsigned int)v), "r"(addr) : "memory");
+    mmio_write8(VGICD_BASE + off, v);
 }
 
 static u64 vgicd_read64(unsigned long off)
 {
-    unsigned long addr = VGICD_BASE + off;
-    u64 v;
-
-    __asm__ volatile("ldr %0, [%1]" : "=r"(v) : "r"(addr));
-    return v;
+    return mmio_read64(VGICD_BASE + off);
 }
 
 static void vgicd_write64(unsigned long off, u64 v)
 {
-    unsigned long addr = VGICD_BASE + off;
-
-    __asm__ volatile("str %0, [%1]" :: "r"(v), "r"(addr) : "memory");
+    mmio_write64(VGICD_BASE + off, v);
 }
 
 static int vgic_run_spi_burst(const unsigned int *ids, unsigned int n)

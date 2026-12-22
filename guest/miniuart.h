@@ -4,6 +4,7 @@
 #define GUEST_MINIUART_H
 
 #include "ipa.h"
+#include "mmio.h"
 
 #define UART0_BASE PLAT_GUEST_UART_IPA
 
@@ -12,24 +13,14 @@
 #define FR_RXFE   (1u << 4)
 #define FR_TXFF   (1u << 5)
 
-/*
- * Use plain loads and stores. Writeback addressing can leave ISV clear, so
- * EL2 cannot identify the register to emulate.
- */
 static inline unsigned int uart_read(unsigned long off)
 {
-    unsigned long addr = UART0_BASE + off;
-    unsigned int v;
-
-    __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(addr));
-    return v;
+    return mmio_read32(UART0_BASE + off);
 }
 
 static inline void uart_write(unsigned long off, unsigned int v)
 {
-    unsigned long addr = UART0_BASE + off;
-
-    __asm__ volatile("str %w0, [%1]" :: "r"(v), "r"(addr) : "memory");
+    mmio_write32(UART0_BASE + off, v);
 }
 
 #define UART_IMSC 0x38u

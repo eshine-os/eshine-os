@@ -4,6 +4,7 @@
 #define GUEST_GIC_H
 
 #include "ipa.h"
+#include "mmio.h"
 
 typedef unsigned long long u64;
 
@@ -57,45 +58,30 @@ static inline void gic_secondary_frame_init(unsigned int cpu)
     unsigned long base = VGICR_BASE + 0x20000UL * cpu;
 
     __asm__ volatile("msr daifset, #2");
-    __asm__ volatile("str %w0, [%1]" :: "r"(0u),
-                     "r"(base + GICR_RD_WAKER) : "memory");
-    __asm__ volatile("str %w0, [%1]" :: "r"(0xFFFFFFFFu),
-                     "r"(base + GICR_SGI + GICR_IGROUPR0) : "memory");
-    __asm__ volatile("str %w0, [%1]" :: "r"((1u << 27) | 1u),
-                     "r"(base + GICR_SGI + GICR_ISENABLER0) : "memory");
+    mmio_write32(base + GICR_RD_WAKER, 0u);
+    mmio_write32(base + GICR_SGI + GICR_IGROUPR0, 0xFFFFFFFFu);
+    mmio_write32(base + GICR_SGI + GICR_ISENABLER0, (1u << 27) | 1u);
     __asm__ volatile("msr daifclr, #2");
 }
 
 static inline unsigned int vgicd_read(unsigned long off)
 {
-    unsigned long addr = VGICD_BASE + off;
-    unsigned int v;
-
-    __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(addr));
-    return v;
+    return mmio_read32(VGICD_BASE + off);
 }
 
 static inline void vgicd_write(unsigned long off, unsigned int v)
 {
-    unsigned long addr = VGICD_BASE + off;
-
-    __asm__ volatile("str %w0, [%1]" :: "r"(v), "r"(addr) : "memory");
+    mmio_write32(VGICD_BASE + off, v);
 }
 
 static inline unsigned int vgicr_read(unsigned long off)
 {
-    unsigned long addr = VGICR_BASE + off;
-    unsigned int v;
-
-    __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(addr));
-    return v;
+    return mmio_read32(VGICR_BASE + off);
 }
 
 static inline void vgicr_write(unsigned long off, unsigned int v)
 {
-    unsigned long addr = VGICR_BASE + off;
-
-    __asm__ volatile("str %w0, [%1]" :: "r"(v), "r"(addr) : "memory");
+    mmio_write32(VGICR_BASE + off, v);
 }
 
 static inline void gic_dist_init(void)

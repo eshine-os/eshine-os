@@ -4,6 +4,7 @@
 #define GUEST_VIRTIO_H
 
 #include "ipa.h"
+#include "mmio.h"
 
 typedef unsigned long long u64;
 typedef unsigned int u32;
@@ -37,18 +38,12 @@ typedef unsigned char u8;
 
 static inline u32 vr_read(unsigned long off)
 {
-    unsigned long addr = VIRTIO_BASE + off;
-    u32 v;
-
-    __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(addr));
-    return v;
+    return mmio_read32(VIRTIO_BASE + off);
 }
 
 static inline void vr_write(unsigned long off, u32 v)
 {
-    unsigned long addr = VIRTIO_BASE + off;
-
-    __asm__ volatile("str %w0, [%1]" :: "r"(v), "r"(addr) : "memory");
+    mmio_write32(VIRTIO_BASE + off, v);
 }
 
 #define VRING_NUM 8u
@@ -117,38 +112,6 @@ static inline void virtio_blk_init(void)
     g_used->idx = 0;
 }
 
-static inline void virtio_blk_do(u32 type)
-{
-    u16 idx = g_avail->idx & VRING_MASK;
-
-    g_hdr.type = type;
-    g_hdr.rsvd = 0;
-    g_hdr.sector = 7;
-    g_stat = 0xff;
-
-    g_desc[0].addr = (u64)(unsigned long)&g_hdr;
-    g_desc[0].len = sizeof(g_hdr);
-    g_desc[0].flags = VIRTQ_F_NEXT;
-    g_desc[0].next = 1;
-    g_desc[1].addr = (u64)(unsigned long)g_data;
-    g_desc[1].len = 512;
-    g_desc[1].flags = VIRTQ_F_NEXT;
-    g_desc[1].next = 2;
-    g_desc[2].addr = (u64)(unsigned long)&g_stat;
-    g_desc[2].len = 1;
-    g_desc[2].flags = 0;
-    g_desc[2].next = 0;
-
-    g_avail->ring[idx] = 0;
-    g_avail->idx++;
-
-    vr_write(VR_QUEUE_NOTIFY, 0);
-
-    while (!virtio_done)
-        __asm__ volatile("wfi" ::: "memory");
-    virtio_done = 0;
-}
-
 static inline u32 virtio_blk_do2(u32 type, u64 sector, void *buf512)
 {
     u16 idx = g_avail->idx & VRING_MASK;
@@ -180,6 +143,11 @@ static inline u32 virtio_blk_do2(u32 type, u64 sector, void *buf512)
         __asm__ volatile("wfi" ::: "memory");
     virtio_done = 0;
     return (u32)g_stat;
+}
+
+static inline void virtio_blk_do(u32 type)
+{
+    (void)virtio_blk_do2(type, 7, g_data);
 }
 
 static inline void virtio_isr(void)
