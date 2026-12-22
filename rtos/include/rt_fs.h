@@ -21,6 +21,10 @@ u32  rt_proc_child_count(struct rt_proc *p);
 void rt_srv_boot(rt_task_t *shell);
 /* FD table operations shared by the file, socket, and pipe clients. */
 void fd_zero(void *dst, u32 n);
+typedef void (*rt_fd_handler)(int, struct rt_recvinfo, struct rt_fdreq);
+void rt_fdsrv_run(const char *path, rt_fd_handler handle, u64 timeout,
+                  void (*idle)(void));
+
 int rt_fd_reserve(struct rt_proc *p, struct rt_open_file **file);
 void rt_fd_publish(struct rt_proc *p, int fd, struct rt_open_file *file);
 void rt_fd_cancel(struct rt_proc *p, int fd, struct rt_open_file *file);

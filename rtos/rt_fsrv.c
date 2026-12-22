@@ -67,6 +67,36 @@ static int ocb_release(int id)
     return 0;
 }
 
+void rt_fdsrv_run(const char *path, rt_fd_handler handle, u64 timeout,
+                  void (*idle)(void))
+{
+    int chid = rt_msg_ch_create(0);
+
+    if (chid <= 0)
+        return;
+    if (rt_msg_name_attach(path, chid) != 0) {
+        rt_msg_ch_destroy(chid);
+        return;
+    }
+    for (;;) {
+        struct rt_fdreq req;
+        struct rt_recvinfo ri;
+
+        if (rt_msg_recv(chid, &req, sizeof(req), timeout, &ri) != 0) {
+            if (idle)
+                idle();
+            continue;
+        }
+        if (!ri.rcvid)
+            continue;
+        if (ri.len != sizeof(req)) {
+            rt_msg_reply(chid, ri.rcvid, NULL, 0, -ES_EINVAL);
+            continue;
+        }
+        handle(chid, ri, req);
+    }
+}
+
 static void srv_tty(void *arg)
 {
     struct rt_fdreq req;

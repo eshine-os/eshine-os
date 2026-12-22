@@ -29,116 +29,104 @@ static struct rt_pipe *pipe_ocb(u32 ocb, u32 *end)
     return pp;
 }
 
+static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
+{
+    long r;
+    char rbuf[RT_FD_RDATA];
+    struct rt_pipe *pp;
+    u32 end = 0;
+    u64 d;
+
+    d = rt_spin_lock(&pipe_lock);
+    pp = pipe_ocb(req.ocb, &end);
+    switch (req.op) {
+    case RT_FDOP_POLL:
+        r = (!pp || end != 0) ? -9 : (long)(pp->count != 0);
+        break;
+    case RT_FDOP_READ: {
+        u32 n;
+
+        if (!pp || end != 0) {
+            r = -9;
+            break;
+        }
+        if (!pp->count) {
+            r = pp->writers ? -110 : 0;
+            break;
+        }
+        n = req.io.count > pp->count ? pp->count : req.io.count;
+        if (n > sizeof(rbuf))
+            n = sizeof(rbuf);
+        for (u32 i = 0; i < n; i++) {
+            rbuf[i] = pp->ring[pp->r];
+            pp->r = (pp->r + 1) % PIPE_RING;
+        }
+        pp->count -= n;
+        r = (long)n;
+        break;
+    }
+    case RT_FDOP_WRITE: {
+        u32 n = req.io.count > RT_FD_DATA ? RT_FD_DATA : req.io.count;
+
+        if (!pp || end != 1) {
+            r = -9;
+            break;
+        }
+        if (pp->count + n > PIPE_RING) {
+            r = -110;
+            break;
+        }
+        {
+            u32 i;
+
+            for (i = 0; i < n; i++) {
+                pp->ring[pp->w] = req.io.bytes[i];
+                pp->w = (pp->w + 1) % PIPE_RING;
+            }
+            pp->count += n;
+        }
+        r = (long)n;
+        break;
+    }
+    case RT_FDOP_CLOSE: {
+        if (!pp)
+            r = -9;
+        else {
+            if (end)
+                pp->writers = pp->writers ? pp->writers - 1 : 0;
+            else
+                pp->readers = pp->readers ? pp->readers - 1 : 0;
+            if (!pp->readers && !pp->writers)
+                pp->used = 0;
+            r = 0;
+        }
+        break;
+    }
+    case RT_FDOP_DUP: {
+        if (!pp)
+            r = -9;
+        else {
+            if (end)
+                pp->writers++;
+            else
+                pp->readers++;
+            r = 0;
+        }
+        break;
+    }
+    default:
+        r = -22;
+    }
+    rt_spin_unlock(&pipe_lock, d);
+    rt_msg_reply(chid, ri.rcvid,
+                 (req.op == RT_FDOP_READ && r > 0) ? rbuf : NULL,
+                 (req.op == RT_FDOP_READ && r > 0) ? (u32)r : 0, r);
+}
+
 static void srv_pipe(void *arg)
 {
-    struct rt_fdreq req;
-    char rbuf[RT_FD_RDATA];
-    struct rt_recvinfo ri;
-    int chid;
-    long r;
-
     (void)arg;
-    chid = rt_msg_ch_create(0);
-    if (chid <= 0)
-        return;
-    if (rt_msg_name_attach("/dev/pipe", chid) != 0) {
-        rt_msg_ch_destroy(chid);
-        return;
-    }
-    for (;;) {
-        struct rt_pipe *pp;
-        u32 end = 0;
-        u64 d;
-
-        if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
-            continue;
-        if (ri.rcvid == 0)
-            continue;
-        d = rt_spin_lock(&pipe_lock);
-        pp = pipe_ocb(req.ocb, &end);
-        switch (req.op) {
-        case RT_FDOP_POLL:
-            r = (!pp || end != 0) ? -9 : (long)(pp->count != 0);
-            break;
-        case RT_FDOP_READ: {
-            u32 n;
-
-            if (!pp || end != 0) {
-                r = -9;
-                break;
-            }
-            if (!pp->count) {
-                r = pp->writers ? -110 : 0;
-                break;
-            }
-            n = req.io.count > pp->count ? pp->count : req.io.count;
-            if (n > sizeof(rbuf))
-                n = sizeof(rbuf);
-            for (u32 i = 0; i < n; i++) {
-                rbuf[i] = pp->ring[pp->r];
-                pp->r = (pp->r + 1) % PIPE_RING;
-            }
-            pp->count -= n;
-            r = (long)n;
-            break;
-        }
-        case RT_FDOP_WRITE: {
-            u32 n = req.io.count > RT_FD_DATA ? RT_FD_DATA : req.io.count;
-
-            if (!pp || end != 1) {
-                r = -9;
-                break;
-            }
-            if (pp->count + n > PIPE_RING) {
-                r = -110;
-                break;
-            }
-            {
-                u32 i;
-
-                for (i = 0; i < n; i++) {
-                    pp->ring[pp->w] = req.io.bytes[i];
-                    pp->w = (pp->w + 1) % PIPE_RING;
-                }
-                pp->count += n;
-            }
-            r = (long)n;
-            break;
-        }
-        case RT_FDOP_CLOSE: {
-            if (!pp)
-                r = -9;
-            else {
-                if (end)
-                    pp->writers = pp->writers ? pp->writers - 1 : 0;
-                else
-                    pp->readers = pp->readers ? pp->readers - 1 : 0;
-                if (!pp->readers && !pp->writers)
-                    pp->used = 0;
-                r = 0;
-            }
-            break;
-        }
-        case RT_FDOP_DUP: {
-            if (!pp)
-                r = -9;
-            else {
-                if (end)
-                    pp->writers++;
-                else
-                    pp->readers++;
-                r = 0;
-            }
-            break;
-        }
-        default:
-            r = -22;
-        }
-        rt_spin_unlock(&pipe_lock, d);
-        rt_msg_reply(chid, ri.rcvid,
-                     (req.op == RT_FDOP_READ && r > 0) ? rbuf : NULL,
-                     (req.op == RT_FDOP_READ && r > 0) ? (u32)r : 0, r);
-    }
+    rt_fdsrv_run("/dev/pipe", handle_pipe, RT_WAIT_FOREVER, NULL);
 }
 
 void rt_pipe_boot(void)
