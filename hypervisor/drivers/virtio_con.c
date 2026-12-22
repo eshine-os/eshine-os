@@ -96,33 +96,16 @@ static void con_reset_locked(struct eshine_vm *vm)
     memset(&vm->vcon, 0, sizeof(vm->vcon));
 }
 
-static u32 port_rx_queue(u32 port)
-{
-    return port == 0u ? 0u : (2u * (port + 1u));
-}
+/* Each data queue pair is RX then TX. Pair 2/3 is control only. */
+static const u32 port_rx_queue[VIRTIO_CON_MAX_PORTS] = { 0u, 4u };
 
-static bool queue_to_port_rx(u32 qid, u32 *port_out)
+static bool queue_to_port(u32 qid, u32 *port)
 {
-    if (qid == 0u) {
-        *port_out = 0u;
-        return true;
-    }
-    if (qid == 4u) {
-        *port_out = 1u;
-        return true;
-    }
-    return false;
-}
-
-static bool queue_to_port_tx(u32 qid, u32 *port_out)
-{
-    if (qid == 1u) {
-        *port_out = 0u;
-        return true;
-    }
-    if (qid == 5u) {
-        *port_out = 1u;
-        return true;
+    for (u32 i = 0; i < VIRTIO_CON_MAX_PORTS; i++) {
+        if ((qid & ~1u) == port_rx_queue[i]) {
+            *port = i;
+            return true;
+        }
     }
     return false;
 }
@@ -194,7 +177,7 @@ static void con_drain_port_rx(struct eshine_vm *vm, u32 port)
     p = &vc->ports[port];
     if (!p->guest_open || p->rx_count == 0)
         return;
-    qid = port_rx_queue(port);
+    qid = port_rx_queue[port];
     if (!virtq_map(vm, vc->vq[qid].pfn, vc->vq[qid].num,
                    VIRTIO_CON_QUEUE_MAX, &q) ||
         !virtq_avail_pending(&q, vc->vq[qid].last_avail, &pending))
@@ -321,23 +304,12 @@ static void con_process_port_tx(struct eshine_vm *vm, u32 qid, u32 port)
         }
         if (virtq_chain_copy_from_guest(vm, &q, head, con_scratch,
                                         VIRTIO_CON_BUF_SZ, &len)) {
+            for (u32 i = 0; i < len; i++)
+                p->tx_buf[(p->tx_bytes + i) % VIRTIO_CON_BUF_SZ] = con_scratch[i];
             p->tx_bytes += len;
-            /* Keep the most recent TX bytes in this port's isolated buffer. */
-            if (len >= VIRTIO_CON_BUF_SZ) {
-                memcpy(p->tx_buf, con_scratch + (len - VIRTIO_CON_BUF_SZ),
-                       VIRTIO_CON_BUF_SZ);
+            p->tx_len += len;
+            if (p->tx_len > VIRTIO_CON_BUF_SZ)
                 p->tx_len = VIRTIO_CON_BUF_SZ;
-            } else if (p->tx_len + len <= VIRTIO_CON_BUF_SZ) {
-                memcpy(p->tx_buf + p->tx_len, con_scratch, len);
-                p->tx_len += len;
-            } else {
-                u32 drop = (p->tx_len + len) - VIRTIO_CON_BUF_SZ;
-                u32 keep = p->tx_len - drop;
-                for (u32 i = 0; i < keep; i++)
-                    p->tx_buf[i] = p->tx_buf[drop + i];
-                memcpy(p->tx_buf + keep, con_scratch, len);
-                p->tx_len = VIRTIO_CON_BUF_SZ;
-            }
         } else {
             vc->bad_desc++;
         }
@@ -392,10 +364,11 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
             ctrl_drain_rx(vm);
         } else if (qid == 3u) {
             con_process_ctrl_tx(vm);
-        } else if (queue_to_port_tx(qid, &port)) {
-            con_process_port_tx(vm, qid, port);
-        } else if (queue_to_port_rx(qid, &port)) {
-            con_drain_port_rx(vm, port);
+        } else if (queue_to_port(qid, &port)) {
+            if (qid & 1u)
+                con_process_port_tx(vm, qid, port);
+            else
+                con_drain_port_rx(vm, port);
         }
         return;
     }
@@ -557,7 +530,9 @@ void virtio_con_dump(u32 vmid)
         snap_len[i] = vm->vcon.ports[i].tx_len;
         if (snap_len[i] > VIRTIO_CON_BUF_SZ)
             snap_len[i] = VIRTIO_CON_BUF_SZ;
-        memcpy(snap[i], vm->vcon.ports[i].tx_buf, snap_len[i]);
+        u32 start = (tx_b[i] - snap_len[i]) % VIRTIO_CON_BUF_SZ;
+        for (u32 j = 0; j < snap_len[i]; j++)
+            snap[i][j] = vm->vcon.ports[i].tx_buf[(start + j) % VIRTIO_CON_BUF_SZ];
     }
     virtio_spin_unlock(&con_lock[vmid], flags);
 
