@@ -203,7 +203,7 @@ u32 sched_vtimer_sweep(void)
 }
 
 /* Admission pins the route until the last active vCPU leaves. */
-static bool con_event_ready(const struct eshine_vm *vm, u32 id, u32 vi)
+static bool con_event_ready(struct eshine_vm *vm, u32 id, u32 vi)
 {
     const struct vm_lifetime *life = &vm_life[id];
     const struct vm_event_route *route = &life->con_route;

@@ -53,18 +53,18 @@ u64  vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size);
 void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
                             u32 size);
 
-bool vgic_spi_enabled(const struct vgic *g, u32 intid);
-u8   vgic_spi_prio(const struct vgic *g, u32 intid);
-u32  vgic_spi_target(const struct vgic *g, u32 intid);
+bool vgic_spi_enabled(struct vgic *g, u32 intid);
+u8   vgic_spi_prio(struct vgic *g, u32 intid);
+u32  vgic_spi_target(struct vgic *g, u32 intid);
 bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio);
 bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target);
-bool vgic_spi_pending_for(const struct vgic *g, u32 frame);
+bool vgic_spi_pending_for(struct vgic *g, u32 frame);
 
-bool vgic_ppi_enabled(const struct vgic *g, u32 intid);
-u8   vgic_ppi_prio(const struct vgic *g, u32 intid);
+bool vgic_ppi_enabled(struct vgic *g, u32 intid);
+u8   vgic_ppi_prio(struct vgic *g, u32 intid);
 
 bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio);
 u32  vgic_sgi1r_write(struct vgic *g, u64 val);
-bool vgic_sgi_pending(const struct vgic *g, u32 frame);
+bool vgic_sgi_pending(struct vgic *g, u32 frame);
 
 #endif /* ESHINE_VGIC_H */

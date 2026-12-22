@@ -280,7 +280,7 @@ out:
 
 #define GICR_SGI 0x10000u
 
-u64 vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size)
+static u64 redist_mmio_read_locked(struct vgic *g, u32 frame, u32 off, u32 size)
 {
     if (frame >= g->nframes || size == 0u || size > 8u)
         return 0;
@@ -326,7 +326,16 @@ u64 vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size)
     return 0;
 }
 
-void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
+u64 vgic_redist_mmio_read(struct vgic *g, u32 frame, u32 off, u32 size)
+{
+    u64 flags = vgic_dist_lock(g);
+    u64 result = redist_mmio_read_locked(g, frame, off, size);
+
+    vgic_dist_unlock(g, flags);
+    return result;
+}
+
+static void redist_mmio_write_locked(struct vgic *g, u32 frame, u32 off, u64 val,
                              u32 size)
 {
     u32 v = (u32)val;
@@ -374,20 +383,37 @@ void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
     }
 }
 
-bool vgic_spi_enabled(const struct vgic *g, u32 intid)
+void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
+                             u32 size)
+{
+    u64 flags = vgic_dist_lock(g);
+    redist_mmio_write_locked(g, frame, off, val, size);
+
+    vgic_dist_unlock(g, flags);
+}
+
+bool vgic_spi_enabled(struct vgic *g, u32 intid)
 {
     u32 idx = intid - 32u;
 
     if (intid < 32u || intid >= VGIC_MAX_INTID)
         return false;
-    return (g->dist_isenabler[idx >> 5] >> (idx & 0x1Fu)) & 1u;
+    u64 flags = vgic_dist_lock(g);
+    bool result = (g->dist_isenabler[idx >> 5] >> (idx & 0x1Fu)) & 1u;
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
 
-u8 vgic_spi_prio(const struct vgic *g, u32 intid)
+u8 vgic_spi_prio(struct vgic *g, u32 intid)
 {
     if (intid < 32u || intid >= VGIC_MAX_INTID)
         return 0u;
-    return g->dist_ipriorityr[intid - 32u];
+    u64 flags = vgic_dist_lock(g);
+    u8 result = g->dist_ipriorityr[intid - 32u];
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
 
 static u32 spi_target_locked(const struct vgic *g, u32 idx)
@@ -401,11 +427,15 @@ static u32 spi_target_locked(const struct vgic *g, u32 idx)
     return aff0 < g->nframes ? aff0 : 0u;
 }
 
-u32 vgic_spi_target(const struct vgic *g, u32 intid)
+u32 vgic_spi_target(struct vgic *g, u32 intid)
 {
     if (intid < 32u || intid >= VGIC_MAX_INTID)
         return 0u;
-    return spi_target_locked(g, intid - 32u);
+    u64 flags = vgic_dist_lock(g);
+    u32 result = spi_target_locked(g, intid - 32u);
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
 
 bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
@@ -477,7 +507,7 @@ bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target)
     return false;
 }
 
-bool vgic_spi_pending_for(const struct vgic *g, u32 frame)
+static bool spi_pending_for_locked(const struct vgic *g, u32 frame)
 {
     u32 w;
 
@@ -498,18 +528,35 @@ bool vgic_spi_pending_for(const struct vgic *g, u32 frame)
     return false;
 }
 
-bool vgic_ppi_enabled(const struct vgic *g, u32 intid)
+bool vgic_spi_pending_for(struct vgic *g, u32 frame)
+{
+    u64 flags = vgic_dist_lock(g);
+    bool result = spi_pending_for_locked(g, frame);
+
+    vgic_dist_unlock(g, flags);
+    return result;
+}
+
+bool vgic_ppi_enabled(struct vgic *g, u32 intid)
 {
     if (intid >= 32u)
         return false;
-    return (g->sgi_isenabler0[0] >> intid) & 1u;
+    u64 flags = vgic_dist_lock(g);
+    bool result = (g->sgi_isenabler0[0] >> intid) & 1u;
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
 
-u8 vgic_ppi_prio(const struct vgic *g, u32 intid)
+u8 vgic_ppi_prio(struct vgic *g, u32 intid)
 {
     if (intid >= 32u)
         return 0u;
-    return g->sgi_ipriorityr[0][intid];
+    u64 flags = vgic_dist_lock(g);
+    u8 result = g->sgi_ipriorityr[0][intid];
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
 
 u32 vgic_sgi1r_write(struct vgic *g, u64 val)
@@ -518,6 +565,7 @@ u32 vgic_sgi1r_write(struct vgic *g, u64 val)
     u32 list = (u32)(val & 0xFFFFu);
     int irm = (int)((val >> 40) & 1u);
     u32 hits = 0, f;
+    u64 flags = vgic_dist_lock(g);
 
     for (f = 0; f < g->nframes; f++) {
         if (irm || ((list >> f) & 1u)) {
@@ -525,10 +573,11 @@ u32 vgic_sgi1r_write(struct vgic *g, u64 val)
             hits |= 1u << f;
         }
     }
+    vgic_dist_unlock(g, flags);
     return hits;
 }
 
-bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
+static bool sgi_take_locked(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
 {
     u32 pend, i;
 
@@ -547,11 +596,24 @@ bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
     return true;
 }
 
+bool vgic_sgi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
+{
+    u64 flags = vgic_dist_lock(g);
+    bool result = sgi_take_locked(g, frame, intid, prio);
+
+    vgic_dist_unlock(g, flags);
+    return result;
+}
+
 /* Recheck enabled SGIs before parking to catch concurrent sends. */
-bool vgic_sgi_pending(const struct vgic *g, u32 frame)
+bool vgic_sgi_pending(struct vgic *g, u32 frame)
 {
     if (frame >= g->nframes)
         return false;
-    return (g->sgi_ipendr0[frame] & g->sgi_isenabler0[frame] & 0xFFFFu)
+    u64 flags = vgic_dist_lock(g);
+    bool result = (g->sgi_ipendr0[frame] & g->sgi_isenabler0[frame] & 0xFFFFu)
            != 0u;
+
+    vgic_dist_unlock(g, flags);
+    return result;
 }
