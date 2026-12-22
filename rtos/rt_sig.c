@@ -140,11 +140,11 @@ int rt_sig_kill(int pid, u32 sig)
     return 0;
 }
 
-long rt_sig_queueinfo(long pid_or_tid, u32 sig, u64 value)
+static long sig_deliver_common(long pid_or_tid, u32 sig, u64 value,
+                               int do_sched)
 {
     struct rt_proc *p;
     rt_task_t *t;
-    unsigned int idx;
 
     if (sig == 0 || sig >= RT_SIG_MAX)
         return -22;
@@ -154,15 +154,13 @@ long rt_sig_queueinfo(long pid_or_tid, u32 sig, u64 value)
      * TID equals its PID, so a PID-targeted RT send must skip this search.
      */
     if (sig < ES_SIGRT_MIN) {
-        for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
-            if (t->state != RT_FREE && t->state != RT_DEAD &&
-                t->state != RT_CREATING && t->tid && t->tid == (u64)pid_or_tid) {
-                /* A dead slot may still carry the TID of a live task. */
-                t->sig_pending |= 1u << sig;
-                t->sig_val = value;
-                sig_wake_task(t);
-                return 0;
-            }
+        t = rt_task_find_by_id((u64)pid_or_tid);
+        if (t) {
+            t->sig_pending |= 1u << sig;
+            t->sig_val = value;
+            sig_wake_task_i(t, do_sched);
+            return 0;
+        }
     }
     p = rt_proc_lookup((int)pid_or_tid);
     if (!p)
@@ -180,47 +178,18 @@ long rt_sig_queueinfo(long pid_or_tid, u32 sig, u64 value)
         p->sig_code[sig] = (u32)ES_SI_QUEUE;
         p->sig_sender[sig] = sig_sender_pid();
     }
-    sig_wake_task(p->leader);
+    sig_wake_task_i(p->leader, do_sched);
     return 0;
+}
+
+long rt_sig_queueinfo(long pid_or_tid, u32 sig, u64 value)
+{
+    return sig_deliver_common(pid_or_tid, sig, value, 1);
 }
 
 long rt_sig_queueinfo_ctx(long pid_or_tid, u32 sig, u64 value)
 {
-    struct rt_proc *p;
-    rt_task_t *t;
-    unsigned int idx;
-
-    if (sig == 0 || sig >= RT_SIG_MAX)
-        return -22;
-    /* RT signals are process-queued; see rt_sig_queueinfo. */
-    if (sig < ES_SIGRT_MIN) {
-        for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
-            if (t->state != RT_FREE && t->state != RT_DEAD &&
-                t->state != RT_CREATING && t->tid && t->tid == (u64)pid_or_tid) {
-                t->sig_pending |= 1u << sig;
-                t->sig_val = value;
-                sig_wake_task_i(t, 0);
-                return 0;
-            }
-    }
-    p = rt_proc_lookup((int)pid_or_tid);
-    if (!p)
-        return -3;
-    if (sig >= ES_SIGRT_MIN) {
-        u64 d = rt_spin_lock(&p->sigq_lock);
-        int rc = sigq_push(p, sig, value, (u32)ES_SI_QUEUE, sig_sender_pid());
-
-        rt_spin_unlock(&p->sigq_lock, d);
-        if (rc)
-            return rc;
-    } else {
-        p->sig_pending |= 1u << sig;
-        p->sig_val[sig] = value;
-        p->sig_code[sig] = (u32)ES_SI_QUEUE;
-        p->sig_sender[sig] = sig_sender_pid();
-    }
-    sig_wake_task_i(p->leader, 0);
-    return 0;
+    return sig_deliver_common(pid_or_tid, sig, value, 0);
 }
 
 long rt_sig_timedwait(u32 sig, u64 ticks)
