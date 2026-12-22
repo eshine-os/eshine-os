@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/spinlock.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/vgic.h"
 #include "kernel/include/console.h"
@@ -121,32 +122,12 @@ void vgic_mi_disarm(void)
 
 static u64 vgic_vcpu_lock(struct vcpu *v)
 {
-    u64 d;
-
-    __asm__ volatile("mrs %0, daif" : "=r"(d));
-    __asm__ volatile("msr daifset, #0xf" ::: "memory");
-    for (;;) {
-        u64 val, ok;
-
-        __asm__ volatile("ldaxr %0, [%1]"
-                         : "=r"(val) : "r"(&v->vgic_lock) : "memory");
-        if (!val) {
-            __asm__ volatile("stxr %w0, %2, [%1]"
-                             : "=&r"(ok)
-                             : "r"(&v->vgic_lock), "r"(1UL) : "memory");
-            if (!ok)
-                return d;
-        }
-        __asm__ volatile("wfe");
-    }
+    return el2_spin_acquire(&v->vgic_lock, false, true);
 }
 
 static void vgic_vcpu_unlock(struct vcpu *v, u64 d)
 {
-    __asm__ volatile("stlr %0, [%1]"
-                     :: "r"(0UL), "r"(&v->vgic_lock) : "memory");
-    __asm__ volatile("sev");
-    __asm__ volatile("msr daif, %0" :: "r"(d) : "memory");
+    el2_spin_release(&v->vgic_lock, d, true);
 }
 
 /*

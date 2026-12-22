@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/spinlock.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
 #include "kernel/include/dtb.h"
@@ -81,30 +82,12 @@ static volatile unsigned long trail_lk;
  */
 static u64 trail_lock(void)
 {
-    u64 d;
-
-    __asm__ volatile("mrs %0, daif" : "=r"(d));
-    __asm__ volatile("msr daifset, #0xf" ::: "memory");
-    for (;;) {
-        unsigned long v, ok;
-
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(v) : "r"(&trail_lk) : "memory");
-        if (!v) {
-            __asm__ volatile("stxr %w0, %2, [%1]"
-                             : "=&r"(ok)
-                             : "r"(&trail_lk), "r"(1UL) : "memory");
-            if (!ok)
-                return d;
-        }
-        __asm__ volatile("wfe");
-    }
+    return el2_spin_acquire(&trail_lk, false, true);
 }
 
 static void trail_unlock(u64 d)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&trail_lk) : "memory");
-    __asm__ volatile("sev");
-    __asm__ volatile("msr daif, %0" :: "r"(d) : "memory");
+    el2_spin_release(&trail_lk, d, true);
 }
 
 void trail_add(u32 ev, u64 a, u64 b)

@@ -3,6 +3,7 @@
 #ifndef ESHINE_VIRTIO_VQ_H
 #define ESHINE_VIRTIO_VQ_H
 
+#include "kernel/include/spinlock.h"
 #include <stdbool.h>
 #include "kernel/include/types.h"
 
@@ -43,30 +44,12 @@ struct virtq_view {
 
 static inline u64 virtio_spin_lock(unsigned long *word)
 {
-    u64 daif;
-
-    __asm__ volatile("mrs %0, daif" : "=r"(daif));
-    __asm__ volatile("msr daifset, #0xf" ::: "memory");
-    for (;;) {
-        unsigned long value;
-        unsigned int busy;
-
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(value)
-                         : "r"(word) : "memory");
-        if (!value) {
-            __asm__ volatile("stxr %w0, %1, [%2]" : "=&r"(busy)
-                             : "r"(1UL), "r"(word) : "memory");
-            if (!busy)
-                return daif;
-        }
-        __asm__ volatile("yield");
-    }
+    return el2_spin_acquire(word, false, false);
 }
 
 static inline void virtio_spin_unlock(unsigned long *word, u64 daif)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(word) : "memory");
-    __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
+    el2_spin_release(word, daif, false);
 }
 
 static inline bool virtq_size_valid(u32 num, u32 limit)

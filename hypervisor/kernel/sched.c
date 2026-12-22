@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/spinlock.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/vcpu.h"
@@ -44,29 +45,12 @@ volatile unsigned long sched_cpu_up[4];
 
 static u64 frt_lock(u32 id)
 {
-    u64 flags, old;
-    u32 failed;
-    unsigned long *lock = &vm_frt[id].lock;
-
-    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(flags) :: "memory");
-    for (;;) {
-        __asm__ volatile("ldaxr %0, [%1]" : "=r"(old) : "r"(lock) : "memory");
-        if (old) {
-            __asm__ volatile("yield");
-            continue;
-        }
-        __asm__ volatile("stxr %w0, %2, [%1]"
-                         : "=&r"(failed)
-                         : "r"(lock), "r"(1UL) : "memory");
-        if (!failed)
-            return flags;
-    }
+    return el2_spin_acquire(&vm_frt[id].lock, true, false);
 }
 
 static void frt_unlock(u32 id, u64 flags)
 {
-    __asm__ volatile("stlr xzr, [%0]\n\tmsr daif, %1"
-                     :: "r"(&vm_frt[id].lock), "r"(flags) : "memory");
+    el2_spin_release(&vm_frt[id].lock, flags, false);
 }
 
 static void frt_sync_frame_locked(struct vm_frt *f, u64 cur_frame)

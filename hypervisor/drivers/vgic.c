@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 
+#include "kernel/include/spinlock.h"
 #include "drivers/include/vgic.h"
 
 #define GICD_IROUTER_BASE 0x6100u
@@ -9,31 +10,12 @@
 
 static u64 vgic_dist_lock(struct vgic *g)
 {
-    u64 d;
-
-    __asm__ volatile("mrs %0, daif" : "=r"(d));
-    __asm__ volatile("msr daifset, #0xf" ::: "memory");
-    for (;;) {
-        u64 val, ok;
-
-        __asm__ volatile("ldaxr %0, [%1]"
-                         : "=r"(val) : "r"(&g->lock) : "memory");
-        if (!val) {
-            __asm__ volatile("stxr %w0, %2, [%1]"
-                             : "=&r"(ok)
-                             : "r"(&g->lock), "r"(1UL) : "memory");
-            if (!ok)
-                return d;
-        }
-        __asm__ volatile("wfe");
-    }
+    return el2_spin_acquire(&g->lock, false, true);
 }
 
 static void vgic_dist_unlock(struct vgic *g, u64 d)
 {
-    __asm__ volatile("stlr %0, [%1]" :: "r"(0UL), "r"(&g->lock) : "memory");
-    __asm__ volatile("sev");
-    __asm__ volatile("msr daif, %0" :: "r"(d) : "memory");
+    el2_spin_release(&g->lock, d, true);
 }
 
 static u64 word_read(u32 v, u32 off, u32 size)
