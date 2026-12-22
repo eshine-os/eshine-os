@@ -24,10 +24,6 @@ static void io_unlock(unsigned long *word, u64 daif)
     virtio_spin_unlock(word, daif);
 }
 
-static u64 desc_off(void)     { return virtq_desc_off(); }
-static u64 avail_off(u32 num) { return virtq_avail_off(num); }
-static u64 used_off(u32 num)  { return virtq_used_off(num); }
-
 static u8 virtio_disk[ESHINE_MAX_VMS][VIRTIO_SECTORS * 512UL];
 
 #define VIRTIO_BLK_S_IOERR 1u
@@ -102,32 +98,19 @@ static void virtio_process_avail(struct eshine_vm *vm)
 {
     struct virtio_mmio *vt = &vm->virtio;
     u32 n = vt->queue_num;
-    u64 base = (u64)vt->queue_pfn << 12;
-    struct vq_desc *desc;
-    u16 *avail;
-    struct vq_used *used;
-    u16 avail_idx;
+    struct virtq_view q;
+    u16 pending;
 
-    if (n == 0u || vt->queue_pfn == 0u)
+    if (!n || !vt->queue_pfn)
         return;
-    desc = (struct vq_desc *)vm_ipa_to_pa(vm, base + desc_off(), 16UL * n);
-    avail = (u16 *)vm_ipa_to_pa(vm, base + avail_off(n), 6UL + 2UL * n);
-    used = (struct vq_used *)vm_ipa_to_pa(vm, base + used_off(n),
-                                          6UL + 8UL * n);
-    if (!desc || !avail || !used)
+    if (!virtq_map(vm, vt->queue_pfn, n, VIRTIO_QUEUE_MAX, &q) ||
+        !virtq_avail_pending(&q, vt->last_avail, &pending))
         goto bad_ring;
-    avail_idx = avail[1];
-    if ((u16)(avail_idx - vt->last_avail) > n)
-        goto bad_ring;
-    __asm__ volatile("dmb ishld" ::: "memory");
-    while (vt->last_avail != avail_idx) {
-        u16 head = avail[2 + (vt->last_avail & (n - 1))];
-        u16 index = used->idx;
-        u32 len = block_request(vm, desc, n, head);
-        used->e[index & (n - 1)].id = head;
-        used->e[index & (n - 1)].len = len;
-        __asm__ volatile("dmb ishst" ::: "memory");
-        used->idx = index + 1;
+    for (u16 i = 0; i < pending; i++) {
+        u16 head = q.avail[2 + (vt->last_avail & (n - 1))];
+        u32 len = block_request(vm, q.desc, n, head);
+
+        virtq_push_used(&q, head, len);
         vt->last_avail++;
     }
     vt->int_pend = 1u;
@@ -306,13 +289,6 @@ void virtio_net_reset(struct eshine_vm *vm)
     vnet_unlock(daif);
 }
 
-struct vnet_queue {
-    volatile struct vq_desc *desc;
-    volatile u16 *avail;
-    volatile struct vq_used *used;
-    u32 size;
-};
-
 /* Only the device owner's private RAM is a valid DMA target. */
 static void *vnet_dma(const struct eshine_vm *vm, u64 ipa, u64 bytes)
 {
@@ -320,30 +296,17 @@ static void *vnet_dma(const struct eshine_vm *vm, u64 ipa, u64 bytes)
 }
 
 static bool vnet_queue(const struct eshine_vm *vm, u32 id,
-                       const struct virtio_net *vn, struct vnet_queue *queue)
+                       const struct virtio_net *vn, struct virtq_view *queue)
 {
-    u64 base = (u64)vn->queue_pfn[id] << 12;
-    u32 n = vn->queue_num[id];
-
-    if (!base || !virtq_size_valid(n, VIRTIO_NET_QUEUE_MAX))
-        return false;
-    queue->size = n;
-    queue->desc = vnet_dma(vm, base, 16UL * n);
-    queue->avail = vnet_dma(vm, base + avail_off(n), 6UL + 2UL * n);
-    queue->used = vnet_dma(vm, base + used_off(n), 6UL + 8UL * n);
-    return queue->desc && queue->avail && queue->used;
+    return id < VIRTIO_NET_QUEUES &&
+           virtq_map(vm, vn->queue_pfn[id], vn->queue_num[id],
+                     VIRTIO_NET_QUEUE_MAX, queue);
 }
 
-static void vnet_complete(struct virtio_net *vn, const struct vnet_queue *q,
+static void vnet_complete(struct virtio_net *vn, const struct virtq_view *q,
                           u32 queue, u16 head, u32 len)
 {
-    u16 index = q->used->idx;
-    u32 slot = index & (q->size - 1u);
-
-    q->used->e[slot].id = head;
-    q->used->e[slot].len = len;
-    __asm__ volatile("dmb ishst" ::: "memory");
-    q->used->idx = (u16)(index + 1u);
+    virtq_push_used(q, head, len);
     vn->last_avail[queue]++;
     vn->int_pend = 1u;
 }
@@ -357,7 +320,7 @@ static bool vnet_live(const struct eshine_vm *vm)
 static void vnet_deliver(struct eshine_vm *vm, u32 len)
 {
     struct virtio_net *vn = &vm->vnet;
-    struct vnet_queue rx;
+    struct virtq_view rx;
     struct vq_desc desc;
     u16 last = vn->last_avail[VIRTIO_NET_RX];
     u16 pending, head;
@@ -385,7 +348,7 @@ static void vnet_deliver(struct eshine_vm *vm, u32 len)
 }
 
 static u32 vnet_read_frame(const struct eshine_vm *vm,
-                           const struct vnet_queue *tx, u16 head,
+                           const struct virtq_view *tx, u16 head,
                            u8 *frame, u32 header)
 {
     u32 skip = header;
@@ -440,7 +403,7 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
 {
     struct virtio_net *vn = &vm->vnet;
     struct eshine_vm *peer = vm_of_vcpu(vm_vcpu(vm->vmid == 0 ? 2 : 0));
-    struct vnet_queue tx;
+    struct virtq_view tx;
     u16 last, pending;
 
     if (!vnet_live(vm) || !vnet_queue(vm, VIRTIO_NET_TX, vn, &tx))
@@ -467,7 +430,7 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
 
 static void ext_tx(struct eshine_vm *vm)
 {
-    struct vnet_queue tx;
+    struct virtq_view tx;
     if (!virtio_ready(ext.status) ||
         !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
         return;
@@ -488,7 +451,7 @@ static void ext_tx(struct eshine_vm *vm)
 
 bool virtio_ext_pending(struct eshine_vm *vm)
 {
-    struct vnet_queue rx;
+    struct virtq_view rx;
     if (vm->vmid != 2 || !ext.attached)
         return false;
     u64 flags = io_lock(&ext_lock);
