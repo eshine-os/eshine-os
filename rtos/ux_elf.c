@@ -114,6 +114,12 @@ static void ux_random_entry(const u64 *stack)
 void ux_exec(const char *path, int argc, char *const *argv, long probe)
 {
     struct ux_ehdr eh;
+    struct load_range {
+        u64 base, end, split;
+        long prot;
+    } ranges[8];
+    u32 loads = 0;
+    bool entry_ok = false;
     u64 stk, top, sp, randp, argvp[UX_ARGC_MAX];
     u32 i, n;
     long fd;
@@ -126,11 +132,13 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
     if (ux_read_n(fd, (u8 *)&eh, sizeof(eh)) < 0 ||
         eh.e_ident[0] != 0x7f || eh.e_ident[1] != 'E' ||
         eh.e_ident[2] != 'L' || eh.e_ident[3] != 'F' ||
-        eh.e_ident[4] != 2 || eh.machine != 0xb7 || eh.type != 2) {
+        eh.e_ident[4] != 2 || eh.e_ident[5] != 1 || eh.version != 1 ||
+        eh.ehsize != sizeof(eh) || (eh.entry & 3) || eh.machine != 0xb7 || eh.type != 2) {
         ux_puts("run: bad elf\n");
         goto fail;
     }
-    if (eh.phnum < 1 || eh.phnum > 8 || eh.phentsize != 56) {
+    if (eh.phnum < 1 || eh.phnum > 8 || eh.phentsize != sizeof(struct ux_phdr) ||
+        eh.phoff > 0xffffffffUL - eh.phnum * sizeof(struct ux_phdr)) {
         ux_puts("run: bad phdrs\n");
         goto fail;
     }
@@ -146,13 +154,12 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
     }
     for (i = 0; i < eh.phnum; i++) {
         struct ux_phdr *ph = &ux_phs[i];
-        u64 base, end, pglen, split;
+        u64 base, end, split;
         long prot = UX_PROT_READ;
-        const long rw = UX_PROT_READ | UX_PROT_WRITE;
 
         if (ph->type != 1)
             continue;
-        if (!ph->memsz)
+        if (!ph->memsz && !ph->filesz)
             continue;
         if (ph->vaddr < 0x40C00000UL || ph->vaddr >= 0x40E00000UL ||
             ph->memsz > 0x40E00000UL - ph->vaddr || ph->filesz > ph->memsz ||
@@ -160,7 +167,11 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
             goto fail;
         base = ph->vaddr & ~4095UL;
         end = (ph->vaddr + ph->memsz + 4095) & ~4095UL;
-        pglen = end - base;
+        if (base < UX_STACK_HINT + UX_STACK_LEN && end > UX_STACK_HINT)
+            goto fail;
+        for (u32 j = 0; j < loads; j++)
+            if (base < ranges[j].end && end > ranges[j].base)
+                goto fail;
         split = end;
         if (ph->flags & 1) {
             prot |= UX_PROT_EXEC;
@@ -171,6 +182,27 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         } else if (ph->flags & 2) {
             prot |= UX_PROT_WRITE;
         }
+        if ((prot & UX_PROT_EXEC) && eh.entry >= ph->vaddr &&
+            eh.entry < split && eh.entry - ph->vaddr < ph->filesz)
+            entry_ok = true;
+        ranges[loads++] = (struct load_range){ base, end, split, prot };
+    }
+    if (!entry_ok)
+        goto fail;
+
+    /* No mappings are created until the entire load plan is valid. */
+    u32 next = 0;
+    for (i = 0; i < eh.phnum; i++) {
+        const struct ux_phdr *ph = &ux_phs[i];
+
+        if (ph->type != 1 || !ph->memsz)
+            continue;
+        const struct load_range *r = &ranges[next++];
+        u64 base = r->base, end = r->end, split = r->split;
+        u64 pglen = end - base;
+        long prot = r->prot;
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
+
         if ((u64)ux_sys3(ES_NR_mmap, (long)base, (long)(split - base), rw) != base ||
             (split < end && (u64)ux_sys3(ES_NR_mmap, (long)split,
                                       (long)(end - split), rw) != split)) {
