@@ -32,6 +32,7 @@ static struct rt_pipe *pipe_ocb(u32 ocb, u32 *end)
 static void srv_pipe(void *arg)
 {
     struct rt_fdreq req;
+    char rbuf[RT_FD_RDATA];
     struct rt_recvinfo ri;
     int chid;
     long r;
@@ -45,6 +46,8 @@ static void srv_pipe(void *arg)
         return;
     }
     for (;;) {
+        struct rt_pipe *pp;
+        u32 end = 0;
         u64 d;
 
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
@@ -52,51 +55,35 @@ static void srv_pipe(void *arg)
         if (ri.rcvid == 0)
             continue;
         d = rt_spin_lock(&pipe_lock);
+        pp = pipe_ocb(req.ocb, &end);
         switch (req.op) {
-        case RT_FDOP_POLL: {
-            u32 end = 0;
-            struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
-
-            r = (!pp || end != 0) ? -9 : (long)(pp->count != 0 ? 1 : 0);
+        case RT_FDOP_POLL:
+            r = (!pp || end != 0) ? -9 : (long)(pp->count != 0);
             break;
-        }
         case RT_FDOP_READ: {
-            u32 end, n = 0;
+            u32 n;
 
-            {
-                struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
-
-                if (!pp || end != 0) {
-                    r = -9;
-                    break;
-                }
-                if (pp->count == 0) {
-                    if (pp->writers == 0)
-                        r = 0;
-                    else
-                        r = -110;
-                    break;
-                }
-                n = req.a > pp->count ? pp->count : req.a;
-                if (n > RT_FD_RDATA)
-                    n = RT_FD_RDATA;
+            if (!pp || end != 0) {
+                r = -9;
+                break;
             }
-            {
-                struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
-                u32 i;
-
-                for (i = 0; i < n; i++) {
-                    req.data[i] = pp->ring[pp->r];
-                    pp->r = (pp->r + 1) % PIPE_RING;
-                }
-                pp->count -= n;
+            if (!pp->count) {
+                r = pp->writers ? -110 : 0;
+                break;
             }
+            n = req.a > pp->count ? pp->count : req.a;
+            if (n > sizeof(rbuf))
+                n = sizeof(rbuf);
+            for (u32 i = 0; i < n; i++) {
+                rbuf[i] = pp->ring[pp->r];
+                pp->r = (pp->r + 1) % PIPE_RING;
+            }
+            pp->count -= n;
             r = (long)n;
             break;
         }
         case RT_FDOP_WRITE: {
-            u32 end, n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
-            struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
+            u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
 
             if (!pp || end != 1) {
                 r = -9;
@@ -119,9 +106,6 @@ static void srv_pipe(void *arg)
             break;
         }
         case RT_FDOP_CLOSE: {
-            u32 end;
-            struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
-
             if (!pp)
                 r = -9;
             else {
@@ -131,14 +115,11 @@ static void srv_pipe(void *arg)
                     pp->readers = pp->readers ? pp->readers - 1 : 0;
                 if (!pp->readers && !pp->writers)
                     pp->used = 0;
+                r = 0;
             }
-            r = 0;
             break;
         }
         case RT_FDOP_DUP: {
-            u32 end;
-            struct rt_pipe *pp = pipe_ocb(req.ocb, &end);
-
             if (!pp)
                 r = -9;
             else {
@@ -155,7 +136,7 @@ static void srv_pipe(void *arg)
         }
         rt_spin_unlock(&pipe_lock, d);
         rt_msg_reply(chid, ri.rcvid,
-                     (req.op == RT_FDOP_READ && r > 0) ? req.data : NULL,
+                     (req.op == RT_FDOP_READ && r > 0) ? rbuf : NULL,
                      (req.op == RT_FDOP_READ && r > 0) ? (u32)r : 0, r);
     }
 }
