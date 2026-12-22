@@ -221,24 +221,16 @@ EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
 demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 	@rm -f rtos/ramfs.cpio    # force repack with the freshly built demos
 
-tools/ramfs/bin/jsontest: tools/ramfs-jsontest.c $(CJSONDIR)/libcjson.a
-	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(CJSONDIR)/cJSON-1.7.18 -o $@ $< $(CJSONDIR)/libcjson.a -lc
-tools/ramfs/bin/ztest: tools/ramfs-ztest.c $(ZLIBDIR)/libz.a
-	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -I$(ZLIBDIR)/zlib-1.3.1 -o $@ $< $(ZLIBDIR)/libz.a -lc
-tools/ramfs/bin/cyclictest: tools/ramfs-cyclictest.c
-	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
-tools/ramfs/bin/coreparse: tools/ramfs-coreparse.c
-	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
+tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
+tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
+tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a
+tools/ramfs/bin/ztest: private DEMO_INC := -I$(ZLIBDIR)/zlib-1.3.1
+tools/ramfs/bin/ztest: private DEMO_LIB := $(ZLIBDIR)/libz.a
+tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a
 
-# Plain musl demos: rebuild whenever the source is newer than the shipped
-# binary so an edited source never silently reuses a stale executable.
-$(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: tools/ramfs-%.c
+$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: tools/ramfs-%.c
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -o $@ $< -lc
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) $(DEMO_INC) -o $@ tools/ramfs-$(@F).c $(DEMO_LIB) -lc
 
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
