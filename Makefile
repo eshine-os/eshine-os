@@ -196,8 +196,8 @@ rtos.bin: rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest1.elf guest2.elf guest1.bin guest2.bin \
-	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio
+	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest2.elf guest2.bin \
+	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
 
 ESHINE_WORK ?= $(CURDIR)/.work
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\
