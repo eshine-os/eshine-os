@@ -55,7 +55,7 @@ Enter each command at the indicated prompt. Press Enter after switching consoles
 
 Boot also prints the greeting. Check the exit code immediately after **your** command.
 
-Press **Ctrl+]** to return to `hypervisor>`. Run `vmls` to see `[0] VM_RUNNING`. Press **Ctrl+A**, then **x** to exit QEMU.
+Press **Ctrl+]** to return to `hypervisor>`. Run `vmstat` to see `[0] VM_RUNNING`. Run `vmstat 0` for CPU bindings, budget and exit counters. Press **Ctrl+A**, then **x** to exit QEMU.
 
 ### 3. Check your setup
 
@@ -97,13 +97,13 @@ Repeat step 2 through **Ctrl+]** and leave VM0 running. The [initramfs builder](
 | `hypervisor>` | `vmconsole 2` | `~ #` |
 | `~ #` | `/bin/hello` | `musl: hello from /bin/hello` |
 
-Press **Ctrl+]**, then run `vmls`. Both `[0]` and `[2]` should show `VM_RUNNING`. Exit with **Ctrl+A**, then **x**.
+Press **Ctrl+]**, then run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNING`. Exit with **Ctrl+A**, then **x**.
 
 ## Revoke VM1 access and observe the fault
 
 ![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v2.gif)
 
-At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM1 triggers a Stage-2 fault. Check `vmls` for `[1] VM_DEAD` and `[0] VM_RUNNING`. See [24.dual.stage2_acl](tools/verify/gatesuite/gates/dual.py) for the fault address and syndrome checks.
+At EL2, `xvmacl 1 off` revokes VM1's shared mapping. The next `xvm` access in VM1 triggers a Stage-2 fault. Check `vmstat` for `[1] VM_DEAD` and `[0] VM_RUNNING`. See [24.dual.stage2_acl](tools/verify/gatesuite/gates/dual.py) for the fault address and syndrome checks.
 
 **Watchdog recovery.** [Gate 60](tools/verify/gatesuite/gates/fault_recover.py) arms VM1's watchdog, waits for EL2 to recreate VM1, then checks that both VM0 and VM1 report `VM_RUNNING`.
 

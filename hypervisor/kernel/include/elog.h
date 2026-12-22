@@ -5,7 +5,6 @@
 
 void elog_logdemo(void);
 void elog_loglevel_args(const char *args);
-void elog_logmods(void);
 void elog_logdump(void);
 unsigned int elog_mod_count(void);
 

@@ -121,7 +121,7 @@ def gate_dual_virtio_persist(ctx):
     s.expect("blk read: ESHINE-BLK-persist", 45.0, start=p)
 
 
-@gate("23.dual.fault_isolation", "vm1 fault -> VM_DEAD isolated, vmls/vmstat sane, host tick/echo alive",
+@gate("23.dual.fault_isolation", "vm1 fault -> VM_DEAD isolated, vmstat overview and detail, host tick/echo alive",
       fixture="dual", isolated=True)
 def gate_dual_fault_isolation(ctx):
     s = ctx.s
@@ -132,14 +132,14 @@ def gate_dual_fault_isolation(ctx):
     s.expect("vm1: faulted -> VM_DEAD", 30.0, start=p)
 
     p = ctx.mark()
-    s.send("vmls\n")
+    s.send("vmstat\n")
     s.expect("[0] VM_RUNNING", 30.0, start=p)
     s.expect("[1] VM_DEAD", 30.0, start=p)
     s.expect("hypervisor> ", 30.0, start=p)
 
     p = ctx.mark()
-    s.send("vmstat\n")
-    s.expect("[1] VM_DEAD", 30.0, start=p)
+    s.send("vmstat 1\n")
+    s.expect("vm1: state=VM_DEAD", 30.0, start=p)
 
     serial.token_echo(s, "ESHINEOK%d" % (os.getpid() + 1))
     serial.tick_pair(s, "post-guest tick")
@@ -191,7 +191,7 @@ def gate_dual_stage2_acl(ctx):
         "guest accessed safeshm after revocation")
     recipes.wake_host(s, timeout_s=25.0)
     p = ctx.mark()
-    s.send("vmls\n")
+    s.send("vmstat\n")
     s.expect("VM_DEAD", 30.0, start=p)
 
     p = ctx.mark()

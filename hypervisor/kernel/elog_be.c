@@ -101,6 +101,25 @@ void elog_logdemo(void)
     LOG_INF("ratelimit pass=%u suppressed=%u\n", pass, rl.suppressed);
 }
 
+static void logmod_cb(const char *name, unsigned int level, void *u)
+{
+    (void)u;
+    console_puts("  ");
+    console_puts(name);
+    console_puts(": ");
+    console_puts(eshine_log_level_str((eshine_log_level_t)level));
+    console_puts("\n");
+}
+
+static void show_log_levels(void)
+{
+    console_puts("log mods:\n");
+    log_list_modules(logmod_cb, NULL);
+    console_puts("  global: ");
+    console_puts(eshine_log_level_str(log_get_global_level()));
+    console_puts("\n");
+}
+
 void elog_loglevel_args(const char *args)
 {
     char w1[16], w2[16];
@@ -130,7 +149,7 @@ void elog_loglevel_args(const char *args)
         w2[j] = 0;
     }
     if (n1 == 0) {
-        console_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
+        show_log_levels();
         return;
     }
     if (n2 == 0) {
@@ -163,25 +182,6 @@ void elog_loglevel_args(const char *args)
         console_puts(eshine_log_level_str((eshine_log_level_t)lvl));
         console_puts("\n");
     }
-}
-
-static void logmod_cb(const char *name, unsigned int level, void *u)
-{
-    (void)u;
-    console_puts("  ");
-    console_puts(name);
-    console_puts(": ");
-    console_puts(eshine_log_level_str((eshine_log_level_t)level));
-    console_puts("\n");
-}
-
-void elog_logmods(void)
-{
-    console_puts("log mods:\n");
-    log_list_modules(logmod_cb, NULL);
-    console_puts("  global: ");
-    console_puts(eshine_log_level_str(log_get_global_level()));
-    console_puts("\n");
 }
 
 static void dump_char(char c)

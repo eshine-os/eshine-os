@@ -25,67 +25,79 @@
 
 static char linebuf[SHELL_BUF_MAX];
 
+enum command_group {
+    CMD_VM, CMD_CONFIG, CMD_INSPECT, CMD_RECOVERY, CMD_LOGS, CMD_SYSTEM,
+};
+
+static const char *const group_labels[] = {
+    [CMD_VM] = "  VM:      ",
+    [CMD_CONFIG] = "  Config:  ",
+    [CMD_INSPECT] = "  Inspect: ",
+    [CMD_RECOVERY] = "  Recovery:",
+    [CMD_LOGS] = "  Logs:    ",
+    [CMD_SYSTEM] = "  System:  ",
+};
+
 struct shell_command {
+    enum command_group group;
     const char *name;
     u8 min_args, max_args;
     const char *text;
 };
 
 static const struct shell_command command_help[] = {
-    { "vmls", 0, 0, "Usage: vmls\n  List VM slots and their current state.\n" },
-    { "vmcreate", 1, 1, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
-    { "vmrun", 1, 1, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
-    { "vmpause", 1, 1, "Usage: vmpause 1\n"
-      "  Pause running VM1 between slices with idle devices and no armed timers.\n"
-      "  Resume with vmrun 1.\n" },
-    { "vmreset", 1, 1, "Usage: vmreset 1\n"
-      "  Rebuild paused VM1 and start a new generation.\n" },
-    { "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
-        "  Attach to a running VM or select the host console.\n"
-        "  Ctrl-] returns to the hypervisor from a guest.\n"
-        "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
-        "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
-    { "vwdg", 1, 1, "Usage: vwdg <id>\n  Arm a one-second watchdog.\n" },
-    { "vwdgstat", 0, 0, "Usage: vwdgstat\n  Show watchdog deadlines.\n" },
-    { "rebootlog", 0, 0, "Usage: rebootlog\n  Show checked recovery records.\n" },
-    { "vmstat", 0, 0, "Usage: vmstat\n  Show VM states and scheduling counters.\n" },
-    { "vminfo", 1, 1, "Usage: vminfo <id>\n"
-      "  Show VM state, generation, active vCPU mask, reservation and CPU bindings.\n"
+    { CMD_VM, "vmstat", 0, 1, "Usage: vmstat [id]\n"
+      "  Without an ID, list VM slots, states and scheduling counters.\n"
+      "  With ID 0, 1 or 2, show state, generation, active vCPU mask,\n"
+      "  reservation and CPU bindings for that VM.\n"
       "  Show current frame budget, accounted and remaining cycles, and throttle flag.\n"
       "  The tick limit can throttle a VM even when cycles remain.\n"
       "  Traps and exits sum all vCPUs this generation. MMIO counts dispatch attempts.\n"
       "  Software DMA rejects count failed private RAM translations this generation.\n" },
-    { "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
-    { "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
+    { CMD_VM, "vmcreate", 1, 1, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
+    { CMD_VM, "vmrun", 1, 1, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
+    { CMD_VM, "vmpause", 1, 1, "Usage: vmpause 1\n"
+      "  Pause running VM1 between slices with idle devices and no armed timers.\n"
+      "  Resume with vmrun 1.\n" },
+    { CMD_VM, "vmreset", 1, 1, "Usage: vmreset 1\n"
+      "  Rebuild paused VM1 and start a new generation.\n" },
+    { CMD_VM, "vmkill", 1, 1, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
+    { CMD_VM, "vmconsole", 1, 1, "Usage: vmconsole <id|host>\n"
+        "  Attach to a running VM or select the host console.\n"
+        "  Ctrl-] returns to the hypervisor from a guest.\n"
+        "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
+        "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
+    { CMD_CONFIG, "xvmacl", 2, 2, "Usage: xvmacl <id> <on|off>\n"
         "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
-    { "vmnet", 1, 1, "Usage: vmnet <on|off>\n"
+    { CMD_CONFIG, "vmnet", 1, 1, "Usage: vmnet <on|off>\n"
         "  Configure the private VM0-VM2 Ethernet link before creating either VM.\n" },
-    { "vmrx", 0, 0, "Usage: vmrx\n  Show VM console receive counters.\n" },
-    { "vmtrail", 0, 2, "Usage: vmtrail [N] [cpu0-3]\n"
+    { CMD_INSPECT, "vmrx", 0, 0, "Usage: vmrx\n  Show console owner, UART RX queues and interrupt state.\n" },
+    { CMD_INSPECT, "vmtrail", 0, 2, "Usage: vmtrail [N] [cpu0-3]\n"
         "  Show the latest scheduler trace entries, optionally filtered by CPU.\n"
         "  N defaults to 512. Use 0 to show the full trace buffer.\n" },
-    { "vmdbg", 0, 0, "Usage: vmdbg\n  Show per-VM debug register state.\n" },
-    { "cntpstat", 0, 0, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
-    { "vgicstat", 0, 0, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
-    { "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
-    { "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
-    { "board", 0, 0, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
-    { "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
+    { CMD_INSPECT, "vmdbg", 0, 0, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n" },
+    { CMD_INSPECT, "cntpstat", 0, 0, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
+    { CMD_INSPECT, "vgicstat", 0, 0, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
+    { CMD_INSPECT, "vms2", 1, 1, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
+    { CMD_INSPECT, "el2mmu", 0, 0, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
+    { CMD_INSPECT, "gdump", 1, 2, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
         "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
-    { "vdev", 0, 4, "Usage: vdev [stat|test|con <vm> <port> <msg>]\n"
-        "  Inspect or test VirtIO RNG, Console, and vsock devices.\n" },
-    { "logmods", 0, 0, "Usage: logmods\n  List log modules and their levels.\n" },
-    { "loglevel", 1, 2, "Usage: loglevel [<module>] <level>\n"
+    { CMD_INSPECT, "vdev", 0, 4, "Usage: vdev [test|con <vm> <port> <msg>]\n"
+        "  Show VirtIO RNG, Console and vsock statistics.\n  Use test for self-tests or con to queue console input.\n" },
+    { CMD_RECOVERY, "vwdg", 0, 1, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n" },
+    { CMD_RECOVERY, "rebootlog", 0, 0, "Usage: rebootlog\n  Show checked recovery records.\n" },
+    { CMD_LOGS, "loglevel", 0, 2, "Usage: loglevel [[<module>] <level>]\n"
+        "  With no arguments, list module and global log levels.\n"
         "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n" },
-    { "logdump", 0, 0, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
-    { "logdemo", 0, 0, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
-    { "help", 0, 1, "Usage: help [command]\n"
+    { CMD_LOGS, "logdump", 0, 0, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
+    { CMD_LOGS, "logdemo", 0, 0, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
+    { CMD_SYSTEM, "help", 0, 1, "Usage: help [command]\n"
         "  List commands or show usage for a single command.\n" },
-    { "version", 0, 0, "Usage: version\n  Show build and platform information.\n" },
-    { "echo", 0, SHELL_BUF_MAX, "Usage: echo [text]\n  Print text back to the console.\n" },
-    { "state", 0, 0, "Usage: state\n  Demonstrate the VM lifecycle state machine.\n" },
-    { "tick", 0, 0, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
+    { CMD_SYSTEM, "version", 0, 0, "Usage: version\n  Show build and platform information.\n" },
+    { CMD_SYSTEM, "board", 0, 0, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
+    { CMD_SYSTEM, "echo", 0, SHELL_BUF_MAX, "Usage: echo [text]\n  Print text back to the console.\n" },
+    { CMD_SYSTEM, "tick", 0, 0, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
 };
 
 static const struct shell_command *find_command(const char *name)
@@ -100,13 +112,18 @@ static const struct shell_command *find_command(const char *name)
 static void cmd_help(const char *args)
 {
     if (!*args) {
-        console_puts(
-            "Hypervisor commands\n"
-            "  VM:      vmls  vmcreate  vmrun  vmconsole  vmstat  vmkill  xvmacl  vmnet  vminfo  vmpause  vmreset\n"
-            "  Inspect: vmrx  vmtrail  vmdbg  cntpstat  vgicstat  vms2  el2mmu  board  gdump  vdev\n"
-            "  Logs:    logmods  loglevel  logdump  logdemo\n"
-            "  System:  help  version  echo  state  tick\n"
-            "\n"
+        console_puts("Hypervisor commands");
+        for (u32 i = 0; i < sizeof(command_help) / sizeof(command_help[0]); i++) {
+            const struct shell_command *entry = &command_help[i];
+
+            if (!i || entry->group != command_help[i - 1].group) {
+                console_putc('\n');
+                console_puts(group_labels[entry->group]);
+            }
+            console_puts("  ");
+            console_puts(entry->name);
+        }
+        console_puts("\n\n"
             "  Details: help <command>  (e.g. help vmconsole)\n"
             "  Console: Ctrl-] returns here from a guest.\n");
         return;
@@ -162,11 +179,6 @@ static void cmd_echo(const char *args)
     console_putc('\n');
 }
 
-static void cmd_state(void)
-{
-    vm_state_demo();
-}
-
 static void cmd_tick(void)
 {
     console_puts("ticks: ");
@@ -185,13 +197,9 @@ static void cmd_vmstat(void)
     vm_list();
     console_puts("preempts: ");
     util_putdec((u32)sched_preempts);
-    console_puts("  ticks: ");
-    util_putdec((u32)timer_ticks());
-    console_puts(" (");
-    util_putdec((u32)timer_hz());
-    console_puts(" Hz, ");
-    util_putdec((u32)timer_now_ms());
-    console_puts(" ms)\nvm-preempts: vm0=");
+    console_puts("  ");
+    cmd_tick();
+    console_puts("vm-preempts: vm0=");
     util_putdec((u32)vm_preempts_of(0));
     console_puts(" vm1=");
     util_putdec((u32)vm_preempts_of(1));
@@ -358,12 +366,8 @@ static void dispatch(char *line)
         cmd_help(args);
     } else if (strncmp(line, "version", 64) == 0) {
         cmd_version();
-    } else if (strncmp(line, "state", 64) == 0) {
-        cmd_state();
     } else if (strncmp(line, "tick", 64) == 0) {
         cmd_tick();
-    } else if (strncmp(line, "vmls", 64) == 0) {
-        vm_list();
     } else if (strncmp(line, "vmrx", 64) == 0) {
         vm_rx_dump();
     } else if (strncmp(line, "vmtrail", 64) == 0) {
@@ -448,22 +452,26 @@ static void dispatch(char *line)
                 console_puts("usage: vmconsole <id|host>\n");
         }
     } else if (strncmp(line, "vwdg", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
+        if (!argc) {
+            vwdg_dump();
+        } else {
+            bool ok;
+            u32 id = parse_id(args, &ok);
 
-        console_puts(ok && vwdg_arm(id) ? "watchdog armed\n" : "watchdog denied\n");
-    } else if (strncmp(line, "vwdgstat", 64) == 0) {
-        vwdg_dump();
+            console_puts(ok && vwdg_arm(id) ? "watchdog armed\n" : "watchdog denied\n");
+        }
     } else if (strncmp(line, "rebootlog", 64) == 0) {
         reboot_record_dump();
     } else if (strncmp(line, "vmstat", 64) == 0) {
-        cmd_vmstat();
-    } else if (strncmp(line, "vminfo", 64) == 0) {
-        bool ok;
-        u32 id = parse_id(args, &ok);
+        if (!argc) {
+            cmd_vmstat();
+        } else {
+            bool ok;
+            u32 id = parse_id(args, &ok);
 
-        if (!ok || !vm_info_dump(id))
-            console_puts(cmd->text);
+            if (!ok || !vm_info_dump(id))
+                console_puts(cmd->text);
+        }
     } else if (strncmp(line, "xvmacl", 6) == 0 && line[6] == '\0') {
         const char *p = args;
         u32 id;
@@ -552,7 +560,7 @@ static void dispatch(char *line)
             console_puts("\n");
         }
     } else if (strncmp(line, "vdev", 64) == 0) {
-        if (!*args || strncmp(args, "stat", 64) == 0) {
+        if (!*args) {
             console_puts("vdev:\n");
             for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {
                 virtio_rng_dump(id);
@@ -603,8 +611,6 @@ static void dispatch(char *line)
         elog_logdemo();
     } else if (strncmp(line, "loglevel", 64) == 0) {
         elog_loglevel_args(args);
-    } else if (strncmp(line, "logmods", 64) == 0) {
-        elog_logmods();
     } else if (strncmp(line, "logdump", 64) == 0) {
         elog_logdump();
     } else if (strncmp(line, "vmkill", 64) == 0) {
@@ -623,7 +629,7 @@ void shell_run(void)
     u32 idx = 0;
     enum { TEXT, ESCAPE, CONTROL_SEQUENCE } input_state = TEXT;
 
-    console_puts("Commands: help (list)  vmls (VMs)  version (build)\n");
+    console_puts("Commands: help (list)  vmstat (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
         int ch;

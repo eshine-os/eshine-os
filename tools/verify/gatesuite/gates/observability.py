@@ -252,8 +252,8 @@ def gate_obs_psci_lifecycle(ctx):
     s.expect("psci: powering off", 120.0, start=p_off)
     s.expect("vm0: system off (psci)", 120.0, start=p_off)
     recipes.wake_host(s, timeout_s=25.0)
-    p_ls = _line(s, "vmls")
-    s.expect("VM_DEAD", 60.0, start=p_ls)
+    p_stat = _line(s, "vmstat")
+    s.expect("VM_DEAD", 60.0, start=p_stat)
 
 
 @gate("48.obs.vm0_teardown", "rtos exit -> VM_DEAD, revive vm0, stack overflow panic + vmkill 0",

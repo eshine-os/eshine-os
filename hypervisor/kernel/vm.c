@@ -392,26 +392,3 @@ void vm_rx_dump(void)
         console_puts("\n");
     }
 }
-
-void vm_state_demo(void)
-{
-    static struct eshine_vm demo;
-    static const enum vm_state path[] = {
-        VM_CREATED, VM_RUNNING, VM_PAUSED, VM_RUNNING, VM_TEARDOWN, VM_DEAD,
-    };
-    u32 i;
-
-    demo.state = VM_INIT;
-    console_puts("VM state machine (lifecycle first):\n");
-    console_puts("  VM_INIT -> VM_CREATED -> VM_RUNNING <-> VM_PAUSED\n");
-    console_puts("  VM_RUNNING/VM_PAUSED -> VM_TEARDOWN -> VM_DEAD\n");
-    console_puts("  any other transition: panic (default-deny)\n");
-
-    console_puts("demo walk:");
-    for (i = 0; i < sizeof(path) / sizeof(path[0]); i++) {
-        vm_transition(&demo, path[i]);
-        console_puts(" ");
-        console_puts(vm_state_name(demo.state));
-    }
-    console_puts("\n");
-}

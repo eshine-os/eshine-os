@@ -24,10 +24,10 @@ def _recover(ctx):
 def gate_vwdg_timeout_recover(ctx):
     _recover(ctx)
     p = ctx.mark()
-    ctx.s.send("vmls\n")
+    ctx.s.send("vmstat\n")
     for vmid in (0, 1):
         ctx.s.expect(f"[{vmid}] VM_RUNNING", 30.0, start=p)
-    ctx.s.send("vwdgstat\n")
+    ctx.s.send("vwdg\n")
     ctx.s.expect("vwdg vm1 disarmed", 30.0, start=p)
 
 

@@ -48,7 +48,7 @@ bash .agents/bin/run-bounded.sh --qemu make verify-fast
 | `hypervisor>` | `vmconsole 0` | `console -> vm`，随后出现 `rtos>` |
 | `rtos>` | `run /bin/hello` | `musl: hello from /bin/hello pid=2` 与 `run: exited code=0` |
 | `vmconsole` | `Ctrl-]` | `console -> host (escape)`，回到 `hypervisor>` |
-| `hypervisor>` | `vmls` | `[0] VM_RUNNING` |
+| `hypervisor>` | `vmstat` | `[0] VM_RUNNING` |
 
 退出 QEMU：`Ctrl-A` 然后 `x`。
 
@@ -183,18 +183,22 @@ void main(void)
 
 ## 5. 宿主 shell 与 VM 生命周期
 
-### 5.1 shell 主循环（`kernel/shell.c:621`）
+### 5.1 shell 主循环（`kernel/shell.c:627`）
 
 `shell_run()` 是 CPU0 的宿主主循环：
 
 - 有键输入时做行编辑；`Ctrl-]`（0x1d）退出 vmconsole，`Ctrl-^`（0x1e）前缀快捷切 VM；若当前有 `sched_console_owner`，字节转发给该 VM 的 vUART RX 队列并唤醒其 vCPU；
-- **没有输入时调用 `sched_pump()`**（`shell.c:713`）——宿主 vCPU 在 shell 空闲时被泵起。
+- **没有输入时调用 `sched_pump()`**（`shell.c:719`）——宿主 vCPU 在 shell 空闲时被泵起。
 
-`dispatch()`（`shell.c:316`）按命令分派：
+`dispatch()`（`shell.c`）按命令分派：
 
 - `vmcreate <id>` → `vm_create(id)`
 - `vmrun <id>` → `vm_start(id)`
-- `vmconsole <id|host>`、`vmls`、`vminfo`、`vmkill`、`vmreset`、`vmpause`、`xvmacl`、`vmtrail`、`vmstat`、`el2mmu` 等。
+- `vmstat` 查看所有槽位和调度统计，`vmstat <id>` 查看单个 VM 的核绑定、预算和退出计数。
+- `loglevel` 列出全局和模块日志级别，`loglevel [<module>] <level>` 设置级别。
+- `vwdg` 查看看门狗状态，`vwdg <id>` 启用或刷新一秒看门狗，`rebootlog` 查看恢复记录。
+- `vdev` 查看设备统计，`vdev test` 执行自检，`vdev con <vm> <port> <msg>` 注入控制台输入。
+- `vmconsole <id|host>`、`vmkill`、`vmreset`、`vmpause`、`xvmacl`、`vmtrail`、`el2mmu` 等。
 
 ### 5.2 固定几何（`kernel/vm_cfg.c`）
 
@@ -329,7 +333,7 @@ void main(void)
 
 ## 9. 最终运行：`run /bin/hello` 全链路
 
-宿主在 `hypervisor>` 输入 `vmconsole 0`（`shell.c:251`）：`sched_console_owner = &vm0.vcpu0`，打印 `console -> vm`；之后每个字符经 `shell.c:663-686` 的 `vuart_rx_push` 进入 VM0 RX 队列并清除 vCPU 的 `wait_state`。
+宿主在 `hypervisor>` 输入 `vmconsole 0`（`shell.c:259`）：`sched_console_owner = &vm0.vcpu0`，打印 `console -> vm`；之后每个字符经 `shell.c:673` 的 `vuart_rx_push` 进入 VM0 RX 队列并清除 vCPU 的 `wait_state`。
 
 VM0 内部链路：
 
@@ -349,7 +353,7 @@ VM0 内部链路：
    run: exited code=0
    ```
 8. **exit**：`sys_exit` 标 ZOMBIE、清地址空间、唤醒等待中的父 shell；`wait4` 返回状态 0，shell 打印 `run: exited code=0` 并重新给出 `rtos> `。
-9. 宿主按 **Ctrl-]**：`shell_run` 捕获 `0x1d` → `vuart_tx_flush`、清 `sched_console_owner` → 打印 `console -> host (escape)` 回 `hypervisor>`；`vmls` 仍显示 `[0] VM_RUNNING`。
+9. 宿主按 **Ctrl-]**：`shell_run` 捕获 `0x1d` → `vuart_tx_flush`、清 `sched_console_owner` → 打印 `console -> host (escape)` 回 `hypervisor>`；`vmstat` 仍显示 `[0] VM_RUNNING`。
 
 ---
 

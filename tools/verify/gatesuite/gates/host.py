@@ -21,14 +21,14 @@ def _line(s, text: str) -> int:
     return p
 
 
-@gate("01.host.boot", "banner, shell prompt, help overview, echo, tick, and vmls validation",
+@gate("01.host.boot", "banner, shell prompt, help overview, echo, tick, and vmstat validation",
       fixture="host", suites=("smoke", "green"))
 def gate_host_boot(ctx):
     s = ctx.s
     if artifacts.BANNER not in s.buf:
         raise AssertionError("banner missing: %r" % s.tail(400))
 
-    s.expect("Commands: help (list)  vmls (VMs)  version (build)\r\nhypervisor> ",
+    s.expect("Commands: help (list)  vmstat (VMs)  version (build)\r\nhypervisor> ",
              30.0)
 
     p = ctx.mark()
@@ -41,7 +41,7 @@ def gate_host_boot(ctx):
     assert len(overview) <= 10, "help overview exceeds ten lines"
     for heading in (b"VM:", b"Inspect:", b"Logs:", b"System:"):
         assert any(line.lstrip().startswith(heading) for line in overview), heading
-    for entry in (b"vms2", b"xvmacl", b"help <command>"):
+    for entry in (b"vms2", b"xvmacl", b"vmstat", b"vwdg", b"rebootlog", b"help <command>"):
         assert entry in s.buf[start:end], entry
 
     p = ctx.mark()
@@ -58,8 +58,8 @@ def gate_host_boot(ctx):
     serial.token_echo(s, "ESHINEOK%d" % os.getpid())
     serial.tick_pair(s, "host tick")
 
-    for typed in ("vmls", "  vmls\t", "\x7fvmls", "\u3000vmls\xa0",
-                  "\x1b[200~vmls\x1b[201~"):
+    for typed in ("vmstat", "  vmstat\t", "\x7fvmstat", "\u3000vmstat\xa0",
+                  "\x1b[200~vmstat\x1b[201~"):
         p = ctx.mark()
         s.send(typed + "\n")
         s.expect("hypervisor> ", 30.0, start=p)
@@ -68,12 +68,33 @@ def gate_host_boot(ctx):
         for slot in range(3):
             assert ("[%d] VM_INIT" % slot).encode() in out
 
-    for arg in ("0", "1", "5"):
+    for slot in range(3):
         p = ctx.mark()
-        s.send("vmls " + arg + "\n")
+        s.send("vmstat %d\n" % slot)
         s.expect("hypervisor> ", 30.0, start=p)
         out = s.buf[p:]
-        assert b"Usage: vmls" in out and b"VM table:" not in out
+        assert ("vm%d: state=VM_INIT generation=0x" % slot).encode() in out, out
+        assert b"budget_cycles=0x" in out and b"VM table:" not in out, out
+
+    for arg in ("3", "5", "-1", "0x", "1 2"):
+        p = ctx.mark()
+        s.send("vmstat " + arg + "\n")
+        s.expect("hypervisor> ", 30.0, start=p)
+        out = s.buf[p:]
+        assert b"Usage: vmstat [id]" in out, out
+        assert b"VM table:" not in out and b"generation=0x" not in out, out
+
+    for old in ("vmls", "vminfo", "state", "logmods", "vwdgstat"):
+        assert old.encode() not in s.buf[start:end]
+        p = ctx.mark()
+        s.send(old + "\n")
+        s.expect("unknown command: " + old + " (try help)", 30.0, start=p)
+        s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("vdev stat\n")
+    s.expect("Usage: vdev [test|con", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
 
 
 @gate("02.host.mmu", "4-core PSCI online + EL2 Stage-1 MMU W^X L3 split & UART Device+XN",
@@ -161,7 +182,7 @@ def gate_host_mmu(ctx):
     ctx.s.expect("hypervisor> ", 30.0, start=p_b)
 
 
-@gate("03.host.log", "host logdemo filter/ratelimit, loglevel, logmods registry, and logdump ring",
+@gate("03.host.log", "host logdemo filter/ratelimit, loglevel settings and registry, and logdump ring",
       fixture="host", isolated=True)
 def gate_host_log(ctx):
     s = ctx.s
@@ -185,7 +206,7 @@ def gate_host_log(ctx):
     if b"logdemo trc line 5" in output:
         raise AssertionError("logdemo: trc visible at DBG: %r" % output[-300:])
 
-    p3 = _line(s, "logmods")
+    p3 = _line(s, "loglevel")
     s.expect("elog: dbg", 60.0, start=p3)
     s.expect("boot: inf", 60.0, start=p3)
 

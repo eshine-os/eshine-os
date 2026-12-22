@@ -73,7 +73,7 @@ def gate_virtio_rng_console(ctx):
     # 4. Escape to host: verify port separation, RNG counters, vsock ACL stats, and push RX.
     recipes.escape_to_host(s)
     p_stat = ctx.mark()
-    s.send("vdev stat\n")
+    s.send("vdev\n")
     s.expect("vsock: acl_allow=", 30.0, start=p_stat)
     s.expect("hypervisor> ", 30.0, start=p_stat)
     stat_out = s.buf[p_stat:].replace(b"\r", b"").decode(errors="replace")
