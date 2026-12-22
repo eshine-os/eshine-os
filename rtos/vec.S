@@ -268,6 +268,7 @@ guest_irq:
     ldr     x7, =rt_el0_tramp
     add     x7, x7, x6, lsl #5
     add     x7, x7, #32
+#ifdef RT_TRACE_RETURN
     mrs     x9, tpidr_el1
     ldr     x10, =rt_el0_tramp
     add     x10, x10, x9, lsl #5
@@ -280,6 +281,7 @@ guest_irq:
     ldr     x11, [x2, #RT_KSTK_OFF]
     adr     x4, 13f
     b       .Lbk_viol
+#endif
 13:
 .Lrestore_el0:
     /*
@@ -335,6 +337,7 @@ guest_irq:
     mov     sp, x6
     msr     spsel, #1
 .Lregs:
+#ifdef RT_TRACE_RETURN
     mrs     x12, elr_el1
     mrs     x13, spsr_el1
     mrs     x14, tpidr_el1
@@ -350,6 +353,7 @@ guest_irq:
     str     x12, [x16, #8]
     str     x13, [x16, #16]
     str     x14, [x16, #24]
+#endif
     RT_POP_GPRS
     eret
 
@@ -465,6 +469,7 @@ rt_store_user_u32:
     add     x11, x10, #32
     msr     spsel, #1
     mov     sp, x11
+#ifdef RT_TRACE_RETURN
     mrs     x9, tpidr_el1
     ldr     x10, =rt_el0_tramp
     add     x10, x10, x9, lsl #5
@@ -477,6 +482,7 @@ rt_store_user_u32:
     ldr     x11, [x2, #RT_KSTK_OFF]
     adr     x4, 12f
     b       .Lbk_viol
+#endif
 12:
     msr     spsel, #0
 .endm
@@ -503,6 +509,7 @@ rt_store_user_u32:
     add     x1, x1, x0, lsl #5
     add     x1, x1, #32
     mrs     x9, tpidr_el1
+#ifdef RT_TRACE_RETURN
     ldr     x10, =rt_el0_tramp
     add     x10, x10, x9, lsl #5
     add     x10, x10, #32
@@ -514,6 +521,7 @@ rt_store_user_u32:
     ldr     x11, [x2, #RT_KSTK_OFF]
     adr     x4, 14f
     b       .Lbk_viol
+#endif
 14:
     ldr     x10, =rt_cur_arr
     ldr     x10, [x10, x9, lsl #3]

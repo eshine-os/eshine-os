@@ -417,8 +417,10 @@ void rt_wake_rx(void)
 
 u64 ghost_ring[16][4];
 u64 rt_x30_probe[3];
+#ifdef RT_TRACE_RETURN
 u64 rt_resume_ring[64][4];
 u32 rt_resume_ring_idx;
+#endif
 u32 ghost_ring_idx;
 static unsigned long ghost_lk;
 
