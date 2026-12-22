@@ -160,7 +160,7 @@ RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
           rtos/rt_uart.o rtos/rt_shell.o rtos/ux_elf.o rtos/ux_svc_gov.o \
           rtos/rt_main.o rtos/rt_fp.o \
           rtos/rt_sync.o rtos/rt_ipc.o rtos/rt_demo.o rtos/rt_timer.o \
-          rtos/rt_as.o rtos/rt_msg.o rtos/rt_fsrv.o rtos/ramfs.o \
+          rtos/rt_as.o rtos/rt_msg.o rtos/rt_fsrv.o rtos/rt_tty.o rtos/rt_ramfs.o rtos/ramfs.o \
           rtos/rt_sig.o rtos/rt_shm.o rtos/rt_mq.o rtos/rt_pipe.o rtos/rt_blk.o \
           rtos/rt_thr.o rtos/rt_rng.o rtos/rt_procfs.o rtos/rt_slog.o rtos/rt_part.o rtos/rt_crash.o rtos/rt_xvm.o \
           rtos/rt_log_be.o rtos/rt_ham.o rtos/rt_sock.o rtos/rt_udp.o common/elog_core_rt.o
