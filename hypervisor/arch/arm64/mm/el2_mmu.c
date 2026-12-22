@@ -51,8 +51,11 @@ _Static_assert(PLAT_GICR_RD_BASE >= EL2_BLK_ALIGN(PLAT_GICD_BASE) &&
                EL2_BLK_ALIGN(PLAT_GICD_BASE) + EL2_BLOCK_SIZE,
                "EL2 GIC redistributors must fit in the GIC 2MB device block");
 
+_Static_assert(PLAT_HOST_CPUS == 4U && PLAT_HOST_CPUS <= PLAT_GICR_FRAMES,
+               "CPU map must match four boot stacks and available GIC frames");
+
 static volatile u32 el2_mmu_built;
-static volatile u64 el2_mmu_cpu_on[4];
+static volatile u64 el2_mmu_cpu_on[PLAT_HOST_CPUS];
 
 static void el2_mmu_build_tables(void)
 {
@@ -69,13 +72,9 @@ static void el2_mmu_build_tables(void)
     u32 l3_used = 0;
 
     /* Device windows in the board's device L1 slot (2MB-aligned blocks). */
-    static const u64 dev_windows[] = {
-        PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE,
-    };
+    static const u64 dev_windows[] = { PLAT_EL2_DEV_WINDOWS };
     for (u32 i = 0; i < (u32)(sizeof(dev_windows) / sizeof(dev_windows[0])); i++) {
         u64 base = dev_windows[i];
-        if (base == 0UL)
-            continue;
         el2_l2_dev[EL2_L2_IDX(base)] =
             EL2_DESC_BLOCK(EL2_BLK_ALIGN(base), dev_attrs);
     }
@@ -142,7 +141,7 @@ void el2_mmu_init(void)
     __asm__ volatile("isb" ::: "memory");
 
     cpu = cpu_id();
-    if (cpu < 4U)
+    if (cpu < PLAT_HOST_CPUS)
         el2_mmu_cpu_on[cpu] = 1UL;
 }
 
@@ -195,7 +194,7 @@ void el2_mmu_dump(void)
     __asm__ volatile("mrs %0, mair_el2" : "=r"(mair));
     __asm__ volatile("mrs %0, ttbr0_el2" : "=r"(ttbr0));
 
-    for (u32 i = 0; i < 4U; i++) {
+    for (u32 i = 0; i < PLAT_HOST_CPUS; i++) {
         if (el2_mmu_cpu_on[i])
             cpus |= (1UL << i);
     }

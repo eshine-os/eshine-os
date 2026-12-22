@@ -11,23 +11,7 @@
 #define PLAT_CPU_AFF_SHIFT       0
 #define PLAT_GICR_FRAMES         4U
 
-/* Host physical RAM window (512 MiB: 0x40000000..0x5FFFFFFF) */
-#define PLAT_RAM_BASE            0x40000000UL
-#define PLAT_RAM_SIZE            0x20000000UL
-
-/* Keep guest backing ranges disjoint. */
-#define PLAT_VM0_RAM_PA          0x50000000UL
-#define PLAT_VM0_RAM_SIZE        0x01000000UL
-
-#define PLAT_VM1_RAM_PA          0x51000000UL
-#define PLAT_VM1_RAM_SIZE        0x01000000UL
-
-#define PLAT_VM2_RAM_PA          0x58000000UL
-#define PLAT_VM2_RAM_SIZE        0x08000000UL
-
-/* Cross-VM shared memory backing window (2 MiB between VM1 and VM2) */
-#define PLAT_XVM_SHM_PA          0x52000000UL
-#define PLAT_XVM_SHM_SIZE        0x00200000UL
+#define PLAT_EL2_DEV_WINDOWS PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE
 
 /* GICv3 distributor and redistributor MMIO frames */
 #define PLAT_GICD_BASE           0x08000000UL
