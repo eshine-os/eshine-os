@@ -42,7 +42,7 @@ void sys_kpath_norm(char *p);
 int sys_mmap_prot_ok(u64 prot);
 void sys_ptimer_exit_all(struct rt_proc *p);
 
-/* Syscall handlers registered by rt_syscall_init. */
+/* Syscall handlers in the read-only dispatch table. */
 long sys_accept(u64 *frame);
 long sys_bind(u64 *frame);
 long sys_brk(u64 *frame);

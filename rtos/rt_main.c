@@ -222,7 +222,7 @@ void guest_main(void)
 
     __asm__ volatile("msr tpidr_el1, %0" :: "r"(0UL));
     rt_mm0_init();
-    rt_syscall_init();
+    rt_task_pool_init();
     uart_pl011_init();
     rt_puts("eshine-rtos " ESHINE_VERSION_STR " @EL1 via stage-2 (vuart @trap)\n");
     rt_cur = idle;
