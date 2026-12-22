@@ -705,7 +705,7 @@ static rt_task_t *sched_target(long pid, struct rt_proc **pp)
             *pp = p;
         return rt_cur;
     }
-    p = rt_proc_lookup((int)pid);
+    p = (u64)pid <= RT_PROC_MAX ? rt_proc_lookup((int)pid) : NULL;
     if (p) {
         if (pp)
             *pp = p;
@@ -835,7 +835,7 @@ long sys_sched_getaffinity(u64 *frame)
     u32 mask;
 
     if (!t)
-        return -ES_EFAULT;
+        return -ES_ESRCH;
     mask = 1u << t->cpu;
     return sys_copy_to_user_checked((void *)FR(2), &mask, sizeof(mask))
            ? -ES_EFAULT : (long)sizeof(mask);
