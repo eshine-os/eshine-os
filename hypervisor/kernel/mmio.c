@@ -45,12 +45,13 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
             u32 sas = (u32)((iss >> 22) & 0x3UL);
             u32 size = 1u << sas;
             bool wnr = ((iss >> 6) & 1UL) != 0;
+            u64 wval = (wnr && srt != 31) ? v->gprs[srt] : 0UL;
 
             switch (d->dev) {
             case VM_DEV_VUART:
                 if (wnr)
                     vuart_mmio_write(&vm->vu, (u32)vm->vmid, ipa - d->ipa,
-                                     v->gprs[srt],
+                                     wval,
                                      own_vm == vm);
                 else if (srt != 31)
                     v->gprs[srt] = vuart_mmio_read(&vm->vu, ipa - d->ipa);
@@ -58,21 +59,21 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
             case VM_DEV_VIRTIO:
                 if (wnr)
                     virtio_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                      v->gprs[srt]);
+                                      wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_mmio_read(vm, (u32)vm->vmid,
                                                     ipa - d->ipa);
                 break;
             case VM_DEV_EXT:
                 if (wnr)
-                    virtio_ext_mmio(vm, ipa - d->ipa, true, srt == 31 ? 0 : v->gprs[srt]);
+                    virtio_ext_mmio(vm, ipa - d->ipa, true, wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_ext_mmio(vm, ipa - d->ipa, false, 0);
                 break;
             case VM_DEV_VIRTIO_NET:
                 if (wnr)
                     virtio_net_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          v->gprs[srt]);
+                                          wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_net_mmio_read(vm, (u32)vm->vmid,
                                                         ipa - d->ipa);
@@ -80,7 +81,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
             case VM_DEV_VIRTIO_RNG:
                 if (wnr)
                     virtio_rng_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          srt == 31 ? 0 : v->gprs[srt]);
+                                          wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_rng_mmio_read(vm, (u32)vm->vmid,
                                                         ipa - d->ipa);
@@ -88,7 +89,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
             case VM_DEV_VIRTIO_CON:
                 if (wnr)
                     virtio_con_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                          srt == 31 ? 0 : v->gprs[srt]);
+                                          wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_con_mmio_read(vm, (u32)vm->vmid,
                                                         ipa - d->ipa);
@@ -96,7 +97,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
             case VM_DEV_VIRTIO_VSOCK:
                 if (wnr)
                     virtio_vsock_mmio_write(vm, (u32)vm->vmid, ipa - d->ipa,
-                                            srt == 31 ? 0 : v->gprs[srt]);
+                                            wval);
                 else if (srt != 31)
                     v->gprs[srt] = virtio_vsock_mmio_read(vm, (u32)vm->vmid,
                                                           ipa - d->ipa);
@@ -107,7 +108,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                     u8 spi_prio;
 
                     vgic_dist_mmio_write(&vm->vgic, (u32)(ipa - d->ipa),
-                                         srt == 31 ? 0UL : v->gprs[srt], size);
+                                         wval, size);
                     while (vgic_spi_take_any(&vm->vgic, &spi_id, &spi_prio,
                                              &spi_target)) {
                         if (spi_target < vm_vcpu_count(vm->vmid)) {
@@ -137,7 +138,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                     if (wnr)
                         vgic_redist_mmio_write(&vm->vgic, frame,
                                                (u32)(roff & 0x1FFFFUL),
-                                               srt == 31 ? 0UL : v->gprs[srt],
+                                               wval,
                                                size);
                     else if (srt != 31)
                         v->gprs[srt] = vgic_redist_mmio_read(&vm->vgic,
