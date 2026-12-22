@@ -10,9 +10,10 @@
 #   --all     adopt when legacy inputs are given, otherwise fetch
 #   --check   verify the work root only (default)
 #   --with-yocto  also adopt/fetch poky and the yocto build tree
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
+. "$REPO/scripts/lib/fetch-artifact.sh"
 
 MODE=check
 WITH_YOCTO=0
@@ -66,22 +67,15 @@ while [ "$#" -gt 0 ]; do
 done
 
 sha_of() {  # sha_of <artifact-key>
-    python3 - "$REPO/tools/artifacts.json" "$1" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1]))[sys.argv[2]]["sha256"])
-PY
+    artifact_field "$1" sha256
 }
 
 url_of() {
-    python3 - "$REPO/tools/artifacts.json" "$1" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1]))[sys.argv[2]]["url"])
-PY
+    artifact_field "$1" url
 }
 
 check_sha() {  # check_sha <artifact-key> <file>
-    [ -f "$2" ] || { echo "missing artifact: $2" >&2; return 1; }
-    echo "$(sha_of "$1")  $2" | sha256sum -c -
+    artifact_verify_sha "$1" "$2"
 }
 
 cp_n() {  # cp_n <src> <dst>; no-clobber across coreutils versions
@@ -97,50 +91,7 @@ copy_tree() {  # copy_tree <src> <dst>; hardlink when possible, never clobber
 }
 
 download() {  # download <key> <dst>
-    if [ -f "$2" ]; then
-        if check_sha "$1" "$2" >/dev/null 2>&1; then
-            return 0
-        fi
-        echo "WARN: corrupted/incomplete cache removed: $2" >&2
-        rm -f "$2"
-    fi
-    local url part
-    url=$(url_of "$1")
-    part="$2.part"
-    mkdir -p "$(dirname "$2")"
-    rm -f "$part"
-    # Fetch on the host before starting the offline build container.
-    if curl -fL --retry 3 -o "$part" "$url" 2>/dev/null; then
-        mv -f "$part" "$2"
-        return 0
-    fi
-    rm -f "$part"
-    if wget -q -T 120 -O "$part" "$url"; then
-        mv -f "$part" "$2"
-        return 0
-    fi
-    rm -f "$part"
-    if [ -n "${ESHINE_PROXY:-}" ]; then
-        if curl -fL --retry 3 -x "$ESHINE_PROXY" -o "$part" "$url" 2>/dev/null; then
-            mv -f "$part" "$2"
-            return 0
-        fi
-        rm -f "$part"
-        case "$ESHINE_PROXY" in
-            http://*|https://*)
-                if wget -q -T 120 -e "https_proxy=$ESHINE_PROXY" \
-                     -e "http_proxy=$ESHINE_PROXY" -O "$part" "$url"; then
-                    mv -f "$part" "$2"
-                    return 0
-                fi
-                rm -f "$part"
-                ;;
-        esac
-    fi
-    echo "ERROR: cannot download $url (tried curl, wget${ESHINE_PROXY:+, ESHINE_PROXY})" >&2
-    echo "  the pinned container runs with --network none: no DNS by design" >&2
-    echo "  run 'make bootstrap' on the HOST, then retry" >&2
-    return 1
+    fetch_artifact "$1" "$2"
 }
 
 adopt() {

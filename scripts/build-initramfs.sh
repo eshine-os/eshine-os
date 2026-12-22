@@ -5,42 +5,17 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
+. "$REPO/scripts/lib/fetch-artifact.sh"
 VER=1.36.1
 DIR="$ESHINE_LINUX_DIR"
 SLOT=$((8 * 1024 * 1024))
-BB_URL="https://busybox.net/downloads/busybox-${VER}.tar.bz2"
-CURL=(curl -fL --retry 3)
-curl_head_ok() { curl -sI --max-time 8 "$1" 2>/dev/null | head -1 | grep -q " 200"; }
 
 mkdir -p "$DIR"
 cd "$DIR"
 if [ ! -d "busybox-${VER}" ]; then
-    if [ ! -f "busybox-${VER}.tar.bz2" ]; then
-        for cand in "$ESHINE_DOWNLOAD_DIR/busybox-${VER}.tar.bz2" \
-                    "$ESHINE_LINUX_DIR/busybox-${VER}.tar.bz2"; do
-            [ -f "$cand" ] || continue
-            cp --update=none "$cand" "busybox-${VER}.tar.bz2" 2>/dev/null || \
-                cp -n "$cand" "busybox-${VER}.tar.bz2"
-            break
-        done
-    fi
-    if [ ! -f "busybox-${VER}.tar.bz2" ]; then
-        if ! curl_head_ok "$BB_URL"; then
-            if [ -n "${ESHINE_PROXY:-}" ]; then
-                CURL+=(-x "$ESHINE_PROXY")
-            elif ! wget -q -T 20 --spider "$BB_URL"; then
-                echo "ERROR: 无法直连 $BB_URL(curl/wget 均不通;可设 ESHINE_PROXY)" >&2
-                exit 1
-            fi
-        fi
-        echo "== 下载 busybox ${VER} =="
-        if ! "${CURL[@]}" -o "busybox-${VER}.tar.bz2" "$BB_URL"; then
-            rm -f "busybox-${VER}.tar.bz2"
-            wget -q -T 120 -O "busybox-${VER}.tar.bz2" "$BB_URL"
-        fi
-    fi
-    BB_SHA=$(python3 -c "import json;print(json.load(open('$REPO/tools/artifacts.json'))['busybox']['sha256'])")
-    echo "$BB_SHA  busybox-${VER}.tar.bz2" | sha256sum -c -
+    fetch_artifact busybox "$DIR/busybox-${VER}.tar.bz2" \
+        "$ESHINE_DOWNLOAD_DIR/busybox-${VER}.tar.bz2" \
+        "$ESHINE_LINUX_DIR/busybox-${VER}.tar.bz2"
     echo "== 解压 =="
     tar xf "busybox-${VER}.tar.bz2"
 fi
@@ -90,13 +65,17 @@ for cmd in sh cat echo ls uname mount umount ps free sleep ifconfig ping; do
 done
 
 echo "== 打包 newc(定长 ${SLOT} 槽) =="
+INITRAMFS_TMP=$(mktemp -- "$DIR/initramfs.cpio.tmp.XXXXXX")
+trap 'rm -f -- "$INITRAMFS_TMP"' EXIT
 python3 "$REPO/tools/mkinitcpio.py" "$ROOT" --size "$SLOT" \
         --dev console:5:1 --dev null:1:3 --dev dev/null:1:3 \
-        --dev dev/mem:1:1 > "$DIR/initramfs.cpio"
+        --dev dev/mem:1:1 > "$INITRAMFS_TMP"
 
-size=$(stat -c%s "$DIR/initramfs.cpio")
+size=$(stat -c%s "$INITRAMFS_TMP")
 echo "== 产物: $DIR/initramfs.cpio ($size 字节;硬门 <= ${SLOT}) =="
 if [ "$size" -ne "$SLOT" ]; then
     echo "FAIL: 定长槽契约破坏(须恰好 ${SLOT})"
     exit 1
 fi
+mv -f -- "$INITRAMFS_TMP" "$DIR/initramfs.cpio"
+trap - EXIT

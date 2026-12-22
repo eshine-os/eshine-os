@@ -5,6 +5,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
+. "$REPO/scripts/lib/fetch-artifact.sh"
 WORK="$ESHINE_BUSYBOX_DIR"
 MUSL="$ESHINE_MUSL_DIR"
 CROSS=${CROSS:-aarch64-linux-gnu-}
@@ -32,33 +33,7 @@ LDFLAGS_WIN="-Wl,-z,noseparate-code -Wl,-Ttext-segment=0x40C00000"
 mkdir -p "$WORK"
 cd "$WORK"
 if [ ! -d "busybox-${VER}" ]; then
-    if [ ! -f "busybox-${VER}.tar.bz2" ]; then
-        found=""
-        for t in "${TARBALLS[@]}"; do
-            [ -f "$t" ] && found="$t" && break
-        done
-        if [ -z "$found" ]; then
-            echo "== 下载 busybox ${VER}(直连先试,失败时经 ESHINE_PROXY,回退 wget)=="
-            CURL="curl -fL --retry 3"
-            if ! curl -sI --max-time 8 "$BB_URL" 2>/dev/null | sed -n '1p' | \
-                grep " 200" >/dev/null; then
-                if [ -n "${ESHINE_PROXY:-}" ]; then
-                    CURL="$CURL -x $ESHINE_PROXY"
-                elif ! wget -q -T 20 --spider "$BB_URL"; then
-                    echo "ERROR: 无法直连 $BB_URL(curl/wget 均不通;可设 ESHINE_PROXY)" >&2
-                    exit 1
-                fi
-            fi
-            if ! $CURL -o "busybox-${VER}.tar.bz2" "$BB_URL"; then
-                rm -f "busybox-${VER}.tar.bz2"
-                wget -q -T 120 -O "busybox-${VER}.tar.bz2" "$BB_URL"
-            fi
-        else
-            cp "$found" "busybox-${VER}.tar.bz2"
-        fi
-    fi
-    BB_SHA=$(python3 -c "import json;print(json.load(open('$REPO/tools/artifacts.json'))['busybox']['sha256'])")
-    echo "$BB_SHA  busybox-${VER}.tar.bz2" | sha256sum -c -
+    fetch_artifact busybox "$WORK/busybox-${VER}.tar.bz2" "${TARBALLS[@]}"
     tar xf "busybox-${VER}.tar.bz2"
 fi
 cd "busybox-${VER}"

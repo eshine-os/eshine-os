@@ -1,33 +1,19 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
+. "$REPO/scripts/lib/fetch-artifact.sh"
 VER=6.6
 DIR="$ESHINE_LINUX_DIR"
 URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${VER}.tar.xz"
 
 mkdir -p "$DIR"
 cd "$DIR"
-if [ ! -f "linux-${VER}.tar.xz" ]; then
-    for cand in "$ESHINE_DOWNLOAD_DIR/linux-${VER}.tar.xz" \
-                "$ESHINE_LINUX_DIR/linux-${VER}.tar.xz"; do
-        [ -f "$cand" ] || continue
-        cp --update=none "$cand" "linux-${VER}.tar.xz" 2>/dev/null || \
-            cp -n "$cand" "linux-${VER}.tar.xz"
-        break
-    done
-fi
-if [ ! -f "linux-${VER}.tar.xz" ]; then
-    echo "== 下载 ${VER} =="
-    if ! curl -fL --retry 3 -o "linux-${VER}.tar.xz" "$URL"; then
-        rm -f "linux-${VER}.tar.xz"
-        wget -q -T 120 -O "linux-${VER}.tar.xz" "$URL"
-    fi
-fi
-LINUX_SHA=$(python3 -c "import json;print(json.load(open('$REPO/tools/artifacts.json'))['linux']['sha256'])")
-echo "$LINUX_SHA  linux-${VER}.tar.xz" | sha256sum -c -
+fetch_artifact linux "$DIR/linux-${VER}.tar.xz" \
+    "$ESHINE_DOWNLOAD_DIR/linux-${VER}.tar.xz" \
+    "$ESHINE_LINUX_DIR/linux-${VER}.tar.xz"
 if [ ! -d "linux-${VER}" ]; then
     echo "== 解压 =="
     tar xf "linux-${VER}.tar.xz"
