@@ -110,7 +110,7 @@ void rt_thr_group_kill(struct rt_proc *p)
     if (!p)
         return;
     d = rt_spin_lock(&thread_publish_lock);
-    p->state = RT_PROC_EXITING;
+    __atomic_store_n(&p->state, RT_PROC_EXITING, __ATOMIC_RELEASE);
     rt_spin_unlock(&thread_publish_lock, d);
 
     d = rt_daif_save();

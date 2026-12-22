@@ -66,6 +66,7 @@ static void as_copy(void *dst, const void *src, u64 n)
 
 static struct rt_proc procs[RT_PROC_MAX];
 static u32 asid_bitmap;
+static unsigned long proc_slot_lock;
 static u64 l0_pool[RT_PROC_MAX][512] __attribute__((aligned(4096)));
 static u64 l1_pool[RT_PROC_MAX][512] __attribute__((aligned(4096)));
 static u64 l2_pool[AS_L2_SLOTS][512] __attribute__((aligned(4096)));
@@ -95,8 +96,11 @@ static u32 as_alloc_asid(void)
 /* Recycle the ASID after flushing stale translations on exit. */
 static void as_free_asid(u32 asid)
 {
+    u64 d = rt_spin_lock(&proc_slot_lock);
+
     if (asid && asid < 16)
         asid_bitmap &= ~(1u << asid);
+    rt_spin_unlock(&proc_slot_lock, d);
 }
 
 static u64 *as_l2_alloc(int pid)
@@ -263,13 +267,23 @@ u64 rt_as_page_alloc(void)
     return as_pool_alloc();
 }
 
+/* CREATE also describes an unused slot. Only RUN publishes a live leader. */
+void rt_proc_publish(struct rt_proc *p)
+{
+    __atomic_store_n(&p->state, RT_PROC_RUN, __ATOMIC_RELEASE);
+}
+
+static u32 proc_state(const struct rt_proc *p)
+{
+    return __atomic_load_n(&p->state, __ATOMIC_ACQUIRE);
+}
+
 u32 rt_proc_count(void)
 {
     u32 i, n = 0;
 
     for (i = 0; i < RT_PROC_MAX; i++)
-        if (procs[i].used && procs[i].state != RT_PROC_ZOMBIE &&
-            procs[i].state != RT_PROC_EXITING)
+        if (proc_state(&procs[i]) == RT_PROC_RUN)
             n++;
     return n;
 }
@@ -348,22 +362,30 @@ int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
 {
     u32 slot;
     struct rt_proc *p;
+    u32 asid;
+    u64 d = rt_spin_lock(&proc_slot_lock);
 
     for (slot = 0; slot < RT_PROC_MAX; slot++)
         if (!procs[slot].used)
             break;
-    if (slot == RT_PROC_MAX)
-        return -1;
-    p = &procs[slot];
-    as_zero(p, sizeof(*p));
-    p->used = 1;
-    p->state = RT_PROC_CREATE;
-    p->pid = (int)slot + 1;
-    p->asid = as_alloc_asid();
-    if (!p->asid) {
-        p->used = 0;
+    if (slot == RT_PROC_MAX) {
+        rt_spin_unlock(&proc_slot_lock, d);
         return -1;
     }
+    p = &procs[slot];
+    p->used = 1;
+    asid = as_alloc_asid();
+    if (!asid)
+        p->used = 0;
+    rt_spin_unlock(&proc_slot_lock, d);
+    if (!asid)
+        return -1;
+
+    /* Keep the reservation and unpublished state intact while initializing. */
+    u64 offset = __builtin_offsetof(struct rt_proc, pid);
+    as_zero((u8 *)p + offset, sizeof(*p) - offset);
+    p->pid = (int)slot + 1;
+    p->asid = asid;
     p->l0 = l0_pool[slot];
     p->l1 = l1_pool[slot];
     p->caps = 0;
@@ -503,7 +525,6 @@ void rt_proc_boot_shell(rt_task_t *shell)
     if (rt_proc_create(shell, &p) < 0)
         rt_panic("proc: no slot for shell", 0);
     p->caps = CAP_ALL;
-    p->state = RT_PROC_RUN;
     rt_as_declare(p, (u64)__user_start & ~(AS_PAGE - 1), end);
     for (va = (u64)__user_start & ~(AS_PAGE - 1); va < end; va += AS_PAGE)
         if (as_map_page(p, va, va, as_page_perms(as_user_prot(va))) < 0)
@@ -511,6 +532,7 @@ void rt_proc_boot_shell(rt_task_t *shell)
     shell->proc = p;
     shell->ttbr = rt_proc_ttbr(p);
     shell->tid = (u64)p->pid;
+    rt_proc_publish(p);
 }
 
 /* Copy private pages eagerly at fork. */
@@ -919,7 +941,7 @@ struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code)
     u32 i;
 
     for (i = 0; i < RT_PROC_MAX; i++) {
-        if (procs[i].used && procs[i].state == RT_PROC_ZOMBIE &&
+        if (proc_state(&procs[i]) == RT_PROC_ZOMBIE &&
             procs[i].pid == pid) {
             *exit_code = procs[i].exit_code;
             return &procs[i];
@@ -930,7 +952,11 @@ struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code)
 
 void rt_proc_reap(struct rt_proc *p)
 {
+    u64 d = rt_spin_lock(&proc_slot_lock);
+
+    __atomic_store_n(&p->state, RT_PROC_CREATE, __ATOMIC_RELEASE);
     p->used = 0;
+    rt_spin_unlock(&proc_slot_lock, d);
 }
 
 u32 rt_proc_child_count(struct rt_proc *p)
@@ -940,32 +966,29 @@ u32 rt_proc_child_count(struct rt_proc *p)
     if (!p)
         return 0;
     for (i = 0; i < RT_PROC_MAX; i++)
-        if (procs[i].used && procs[i].parent == p->pid)
+        if (proc_state(&procs[i]) != RT_PROC_CREATE && procs[i].parent == p->pid)
             n++;
     return n;
 }
 
 long rt_proc_child_alive(struct rt_proc *p, int pid)
 {
-    u32 i;
+    u32 state;
 
     (void)p;
-    for (i = 0; i < RT_PROC_MAX; i++)
-        if (procs[i].used && procs[i].pid == pid &&
-            procs[i].state != RT_PROC_ZOMBIE)
-            return 1;
-    return 0;
+    if (pid <= 0 || (u32)pid > RT_PROC_MAX)
+        return 0;
+    state = proc_state(&procs[pid - 1]);
+    return state == RT_PROC_RUN || state == RT_PROC_EXITING;
 }
 
 struct rt_proc *rt_proc_lookup(int pid)
 {
-    u32 i;
+    if (pid <= 0 || (u32)pid > RT_PROC_MAX)
+        return NULL;
+    struct rt_proc *p = &procs[pid - 1];
 
-    for (i = 0; i < RT_PROC_MAX; i++)
-        if (procs[i].used && procs[i].state != RT_PROC_ZOMBIE &&
-            procs[i].state != RT_PROC_EXITING && procs[i].pid == pid)
-            return &procs[i];
-    return NULL;
+    return proc_state(p) == RT_PROC_RUN ? p : NULL;
 }
 
 /*

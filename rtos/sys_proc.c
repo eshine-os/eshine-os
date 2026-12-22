@@ -89,7 +89,7 @@ long sys_exit(u64 *frame)
 
         d = rt_spin_lock(&proc_wait_lock);
 
-        p->state = RT_PROC_ZOMBIE;
+        __atomic_store_n(&p->state, RT_PROC_ZOMBIE, __ATOMIC_RELEASE);
         rt_task_wake_all(RT_PROC_BIT);
         rt_spin_unlock(&proc_wait_lock, d);
     }
@@ -191,7 +191,7 @@ long sys_fork(u64 *frame)
     ct->tid = (u64)cp->pid;
     cp->leader = ct;
     rt_crash_snapshot(ct, (const u64 *)ct->sp);
-    cp->state = RT_PROC_RUN;
+    rt_proc_publish(cp);
     rt_ready_push(ct);
     return (long)cp->pid;
 }

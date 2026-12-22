@@ -431,6 +431,7 @@ void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t);
 void rt_thr_group_kill(struct rt_proc *p);
 void rt_fp_trap_cur(void);
 struct rt_proc *rt_proc_of(rt_task_t *t);
+void rt_proc_publish(struct rt_proc *p);
 int  rt_proc_create(rt_task_t *leader, struct rt_proc **out);
 u64  rt_proc_ttbr(struct rt_proc *p);
 void rt_as_declare(struct rt_proc *p, u64 start, u64 end);
