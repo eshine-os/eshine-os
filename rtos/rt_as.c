@@ -24,7 +24,6 @@
 #define AS_PROT_READ    1u
 #define AS_PROT_WRITE   2u
 #define AS_PROT_EXEC    4u
-#define AS_VMA_FILE     3u
 
 static void as_tlb_flush(void);
 static void as_sync_icache(u64 start, u64 end);
@@ -303,19 +302,7 @@ int rt_as_map_user(struct rt_proc *p, u64 va, u64 pa)
     return as_map_page(p, va, pa, as_page_perms(AS_PROT_READ | AS_PROT_WRITE));
 }
 
-int rt_as_declare_shm(struct rt_proc *p, u64 start, u64 end, u32 shm_id)
-{
-    if (p->nvma >= RT_AS_VMA_MAX || start >= end)
-        return -1;
-    p->vma[p->nvma].start = start;
-    p->vma[p->nvma].end = end;
-    p->vma[p->nvma].pool = 2;
-    p->vma[p->nvma].shm_id = shm_id;
-    p->nvma++;
-    return 0;
-}
-
-void rt_as_shm_clear(struct rt_proc *p, u64 start, u64 end)
+static void rt_as_shm_clear(struct rt_proc *p, u64 start, u64 end)
 {
     u32 bi = (u32)((start >> 21) & 511);
     u32 pi, pi_end = (u32)((end >> 12) & 511);
@@ -325,6 +312,56 @@ void rt_as_shm_clear(struct rt_proc *p, u64 start, u64 end)
     for (pi = (u32)((start >> 12) & 511); pi < pi_end; pi++)
         p->l2[UBLK_XSPACE][pi] = 0;
     as_tlb_flush();
+}
+
+long rt_as_attach_shm(struct rt_proc *p, u32 id, const u64 *pages, u32 count)
+{
+    u64 base = RT_XSPACE_BASE + (u64)(id - 1) * RT_XSPACE_SPAN;
+    u64 d = rt_spin_lock(&as_mmap_lock);
+    long result = -ES_ENOMEM;
+
+    for (u32 i = 0; i < p->nvma; i++) {
+        if (p->vma[i].kind == RT_VMA_SHM && p->vma[i].shm_id == id) {
+            result = -ES_EEXIST;
+            goto out;
+        }
+    }
+    if (p->nvma >= RT_AS_VMA_MAX)
+        goto out;
+    for (u32 i = 0; i < count; i++) {
+        if (rt_as_map_user(p, base + i * AS_PAGE, pages[i]) < 0) {
+            if (i)
+                rt_as_shm_clear(p, base, base + i * AS_PAGE);
+            goto out;
+        }
+    }
+    p->vma[p->nvma++] = (struct rt_vma){
+        .start = base, .end = base + count * AS_PAGE,
+        .kind = RT_VMA_SHM, .shm_id = id,
+    };
+    result = (long)base;
+out:
+    rt_spin_unlock(&as_mmap_lock, d);
+    return result;
+}
+
+int rt_as_detach_shm(struct rt_proc *p, u32 id)
+{
+    u64 d = rt_spin_lock(&as_mmap_lock);
+    int result = -ES_EINVAL;
+
+    for (u32 i = 0; i < p->nvma; i++) {
+        if (p->vma[i].kind != RT_VMA_SHM || p->vma[i].shm_id != id)
+            continue;
+        rt_as_shm_clear(p, p->vma[i].start, p->vma[i].end);
+        for (; i + 1 < p->nvma; i++)
+            p->vma[i] = p->vma[i + 1];
+        p->nvma--;
+        result = 0;
+        break;
+    }
+    rt_spin_unlock(&as_mmap_lock, d);
+    return result;
 }
 
 static void as_tlb_flush(void)
@@ -421,7 +458,7 @@ void rt_as_declare(struct rt_proc *p, u64 start, u64 end)
     if (p->nvma < RT_AS_VMA_MAX && start < end) {
         p->vma[p->nvma].start = start;
         p->vma[p->nvma].end = end;
-        p->vma[p->nvma].pool = 0;
+        p->vma[p->nvma].kind = RT_VMA_IMAGE;
         p->vma[p->nvma].shm_id = 0;
         p->vma[p->nvma].flags = 0;
         p->nvma++;
@@ -429,17 +466,17 @@ void rt_as_declare(struct rt_proc *p, u64 start, u64 end)
 }
 
 static int as_declare_vma(struct rt_proc *p, u64 start, u64 end,
-                          u32 pool, u32 flags)
+                          enum rt_vma_kind kind, u32 flags)
 {
     if (p->nvma >= RT_AS_VMA_MAX || start >= end)
         return -1;
     p->vma[p->nvma].start = start;
     p->vma[p->nvma].end = end;
-    p->vma[p->nvma].pool = pool;
+    p->vma[p->nvma].kind = kind;
     p->vma[p->nvma].shm_id = 0;
     p->vma[p->nvma].flags = flags;
     p->nvma++;
-    if ((pool == 1u || pool == AS_VMA_FILE) &&
+    if ((kind == RT_VMA_ANON || kind == RT_VMA_FILE) &&
         rt_mpart_charge(p, (u32)((end - start) / AS_PAGE)) < 0) {
         p->nvma--;
         return -1;
@@ -467,11 +504,11 @@ static int as_fault_page(struct rt_proc *p, const struct rt_vma *v,
         return -1;
     if (*pte & AS_DESC_VALID)
         return 0;
-    prot = v->pool ? (u32)(*pte >> AS_LAZY_SHIFT) : as_user_prot(va);
+    prot = v->kind != RT_VMA_IMAGE ? (u32)(*pte >> AS_LAZY_SHIFT) : as_user_prot(va);
     if (!prot || ((esr >> 26) == 0x20 && !(prot & AS_PROT_EXEC)) ||
         ((esr >> 26) == 0x24 && (esr & (1u << 6)) && !(prot & AS_PROT_WRITE)))
         return -1;
-    if (v->pool) {
+    if (v->kind != RT_VMA_IMAGE) {
         pg = as_pool_alloc();
         if (!pg)
             return -1;
@@ -493,7 +530,7 @@ int rt_pfault(u64 va, u64 esr)
     daif = rt_spin_lock(&as_mmap_lock);
     v = as_vma_find(p, va);
     va &= ~(AS_PAGE - 1);
-    if (v && v->pool == 2) {
+    if (v && v->kind == RT_VMA_SHM) {
         u32 shm_id = v->shm_id;
 
         rt_spin_unlock(&as_mmap_lock, daif);
@@ -551,14 +588,14 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
             child->uuid = (u64)child->pid << 32 | 0xA41;
     }
     for (i = 0; i < parent->nvma; i++) {
-        if (parent->vma[i].pool == 2) {
+        if (parent->vma[i].kind == RT_VMA_SHM) {
             /* Each inherited SHM VMA owns its reference immediately. */
             if (rt_shm_attach(child, parent->vma[i].shm_id, 0) < 0)
                 return -1;
             continue;
         }
         if (as_declare_vma(child, parent->vma[i].start,
-                           parent->vma[i].end, parent->vma[i].pool,
+                           parent->vma[i].end, parent->vma[i].kind,
                            parent->vma[i].flags) < 0)
             return -1;
     }
@@ -583,8 +620,8 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
                 continue;
             }
             v = as_vma_find(parent, sva);
-            if (v && (v->pool == AS_VMA_FILE ||
-                      (v->pool == 1u && (v->flags & ES_MAP_SHARED)))) {
+            if (v && (v->kind == RT_VMA_FILE ||
+                      (v->kind == RT_VMA_ANON && (v->flags & ES_MAP_SHARED)))) {
                 u64 pa = desc & AS_PAGE_ADDR;
 
                 if (as_pool_ref(pa) < 0)
@@ -625,7 +662,7 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
     daif = rt_spin_lock(&as_mmap_lock);
 
     for (i = 0; i < p->nvma; i++) {
-        if (p->vma[i].pool == 2)
+        if (p->vma[i].kind == RT_VMA_SHM)
             continue;
         if (p->vma[i].start == start && p->vma[i].end == end) {
             for (u64 va = start; va < end; va += AS_PAGE) {
@@ -643,7 +680,7 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
                     p->l2[UBLK_MMAP][pi] = 0;
                 }
             }
-            if (p->vma[i].pool == 1u || p->vma[i].pool == AS_VMA_FILE)
+            if (p->vma[i].kind == RT_VMA_ANON || p->vma[i].kind == RT_VMA_FILE)
                 rt_mpart_uncharge(p,
                     (u32)((p->vma[i].end - p->vma[i].start) / AS_PAGE));
             for (; i + 1 < p->nvma; i++)
@@ -738,7 +775,7 @@ long rt_as_mmap_flags(struct rt_proc *p, u64 hint, u64 len, u32 prot,
         goto out;
     end = va + len;
     pte = as_pte(p, va);
-    if (!pte || as_declare_vma(p, va, end, 1u, flags) < 0) {
+    if (!pte || as_declare_vma(p, va, end, RT_VMA_ANON, flags) < 0) {
         rc = -ES_ENOMEM;
         goto out;
     }
@@ -803,7 +840,7 @@ long rt_as_mmap_file_pages(struct rt_proc *p, u64 hint, u64 len, u32 prot,
         goto out;
     end = va + len;
     pte = as_pte(p, va);
-    if (!pte || as_declare_vma(p, va, end, AS_VMA_FILE, flags) < 0) {
+    if (!pte || as_declare_vma(p, va, end, RT_VMA_FILE, flags) < 0) {
         rc = -ES_ENOMEM;
         goto out;
     }
@@ -861,9 +898,9 @@ int rt_as_mprotect(struct rt_proc *p, u64 start, u64 len, u32 prot)
     end = start + ((len + AS_PAGE - 1) & ~(AS_PAGE - 1));
     daif = rt_spin_lock(&as_mmap_lock);
     v = as_vma_find(p, start);
-    if (!v || (v->pool != 1u && v->pool != AS_VMA_FILE) || end > v->end)
+    if (!v || (v->kind != RT_VMA_ANON && v->kind != RT_VMA_FILE) || end > v->end)
         goto out;
-    if (v->pool == AS_VMA_FILE && (prot & AS_PROT_WRITE)) {
+    if (v->kind == RT_VMA_FILE && (prot & AS_PROT_WRITE)) {
         rc = -ES_EACCES;
         goto out;
     }
@@ -990,11 +1027,13 @@ void rt_proc_exit(struct rt_proc *p, int code)
 
     p->exit_code = code;
     rt_mpart_exit_all(p);
-    rt_shm_exit(p);
     p->l1[AS_BLK_USER] = 0;
     p->l1[AS_BLK_MMAP] = 0;
     p->l1[AS_BLK_XSPACE] = 0;
     as_tlb_flush();
+    for (u32 i = 0; i < p->nvma; i++)
+        if (p->vma[i].kind == RT_VMA_SHM)
+            rt_shm_put(p->vma[i].shm_id);
     for (u32 slot = UBLK_USER; slot <= UBLK_MMAP; slot++) {
         if (!p->l2[slot])
             continue;

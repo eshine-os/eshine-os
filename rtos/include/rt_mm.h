@@ -43,9 +43,11 @@ struct rt_sigq_ent {
     u32 _pad;
 };
 
+enum rt_vma_kind { RT_VMA_IMAGE, RT_VMA_ANON, RT_VMA_SHM, RT_VMA_FILE };
+
 struct rt_vma {
     u64 start, end;
-    u32 pool;
+    enum rt_vma_kind kind;
     u32 shm_id;
     u32 flags;
     u32 _pad;
