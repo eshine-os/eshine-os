@@ -239,8 +239,7 @@ static void smccc_dispatch(struct vcpu *v)
     } else if (fn == 0xc4000003UL) {  /* CPU_ON */
         struct eshine_vm *tvm = vm_of_vcpu(v);
         u32 vi = (u32)(v->gprs[1] & 0xffUL);
-        struct vcpu *tv = (vi < ESHINE_MAX_VCPUS) ?
-                          &tvm->vcpus[vi] : NULL;
+        struct vcpu *tv = vm_vcpu_idx(tvm->vmid, vi);
 
         if (vi == 0UL || tv == NULL ||
             tvm->state != VM_RUNNING || tv->wait_state != 1UL) {

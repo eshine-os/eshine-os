@@ -15,14 +15,14 @@
 
 struct vcpu *vm_vcpu_idx(u32 id, u32 vidx)
 {
-    if (id >= ESHINE_MAX_VMS || vidx >= ESHINE_MAX_VCPUS)
-        return &vm_table[0].vcpus[0];
+    if (id >= ESHINE_MAX_VMS || vidx >= vm_vcpu_count(id))
+        return NULL;
     return &vm_table[id].vcpus[vidx];
 }
 
 struct vcpu *vm_vcpu(u32 id)
 {
-    return &vm_table[id].vcpus[0];
+    return vm_vcpu_idx(id, 0);
 }
 
 struct eshine_vm *vm_of_vcpu(struct vcpu *v)
