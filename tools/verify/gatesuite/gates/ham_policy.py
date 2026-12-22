@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Julian Chu
 """Manifest-driven supervision on VM0."""
 
+import sys
+
 from .. import recipes
 from ..registry import gate
 
@@ -16,9 +18,15 @@ def gate_ham_policy_tree(ctx):
         start = len(s.buf)
         s.send("hamprobe\n")
         s.expect("svc: governed", 60.0, start=start)
-    finally:
+    except Exception as exc:
         if fail_if in s.buf:
-            raise AssertionError("pm: stdio bind failed")
+            if hasattr(exc, "add_note"):
+                exc.add_note(fail_if.decode())
+            # Runner summaries use str(exc), which excludes exception notes.
+            print(fail_if.decode(), file=sys.stderr)
+        raise
+    if fail_if in s.buf:
+        raise AssertionError(fail_if.decode())
     output = bytes(s.buf[start:])
     for needle, count in (
         (b"ham: restricted child ok", 2),

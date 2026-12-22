@@ -44,3 +44,19 @@ class RetryTest(unittest.TestCase):
                                  (BLOCKED, 2, 0, 2))
                 self.assertEqual(self.run_gate(mode, [FloodError(), AssertionError(), None],
                                                2, 2), (FLAKY, 3, 3, 3))
+
+    def test_ham_first_error(self):
+        from gatesuite.gates import ham_policy
+        ctx = Mock()
+        ctx.s.buf = b"pm: stdio bind failed"
+        with patch.object(ham_policy.recipes, "vm0_ready") as ready:
+            error = FloodError("original")
+            ready.side_effect = error
+            with self.assertRaises(FloodError) as raised:
+                ham_policy.gate_ham_policy_tree(ctx)
+            self.assertIs(raised.exception, error)
+            if hasattr(error, "add_note"):
+                self.assertIn(ctx.s.buf.decode(), error.__notes__)
+            ready.side_effect = None
+            with self.assertRaisesRegex(AssertionError, "stdio bind failed"):
+                ham_policy.gate_ham_policy_tree(ctx)
