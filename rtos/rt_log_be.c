@@ -102,7 +102,7 @@ unsigned int rt_log_mod_count(void)
 
 void k_logdemo(u64 n)
 {
-    eshine_log_ratelimit_t rl = { 0, 0, 0 };
+    eshine_log_ratelimit_t rl = { 0 };
     unsigned int i, pass = 0;
     u64 rep;
 

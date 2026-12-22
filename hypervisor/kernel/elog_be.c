@@ -87,7 +87,7 @@ static int level_by_word(const char *s, unsigned int len)
 
 void elog_logdemo(void)
 {
-    eshine_log_ratelimit_t rl = { 0, 0, 0 };
+    eshine_log_ratelimit_t rl = { 0 };
     unsigned int i, pass = 0;
 
     LOG_ERR("logdemo err line %d\n", 1);
