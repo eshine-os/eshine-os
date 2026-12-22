@@ -150,6 +150,7 @@ static void srv_procfs(void *arg)
 
             if (!o)
                 break;
+            r = 0; /* A valid stream can be exhausted. */
             if (o->type == PF_T_MEM) {
                 u32 used = rt_as_pages_used();
                 u32 tot = 2048u;
@@ -215,6 +216,7 @@ static void srv_procfs(void *arg)
             rt_task_t *t;
             u32 next, i;
 
+            r = 0;
             t = pf_task_live(req.a, &next);
             if (!t)
                 break;

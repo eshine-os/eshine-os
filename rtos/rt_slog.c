@@ -254,6 +254,7 @@ static void srv_slog(void *arg)
 
             if (!o)
                 break;
+            r = 0;
             if (o->off >= slog_count)
                 break;
             s = &slog_ring[(slog_head + SLOG_RING - slog_count +
