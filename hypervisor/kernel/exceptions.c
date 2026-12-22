@@ -37,25 +37,34 @@ void el2_sync(void)
         __asm__ volatile("wfi");
 }
 
+/* Both paths charge the active vCPU, only guest IRQs can preempt here. */
+static bool handle_host_tick(bool guest)
+{
+    bool preempt = false;
+
+    timer_handler();
+    trail_add(guest ? 13 : 11, timer_ticks(), cur_vcpu ? 1 : 0);
+    if (cur_vcpu) {
+        if (cur_vcpu->slice_left)
+            cur_vcpu->slice_left--;
+        if (sched_frt_charge(cur_vcpu, true))
+            cur_vcpu->slice_left = 0;
+        if (guest && !cur_vcpu->slice_left) {
+            cur_vcpu->exit_reason = VCPU_PREEMPT;
+            preempt = true;
+        }
+    }
+    sched_vtimer_sweep();
+    gicv3_eoi_dir(GIC_PPI_HPTIMER);
+    return preempt;
+}
+
 void el2_irq_host(void)
 {
     u64 intid = gicv3_claim();
 
     if (intid == GIC_PPI_HPTIMER) {
-        timer_handler();
-        trail_add(11, timer_ticks(), cur_vcpu ? 1 : 0);
-        /*
-         * Charge time spent handling repeated hypercalls to the running
-         * guest.
-         */
-        if (cur_vcpu) {
-            if (cur_vcpu->slice_left > 0)
-                cur_vcpu->slice_left--;
-            if (sched_frt_charge(cur_vcpu, true))
-                cur_vcpu->slice_left = 0;
-        }
-        sched_vtimer_sweep();
-        gicv3_eoi_dir(intid);
+        handle_host_tick(false);
     } else if (intid == GIC_PPI_VTIMER) {
         trail_add(15, timer_ticks(), cur_vcpu ? 1 : 0);
         if (sched_vtimer_sweep()) {
@@ -100,18 +109,7 @@ u64 el2_irq_guest(void)
     vm_count_event(cur_vcpu, VM_TRAP_IRQ);
 
     if (intid == GIC_PPI_HPTIMER) {
-        timer_handler();
-        trail_add(13, timer_ticks(), cur_vcpu ? 1 : 0);
-        if (cur_vcpu->slice_left > 0)
-            cur_vcpu->slice_left--;
-        if (sched_frt_charge(cur_vcpu, true))
-            cur_vcpu->slice_left = 0;
-        if (cur_vcpu->slice_left == 0) {
-            cur_vcpu->exit_reason = VCPU_PREEMPT;
-            preempt = 1;
-        }
-        sched_vtimer_sweep();
-        gicv3_eoi_dir(intid);
+        preempt = handle_host_tick(true);
     } else if (intid == GIC_PPI_VTIMER) {
         {
             u32 slot = sched_vtimer_last[cpu_id()] >> 4;
