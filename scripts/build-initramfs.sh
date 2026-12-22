@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # Match the fixed initrd range in eshine-linux.dts.
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
 VER=1.36.1
 DIR="$ESHINE_LINUX_DIR"
 SLOT=$((8 * 1024 * 1024))
 BB_URL="https://busybox.net/downloads/busybox-${VER}.tar.bz2"
-CURL="curl -fL --retry 3"
+CURL=(curl -fL --retry 3)
 curl_head_ok() { curl -sI --max-time 8 "$1" 2>/dev/null | head -1 | grep -q " 200"; }
 
 mkdir -p "$DIR"
@@ -27,14 +27,14 @@ if [ ! -d "busybox-${VER}" ]; then
     if [ ! -f "busybox-${VER}.tar.bz2" ]; then
         if ! curl_head_ok "$BB_URL"; then
             if [ -n "${ESHINE_PROXY:-}" ]; then
-                CURL="$CURL -x $ESHINE_PROXY"
+                CURL+=(-x "$ESHINE_PROXY")
             elif ! wget -q -T 20 --spider "$BB_URL"; then
                 echo "ERROR: 无法直连 $BB_URL(curl/wget 均不通;可设 ESHINE_PROXY)" >&2
                 exit 1
             fi
         fi
         echo "== 下载 busybox ${VER} =="
-        if ! $CURL -o "busybox-${VER}.tar.bz2" "$BB_URL"; then
+        if ! "${CURL[@]}" -o "busybox-${VER}.tar.bz2" "$BB_URL"; then
             rm -f "busybox-${VER}.tar.bz2"
             wget -q -T 120 -O "busybox-${VER}.tar.bz2" "$BB_URL"
         fi
