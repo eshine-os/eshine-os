@@ -217,11 +217,8 @@ static u64 local_redistributor(u32 cpu)
     return gicr_for_cpu(cpu);
 }
 
-void gicv3_init(void)
+static void gicv3_cpu_init(u64 rd, bool secondary)
 {
-    u64 rd = local_redistributor(0);
-
-    wr32(GICD_BASE + GICD_CTLR, 0);
     gicr_wake(rd);
     ppi_configure(rd + GICR_SGI_OFFSET,
                   (1u << GIC_PPI_MI) | (1u << GIC_PPI_HPTIMER) |
@@ -237,7 +234,17 @@ void gicv3_init(void)
     __asm__ volatile("msr cntp_ctl_el0, xzr");
     __asm__ volatile("msr cntp_cval_el0, xzr");
     __asm__ volatile("msr cnthctl_el2, %0" :: "r"(1UL));
+    if (secondary)
+        __asm__ volatile("msr cptr_el2, xzr");
     __asm__ volatile("isb");
+}
+
+void gicv3_init(void)
+{
+    u64 rd = local_redistributor(0);
+
+    wr32(GICD_BASE + GICD_CTLR, 0);
+    gicv3_cpu_init(rd, false);
     wr32(GICD_BASE + GICD_CTLR, GICD_CTLR_EN_GRP1NS);
     vgic_enable();
 }
@@ -712,23 +719,6 @@ void gicv3_eoi_drop(u64 intid)
 
 void gicv3_secondary_init(u32 cpu)
 {
-    u64 rd = local_redistributor(cpu);
-
-    gicr_wake(rd);
-    ppi_configure(rd + GICR_SGI_OFFSET,
-                  (1u << GIC_PPI_MI) | (1u << GIC_PPI_VTIMER) |
-                  (1u << GIC_PPI_HPTIMER));
-    __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_EL2_HOST));
-    __asm__ volatile("msr icc_sre_el2, %0" :: "r"(3UL));
-    __asm__ volatile("isb");
-    __asm__ volatile("msr icc_pmr_el1, %0" :: "r"(0xFFUL));
-    __asm__ volatile("msr icc_ctlr_el1, %0" :: "r"(2UL));
-    __asm__ volatile("msr icc_igrpen1_el1, %0" :: "r"(1UL));
-    /* Keep physical counter readable (EL1PCTEN=1) but trap CNTP_*_EL0 (EL1PCEN=0). */
-    __asm__ volatile("msr cntp_ctl_el0, xzr");
-    __asm__ volatile("msr cntp_cval_el0, xzr");
-    __asm__ volatile("msr cnthctl_el2, %0" :: "r"(1UL));
-    __asm__ volatile("msr cptr_el2, xzr");
-    __asm__ volatile("isb");
+    gicv3_cpu_init(local_redistributor(cpu), true);
     vgic_enable();
 }
