@@ -100,6 +100,21 @@ static void log_format(void)
     CHECK(fmt_check(buf, 1, "abc") == 0 && buf[0] == '\0');
 }
 
+static void log_ratelimit(void)
+{
+    eshine_log_ratelimit_t rl = {0};
+
+    host_clock_us = 0;
+    CHECK(eshine_log_ratelimit(&rl, 1000, 2) == 1);
+    CHECK(eshine_log_ratelimit(&rl, 1000, 2) == 1);
+    CHECK(eshine_log_ratelimit(&rl, 1000, 2) == 0);
+    CHECK(rl.suppressed == 1);
+    host_clock_us = 999;
+    CHECK(eshine_log_ratelimit(&rl, 1000, 2) == 0);
+    host_clock_us = 1000;
+    CHECK(eshine_log_ratelimit(&rl, 1000, 2) == 1);
+}
+
 static void stage2(void)
 {
     CHECK(stage2_guest_range(0x7000, 4096, 0x8000UL));
@@ -166,6 +181,7 @@ int main(void)
     RUN(log_ring);
     RUN(log_filter);
     RUN(log_format);
+    RUN(log_ratelimit);
     RUN(stage2);
     RUN(frt);
     RUN(hrtimer);

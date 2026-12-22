@@ -262,8 +262,11 @@ static void fmt_mod(struct log_cursor *c, const char *name)
 }
 
 #define ES_RING_SIZE (32 * 1024)
+#define ES_RING_MASK (ES_RING_SIZE - 1u)
+_Static_assert((ES_RING_SIZE & ES_RING_MASK) == 0u,
+               "ES_RING_SIZE must be a power of two");
+
 static char         g_ring[ES_RING_SIZE];
-static unsigned int g_ring_head;
 static unsigned int g_ring_len;
 static unsigned int g_ring_total;
 
@@ -274,8 +277,7 @@ void eshine_log_ring_raw(const char *buf, unsigned int len)
     if (!buf || len == 0)
         return;
     for (i = 0; i < len; i++) {
-        g_ring[g_ring_head] = buf[i];
-        g_ring_head = (g_ring_head + 1) % ES_RING_SIZE;
+        g_ring[(g_ring_total + i) & ES_RING_MASK] = buf[i];
         if (g_ring_len < ES_RING_SIZE)
             g_ring_len++;
     }
@@ -292,36 +294,38 @@ __attribute__((weak)) void log_ring_store(const char *buf, unsigned int len,
 
 void log_dump_ring(void (*emit)(char))
 {
-    unsigned int start = (g_ring_len < ES_RING_SIZE) ? 0 : g_ring_head;
+    unsigned int start = (g_ring_total - g_ring_len) & ES_RING_MASK;
     unsigned int i;
 
     if (!emit)
         return;
     for (i = 0; i < g_ring_len; i++)
-        emit(g_ring[(start + i) % ES_RING_SIZE]);
+        emit(g_ring[(start + i) & ES_RING_MASK]);
 }
 
 __attribute__((weak)) void log_ring_lock(void) { }
 __attribute__((weak)) void log_ring_unlock(void) { }
 
+/*
+ * Callers must poll before unread output reaches UINT_MAX - ES_RING_SIZE
+ * bytes so modular distance stays unambiguous across 32-bit wraparound.
+ */
 unsigned int eshine_log_ring_delta(char *dst, unsigned int dstsz,
                                    unsigned int *cursor)
 {
     unsigned int total = g_ring_total;
-    unsigned int oldest = total - g_ring_len;
-    unsigned int avail, n, i;
+    unsigned int behind, avail, n, i;
 
     if (!dst || !dstsz || !cursor)
         return 0;
-    if (*cursor < oldest)
-        *cursor = oldest;
-    if (*cursor > total)
-        *cursor = total;
+    behind = total - *cursor;
+    if (behind > g_ring_len)
+        *cursor = total - g_ring_len;
     avail = total - *cursor;
     n = avail < dstsz ? avail : dstsz;
-    /* The byte count wraps at the same ring offset as the write head. */
+    /* The byte count wraps at the same ring offset as the write position. */
     for (i = 0; i < n; i++)
-        dst[i] = g_ring[(*cursor + i) % ES_RING_SIZE];
+        dst[i] = g_ring[(*cursor + i) & ES_RING_MASK];
     *cursor += n;
     return n;
 }
@@ -379,8 +383,10 @@ int eshine_log_ratelimit(eshine_log_ratelimit_t *rl,
     if (!rl)
         return 1;
     now = log_clock_us();
-    if (rl->window_start_us == 0)
+    if (!rl->initialized) {
         rl->window_start_us = now;
+        rl->initialized = 1;
+    }
     if (now - rl->window_start_us >= interval_us) {
         rl->window_start_us = now;
         rl->emitted = 0;

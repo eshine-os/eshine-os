@@ -96,6 +96,7 @@ typedef struct eshine_log_ratelimit {
     unsigned long long window_start_us;
     unsigned int      emitted;
     unsigned int      suppressed;
+    unsigned char     initialized;
 } eshine_log_ratelimit_t;
 
 int eshine_log_ratelimit(eshine_log_ratelimit_t *rl,
