@@ -272,7 +272,7 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         goto fail;
     }
     top &= ~15UL;
-    sp = top - 8 * (u64)(1 + (u32)argc + 2 + 20);
+    sp = (top - 8 * (u64)(1 + (u32)argc + 2 + 20)) & ~15UL;
     ux_write_block(sp, argc, argvp, randp, eh.entry, eh.phnum);
     if (probe >= 0) {
         probe_fd = probe;

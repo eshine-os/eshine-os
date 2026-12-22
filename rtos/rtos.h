@@ -440,6 +440,7 @@ int  rt_pfault(u64 va, u64 esr);
 void rt_proc_exit(struct rt_proc *p, int code);
 int  rt_proc_fork_as(struct rt_proc *parent,
                      struct rt_proc *child);
+bool rt_as_exec_valid(struct rt_proc *p, u64 entry, u64 sp);
 long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,
                          u64 a0, u64 a1, u64 a2, u64 a3);
 void rt_proc_boot_shell(rt_task_t *shell);

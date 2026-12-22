@@ -1055,6 +1055,39 @@ void rt_proc_exit(struct rt_proc *p, int code)
     p->asid = 0;
 }
 
+/* Inspect existing translations without allocating tables or faulting pages in. */
+static bool exec_page(struct rt_proc *p, u64 va, bool code)
+{
+    if (va < RT_RAM_BASE || va >= AS_MMAP_END)
+        return false;
+    u32 bi = (u32)((va - RT_RAM_BASE) / AS_BLOCK);
+    if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
+        return false;
+    u64 *table = p->l2[user_table(bi)];
+    if (!table)
+        return false;
+    u64 desc = table[(va >> 12) & 511];
+
+    if (!(desc & AS_DESC_VALID))
+        return (desc & AS_LAZY_MARK) &&
+               ((desc >> AS_LAZY_SHIFT) & (code ? AS_PROT_EXEC : AS_PROT_READ));
+    if (!(desc & AS_AP_BOTH))
+        return false;
+    return !code || (desc & (AS_UXN | AS_AP_RO)) == AS_AP_RO;
+}
+
+bool rt_as_exec_valid(struct rt_proc *p, u64 entry, u64 sp)
+{
+    if ((entry & 3) || !sp || (sp & 15))
+        return false;
+    u64 d = rt_spin_lock(&as_mmap_lock);
+    /* SP can point just past the mapping. Leaf code can use a read-only stack. */
+    bool valid = exec_page(p, entry, true) && exec_page(p, sp - 1, false);
+
+    rt_spin_unlock(&as_mmap_lock, d);
+    return valid;
+}
+
 long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,
                          u64 a0, u64 a1, u64 a2, u64 a3)
 {

@@ -202,6 +202,8 @@ long sys_exec_setup(u64 *frame)
 
     if (!p)
         return -ES_EPERM;
+    if (!rt_as_exec_valid(p, FR(0), FR(1)))
+        return -ES_EINVAL;
     /* Keep the current (possibly reduced) mask across frame replacement. */
     rt_fd_close_exec(p);
     p->brk = p->mmap_next;

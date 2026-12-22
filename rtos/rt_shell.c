@@ -525,7 +525,7 @@ static void cmd_exedemo(void)
     volatile u64 anchor = 0;
 
     ux_sys3(ES_NR_exec_setup, (u64)exe_phase2,
-         (u64)&anchor - 256, 0x2A);
+         ((u64)&anchor - 256) & ~15UL, 0x2A);
     ux_puts("exec: NOT REACHED\n");
 }
 
