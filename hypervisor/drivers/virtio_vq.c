@@ -82,13 +82,14 @@ bool virtq_chain_copy_from_guest(const struct eshine_vm *vm,
                                  const struct virtq_view *q, u16 head,
                                  u8 *dst, u32 max_len, u32 *out_len)
 {
-    u32 max_hops = hop_limit(q);
+    u32 max_hops;
     u32 total = 0;
     u16 idx = head;
 
     if (!vm || !q || !dst || !out_len || head >= q->size)
         return false;
 
+    max_hops = hop_limit(q);
     for (u32 hop = 0; hop < max_hops; hop++) {
         struct vq_desc d = q->desc[idx];
 
@@ -115,45 +116,21 @@ bool virtq_chain_copy_from_guest(const struct eshine_vm *vm,
     return false;
 }
 
+static void copy_chunk(u8 *dst, u32 len, void *ctx)
+{
+    const u8 **src = ctx;
+
+    memcpy(dst, *src, len);
+    *src += len;
+}
+
 bool virtq_chain_copy_to_guest(const struct eshine_vm *vm,
                                const struct virtq_view *q, u16 head,
                                const u8 *src, u32 len, u32 *written_out)
 {
-    u32 max_hops = hop_limit(q);
-    u32 written = 0;
-    u16 idx = head;
-
-    if (!vm || !q || !written_out || head >= q->size || (len > 0 && !src))
+    if (len && !src)
         return false;
-
-    for (u32 hop = 0; hop < max_hops; hop++) {
-        struct vq_desc d = q->desc[idx];
-        u32 chunk;
-
-        if (!(d.flags & VIRTQ_DESC_F_WRITE) ||
-            (d.flags & VIRTQ_DESC_F_INDIRECT))
-            return false;
-        if (d.len > 0) {
-            u8 *dst = (u8 *)vm_ipa_to_pa(vm, d.addr, d.len);
-            if (!dst)
-                return false;
-            chunk = len - written;
-            if (chunk > d.len)
-                chunk = d.len;
-            if (chunk > 0) {
-                memcpy(dst, src + written, chunk);
-                written += chunk;
-            }
-        }
-        if (!(d.flags & VIRTQ_DESC_F_NEXT)) {
-            *written_out = written;
-            return true;
-        }
-        if (d.next >= q->size)
-            return false;
-        idx = d.next;
-    }
-    return false;
+    return virtq_chain_fill_guest(vm, q, head, len, copy_chunk, &src, written_out);
 }
 
 bool virtq_chain_fill_guest(const struct eshine_vm *vm,
@@ -162,13 +139,14 @@ bool virtq_chain_fill_guest(const struct eshine_vm *vm,
                             void (*fill_fn)(u8 *dst, u32 len, void *ctx),
                             void *ctx, u32 *written_out)
 {
-    u32 max_hops = hop_limit(q);
+    u32 max_hops;
     u32 written = 0;
     u16 idx = head;
 
     if (!vm || !q || !fill_fn || !written_out || head >= q->size)
         return false;
 
+    max_hops = hop_limit(q);
     for (u32 hop = 0; hop < max_hops; hop++) {
         struct vq_desc d = q->desc[idx];
         u32 chunk;
