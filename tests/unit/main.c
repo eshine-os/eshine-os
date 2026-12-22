@@ -1,28 +1,33 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
+/*
+ * Host unit test driver. Note: this test binary links GPL-2.0-only kernel
+ * inline helpers (stage2_range.h, frt_acct.h, rt_hrtimer_heap.h, rt_cpio.h)
+ * and dual-licensed common/eshine_log_core.c.
+ */
 #include "utest.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+
 typedef uint64_t u64;
 typedef uint32_t u32;
 typedef uint8_t u8;
-#include "rtos/include/rt_timer.h"
+
+#include "common/eshine_log.h"
+#include "hypervisor/arch/arm64/mm/stage2_range.h"
+#include "hypervisor/kernel/include/frt_acct.h"
+#include "rtos/include/rt_cpio.h"
+#include "rtos/include/rt_hrtimer_heap.h"
 
 #define main rfc8439_block
 #include "tools/verify/chacha20_test.c"
 #undef main
 
-/* Single CPU, synthetic reboot page and deterministic clock. */
-#define __reboot_page 0x8000UL
-#define SCHED_MAJOR_FRAME_TICKS 10UL
-static u64 now, cpu_acct_start[1];
-static bool cpu_acct_active[1];
-static u64 timer_now_cycles(void) { return now; }
-static u64 timer_tick_cycles(void) { return 100; }
-static u64 frt_lock(u32 id) { return id; }
-static void frt_unlock(u32 id, u64 flags) { CHECK(id == flags); }
-#include "slices.inc"
+#define ES_RING_SIZE (32 * 1024)
+
+static unsigned long long host_clock_us;
+unsigned long long log_clock_us(void) { return host_clock_us; }
 
 static void log_ring(void)
 {
@@ -41,31 +46,27 @@ static void log_ring(void)
 
 static void stage2(void)
 {
-    CHECK(guest_range(0x7000, 4096));
-    CHECK(!guest_range(0x7000, 4097));
-    CHECK(!guest_range(0x8fff, 1));
-    CHECK(guest_range(0x9000, 1));
-    CHECK(guest_range((1ULL << 48) - 1, 1));
-    CHECK(!guest_range((1ULL << 48) - 1, 2));
-    CHECK(!guest_range(1, UINT64_MAX));
+    CHECK(stage2_guest_range(0x7000, 4096, 0x8000UL));
+    CHECK(!stage2_guest_range(0x7000, 4097, 0x8000UL));
+    CHECK(!stage2_guest_range(0x8fff, 1, 0x8000UL));
+    CHECK(stage2_guest_range(0x9000, 1, 0x8000UL));
+    CHECK(stage2_guest_range((1ULL << 48) - 1, 1, 0x8000UL));
+    CHECK(!stage2_guest_range((1ULL << 48) - 1, 2, 0x8000UL));
+    CHECK(!stage2_guest_range(1, UINT64_MAX, 0x8000UL));
 }
 
 static void frt(void)
 {
-    struct vm_frt *f = vm_frt;
-    f->budget_cycles = 200;
-    f->budget_ticks = 2;
-    cpu_acct_active[0] = true;
-    now = 100;
-    CHECK(!frt_account_cpu(0, 0, true, false));
-    now = 200;
-    CHECK(frt_account_cpu(0, 0, true, false));
-    now = 950;
-    CHECK(frt_account_cpu(0, 0, false, false) && f->throttled == 1);
-    now = 1020;
-    CHECK(!frt_account_cpu(0, 0, false, true));
-    CHECK(f->last_used_cycles == 1000 && f->used_cycles == 20);
-    CHECK(!f->throttled_frame && !cpu_acct_active[0]);
+    struct vm_frt f = {0};
+
+    f.budget_cycles = 200;
+    f.budget_ticks = 2;
+    CHECK(!frt_charge_locked(&f, 0, 100, 100, 1000, true));
+    CHECK(frt_charge_locked(&f, 100, 200, 100, 1000, true));
+    CHECK(frt_charge_locked(&f, 200, 950, 100, 1000, false) && f.throttled == 1);
+    CHECK(!frt_charge_locked(&f, 950, 1020, 100, 1000, false));
+    CHECK(f.last_used_cycles == 1000 && f.used_cycles == 20);
+    CHECK(!f.throttled_frame);
 }
 
 static void hrtimer(void)

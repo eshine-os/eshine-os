@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/frt_acct.h"
 #include "kernel/include/spinlock.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/sched.h"
@@ -18,18 +19,6 @@ _Static_assert(SCHED_QUANTUM_TICKS >= 1UL,
  *   VM2 (Linux): 90%    dedicated on pCPU1 + pCPU2
  */
 static const u32 vm_budget_pct[ESHINE_MAX_VMS] = { 50U, 40U, 90U };
-
-struct vm_frt {
-    unsigned long lock;
-    u64 budget_ticks;
-    u64 budget_cycles;
-    u64 used_ticks;
-    u64 used_cycles;
-    u64 last_used_cycles;
-    u64 throttled;
-    u64 frame_id;
-    bool throttled_frame;
-};
 
 static struct vm_frt vm_frt[ESHINE_MAX_VMS];
 static u64 cpu_acct_start[4];
@@ -51,20 +40,6 @@ static u64 frt_lock(u32 id)
 static void frt_unlock(u32 id, u64 flags)
 {
     el2_spin_release(&vm_frt[id].lock, flags, false);
-}
-
-static void frt_sync_frame_locked(struct vm_frt *f, u64 cur_frame)
-{
-    if (cur_frame == f->frame_id)
-        return;
-    if (cur_frame == f->frame_id + 1UL)
-        f->last_used_cycles = f->used_cycles;
-    else
-        f->last_used_cycles = 0UL;
-    f->frame_id = cur_frame;
-    f->used_ticks = 0UL;
-    f->used_cycles = 0UL;
-    f->throttled_frame = false;
 }
 
 void sched_frt_init(void)
@@ -173,8 +148,7 @@ void sched_frt_enter(u32 id)
 
 static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
 {
-    u64 tick_cyc, frame_cyc, flags, now, start, cur_frame, frame_start;
-    u64 delta = 0UL;
+    u64 tick_cyc, frame_cyc, flags, now, start;
     struct vm_frt *f;
     bool exhausted;
 
@@ -191,48 +165,7 @@ static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
     cpu_acct_start[cpu] = now;
     if (leaving)
         cpu_acct_active[cpu] = false;
-    if (!tick_cyc || !frame_cyc) {
-        frt_unlock(id, flags);
-        return false;
-    }
-    cur_frame = now / frame_cyc;
-    frame_start = cur_frame * frame_cyc;
-    if (start < frame_start) {
-        /* Attribute pre-boundary cycles to the departing adjacent frame. */
-        if (cur_frame == f->frame_id + 1UL) {
-            u64 prev_delta = frame_start - start;
-            u64 pt;
-
-            f->used_cycles += prev_delta;
-            pt = f->used_cycles / tick_cyc;
-            if (pt > f->used_ticks)
-                f->used_ticks = pt;
-        }
-        frt_sync_frame_locked(f, cur_frame);
-        delta = now - frame_start;
-    } else {
-        frt_sync_frame_locked(f, cur_frame);
-        if (now > start)
-            delta = now - start;
-    }
-    f->used_cycles += delta;
-    {
-        u64 cyc_ticks = f->used_cycles / tick_cyc;
-
-        if (is_tick && delta >= (tick_cyc >> 1)) {
-            u64 next_ticks = f->used_ticks + 1UL;
-
-            f->used_ticks = (cyc_ticks > next_ticks) ? cyc_ticks : next_ticks;
-        } else if (cyc_ticks > f->used_ticks) {
-            f->used_ticks = cyc_ticks;
-        }
-    }
-    exhausted = (f->used_ticks >= f->budget_ticks ||
-                 f->used_cycles >= f->budget_cycles);
-    if (exhausted && !f->throttled_frame) {
-        f->throttled_frame = true;
-        f->throttled++;
-    }
+    exhausted = frt_charge_locked(f, start, now, tick_cyc, frame_cyc, is_tick);
     frt_unlock(id, flags);
     return exhausted;
 }

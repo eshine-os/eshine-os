@@ -14,7 +14,14 @@ __attribute__((weak)) void log_emit_str(const char *s, unsigned int len)
         log_emit_char(s[i]);
 }
 __attribute__((weak)) void log_emit_panic_char(char c) { log_emit_char(c); }
-__attribute__((weak)) void log_halt(void) { for (;;) __asm__ volatile("wfi"); }
+__attribute__((weak)) void log_halt(void)
+{
+#if defined(__aarch64__)
+    for (;;) __asm__ volatile("wfi");
+#else
+    for (;;) {}
+#endif
+}
 
 eshine_log_module_t eshine_log_default_mod = {
     .name = "default", .level = ES_LOG_LEVEL_DEFAULT,

@@ -251,9 +251,9 @@ host-test host-cov: unit_dir = $(ESHINE_WORK)/$@
 host-cov: unit_flags = --coverage
 host-test host-cov:
 	@mkdir -p "$(unit_dir)"
-	@python3 tests/unit/slices.py > "$(unit_dir)/slices.inc"
-	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -I"$(unit_dir)" $(unit_flags) -c tests/unit/main.c -o "$(unit_dir)/unit.o"
-	@$(HOSTCC) $(unit_flags) "$(unit_dir)/unit.o" -o "$(unit_dir)/unit"
-	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda",:)
+	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c tests/unit/main.c -o "$(unit_dir)/unit.o"
+	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c common/eshine_log_core.c -o "$(unit_dir)/log.o"
+	@$(HOSTCC) $(unit_flags) "$(unit_dir)/unit.o" "$(unit_dir)/log.o" -o "$(unit_dir)/unit"
+	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda",:)
 	@"$(unit_dir)/unit"
-	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno",:)
+	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno",:)

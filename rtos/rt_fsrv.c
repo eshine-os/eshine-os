@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
+#include "include/rt_cpio.h"
 
 #define SRV_TICKS       100u
 #define CLOSE_TICKS     50u    /* narrower timeout for metadata requests */
@@ -178,27 +179,6 @@ static int core_path(const char *path)
         if (path[i] != prefix[i])
             return 0;
     return 1;
-}
-
-static u32 rf_hex8(const char *p)
-{
-    u32 v = 0, i;
-
-    for (i = 0; i < 8; i++) {
-        char c = p[i];
-        u32 d;
-
-        if (c >= '0' && c <= '9')
-            d = (u32)(c - '0');
-        else if (c >= 'A' && c <= 'F')
-            d = (u32)(c - 'A' + 10);
-        else if (c >= 'a' && c <= 'f')
-            d = (u32)(c - 'a' + 10);
-        else
-            return 0;
-        v = (v << 4) | d;
-    }
-    return v;
 }
 
 static u32 rf_align4(u32 x)

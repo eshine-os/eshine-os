@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/reboot_record.h"
 #include "arch/arm64/include/mm.h"
+#include "arch/arm64/mm/stage2_range.h"
 #include "platform/platform.h"
 
 #define DSC_TABLE(a)      (((u64)(a) & ~0xFFFULL) | 0x3UL)
@@ -19,10 +20,7 @@
 
 static bool guest_range(u64 pa, u64 size)
 {
-    u64 page = (u64)__reboot_page;
-
-    return pa < (1ULL << 48) && size <= (1ULL << 48) - pa &&
-           (pa >= page + PG_4K || pa + size <= page);
+    return stage2_guest_range(pa, size, (u64)__reboot_page);
 }
 
 /* Preflight the entire layout before changing an existing address space. */
