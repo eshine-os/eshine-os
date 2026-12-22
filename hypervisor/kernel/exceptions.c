@@ -59,81 +59,91 @@ static bool handle_host_tick(bool guest)
     return preempt;
 }
 
-void el2_irq_host(void)
+static void host_vtimer_irq(void)
+{
+    trail_add(15, timer_ticks(), cur_vcpu ? 1 : 0);
+    if (sched_vtimer_sweep()) {
+        trail_add(6, 1, 0);
+        vgic_wake_waiter();
+    } else if (vtimer_inflight()) {
+        trail_add(7, 0, 0);
+        gicv3_eoi_drop(GIC_PPI_VTIMER);
+        sched_vtimer_recall[cpu_id()] = 1UL;
+    } else {
+        trail_add(8, 0, 0);
+        /*
+         * A vCPU may still be entering WFI. Clearing CNTV_CTL here would
+         * make its timer wait look like an RX wait.
+         */
+        u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+        u64 flags = vm_slot_lock(slot);
+        struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
+        struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
+
+        gicv3_eoi_drop(GIC_PPI_VTIMER);
+        if (ovm && vgic_ppi_enabled(&ovm->vgic, GIC_PPI_VTIMER)) {
+            vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
+                vgic_ppi_prio(&ovm->vgic, GIC_PPI_VTIMER)));
+            trail_add(16, 1, 0);
+        }
+        vm_slot_unlock(slot, flags);
+    }
+}
+
+static void guest_vtimer_irq(void)
+{
+    u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+    u64 flags = vm_slot_lock(slot);
+    struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
+
+    gicv3_eoi_drop(GIC_PPI_VTIMER);
+    trail_add(14, timer_ticks(), cur_vcpu ? 1 : 0);
+    if (ov == cur_vcpu) {
+        vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic,
+                                         GIC_PPI_VTIMER));
+    } else if (ov) {
+        vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
+            vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER)));
+        trail_add(17, 1, 0);
+    }
+    vm_slot_unlock(slot, flags);
+}
+
+static u64 dispatch_irq(bool guest)
 {
     u64 intid = gicv3_claim();
 
-    if (intid == GIC_PPI_HPTIMER) {
-        handle_host_tick(false);
-    } else if (intid == GIC_PPI_VTIMER) {
-        trail_add(15, timer_ticks(), cur_vcpu ? 1 : 0);
-        if (sched_vtimer_sweep()) {
-            trail_add(6, 1, 0);
-            vgic_wake_waiter();
-        } else if (vtimer_inflight()) {
-            trail_add(7, 0, 0);
-            gicv3_eoi_drop(GIC_PPI_VTIMER);
-            sched_vtimer_recall[cpu_id()] = 1UL;
-        } else {
-            trail_add(8, 0, 0);
-            /*
-             * A vCPU may still be entering WFI. Clearing CNTV_CTL here would
-             * make its timer wait look like an RX wait.
-             */
-            u32 slot = sched_vtimer_last[cpu_id()] >> 4;
-            u64 flags = vm_slot_lock(slot);
-            struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
-            struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
-
-            gicv3_eoi_drop(GIC_PPI_VTIMER);
-            if (ovm && vgic_ppi_enabled(&ovm->vgic, GIC_PPI_VTIMER)) {
-                vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-                    vgic_ppi_prio(&ovm->vgic, GIC_PPI_VTIMER)));
-                trail_add(16, 1, 0);
-            }
-            vm_slot_unlock(slot, flags);
-        }
-    } else if (intid == GIC_PPI_MI) {
-        vgic_mi_disarm();
-        gicv3_eoi_dir(GIC_PPI_MI);
-    } else if (intid != IAR_SPURIOUS) {
-        gicv3_eoi_dir(intid);
+    if (guest)
+        vm_count_event(cur_vcpu, VM_TRAP_IRQ);
+    if (intid == GIC_PPI_HPTIMER)
+        return handle_host_tick(guest);
+    if (intid == GIC_PPI_VTIMER) {
+        if (guest)
+            guest_vtimer_irq();
+        else
+            host_vtimer_irq();
+        return 0;
     }
+    if (intid == GIC_PPI_MI) {
+        if (guest)
+            vgic_handle_mi(cur_vcpu);
+        else
+            vgic_mi_disarm();
+    }
+    if (intid != IAR_SPURIOUS)
+        gicv3_eoi_dir(intid);
+    return 0;
+}
+
+void el2_irq_host(void)
+{
+    (void)dispatch_irq(false);
 }
 
 u64 el2_irq_guest(void)
 {
-    u64 preempt = 0;
-    u64 intid = gicv3_claim();
+    u64 preempt = dispatch_irq(true);
 
-    vm_count_event(cur_vcpu, VM_TRAP_IRQ);
-
-    if (intid == GIC_PPI_HPTIMER) {
-        preempt = handle_host_tick(true);
-    } else if (intid == GIC_PPI_VTIMER) {
-        {
-            u32 slot = sched_vtimer_last[cpu_id()] >> 4;
-            u64 flags = vm_slot_lock(slot);
-            struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
-
-            gicv3_eoi_drop(GIC_PPI_VTIMER);
-            trail_add(14, timer_ticks(), cur_vcpu ? 1 : 0);
-            if (ov == cur_vcpu) {
-                vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic,
-                                                 GIC_PPI_VTIMER));
-            } else if (ov) {
-                vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-                    vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, GIC_PPI_VTIMER)));
-                trail_add(17, 1, 0);
-            }
-            vm_slot_unlock(slot, flags);
-        }
-    } else if (intid == GIC_PPI_MI) {
-        vgic_handle_mi(cur_vcpu);
-        gicv3_eoi_dir(GIC_PPI_MI);
-    } else if (intid != IAR_SPURIOUS) {
-        gicv3_eoi_dir(intid);
-    }
     if (vm_of_vcpu(cur_vcpu)->state != VM_RUNNING) {
         cur_vcpu->exit_reason = VCPU_PREEMPT;
         preempt = 1;
