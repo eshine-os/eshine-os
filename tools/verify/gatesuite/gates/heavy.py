@@ -8,11 +8,10 @@ import hashlib
 import json
 import os
 import re
-import socket
 import subprocess
-import time
 
 from ..registry import gate
+from ..session import QemuSession
 
 _BUILD_CACHE: dict[str, str] = {}
 
@@ -42,65 +41,29 @@ def _build(ctx) -> dict[str, str]:
 
 def _boot_product(ctx, argv: list[str], sock: str) -> None:
     """Boot a product QEMU/run.sh, drive it to a musl hello, then stop."""
-    if os.path.exists(sock):
-        os.unlink(sock)
-    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            start_new_session=True)
+    log = os.path.join(ctx.env.log_dir, "product-%d.log" % os.getpid())
+    session = QemuSession(argv, sock, log, name="product-boot")
     try:
-        deadline = time.time() + 90
-        while not os.path.exists(sock):
-            if time.time() > deadline:
-                raise AssertionError("product serial socket never appeared")
-            time.sleep(0.1)
-        sx = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sx.connect(sock)
-        sx.settimeout(1.0)
-        buf = b""
-
-        def read(needle: bytes, timeout_s: float) -> None:
-            nonlocal buf
-            deadline = time.time() + timeout_s
-            while needle not in buf:
-                if time.time() > deadline:
-                    raise AssertionError(
-                        "product boot: %r not found; tail=%r"
-                        % (needle, buf[-250:]))
-                try:
-                    chunk = sx.recv(4096)
-                    if chunk:
-                        buf += chunk
-                except socket.timeout:
-                    continue
-
-        try:
-            read(b"hypervisor> ", 30)
-            sx.sendall(b"vmcreate 0\n")
-            read(b"vm0: CREATED", 15)
-            sx.sendall(b"vmrun 0\n")
-            read(b"rtos: up", 30)
-            sx.sendall(b"vmconsole 0\n")
-            read(b"console -> vm", 10)
-            sx.sendall(b"\n")
-            read(b"rtos> ", 20)
-            sx.sendall(b"run /bin/hello\n")
-            read(b"musl: hello from /bin/hello", 60)
-            read(b"run: exited code=0", 15)
-        finally:
-            sx.close()
+        session.start(b"hypervisor> ", connect_timeout_s=90.0,
+                      banner_timeout_s=30.0, retries=1)
+        p = session.mark()
+        session.send("vmcreate 0\n")
+        session.expect("vm0: CREATED", 15.0, start=p)
+        p = session.mark()
+        session.send("vmrun 0\n")
+        session.expect("rtos: up", 30.0, start=p)
+        p = session.mark()
+        session.send("vmconsole 0\n")
+        session.expect("console -> vm", 10.0, start=p)
+        p = session.mark()
+        session.send("\n")
+        session.expect("rtos> ", 20.0, start=p)
+        p = session.mark()
+        session.send("run /bin/hello\n")
+        session.expect("musl: hello from /bin/hello", 60.0, start=p)
+        session.expect("run: exited code=0", 15.0, start=p)
     finally:
-        try:
-            os.killpg(os.getpgid(proc.pid), 15)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.wait(5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(proc.pid), 9)
-            except ProcessLookupError:
-                pass
-            proc.wait(5)
+        session.close()
 
 
 @gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + run.sh boots musl hello",

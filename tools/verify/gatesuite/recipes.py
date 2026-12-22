@@ -62,23 +62,23 @@ def wait_quiet(s, *, quiet_s: float = 0.25, timeout_s: float = 5.0,
     import socket
 
     anchor_b = anchor.encode() if isinstance(anchor, str) else anchor
-    deadline = time.time() + timeout_s
+    deadline = time.monotonic() + timeout_s
     last_len = len(s.buf)
-    quiet_since = time.time()
-    while time.time() < deadline:
+    quiet_since = time.monotonic()
+    while time.monotonic() < deadline:
         if anchor_b and anchor_b in s.buf:
             return
         try:
             s.recv(timeout=0.1)
         except socket.timeout:
-            if time.time() - quiet_since > quiet_s:
+            if time.monotonic() - quiet_since > quiet_s:
                 return
             continue
         except (ConnectionError, OSError):
             return
         if len(s.buf) != last_len:
             last_len = len(s.buf)
-            quiet_since = time.time()
+            quiet_since = time.monotonic()
 
 
 def vm0_ready(s, env: Env, *, attach: bool = True,
@@ -134,6 +134,35 @@ def vm2_ready(s, env: Env, *, timeout_s: float = 300.0) -> None:
               wake_retries=8, timeout_s=90.0)
 
 
+def _pump_until(s, payload: str | bytes, anchor: str | bytes, *,
+                timeout_s: float, start: int, max_tries: int | None = None,
+                check_flood: bool = False, err_msg: str) -> None:
+    deadline = time.monotonic() + timeout_s
+    last: Exception | None = None
+    tries = 0
+    while time.monotonic() < deadline:
+        if max_tries is not None and tries >= max_tries:
+            break
+        if check_flood and s.flooded(start):
+            raise FloodError("all-space flood at console attach: %r"
+                             % s.buf[start:][-500:])
+        s.send(payload)
+        tries += 1
+        try:
+            s.expect(anchor, min(1.5, max(0.2, deadline - time.monotonic())),
+                     start=start)
+            return
+        except TimeoutError as e:
+            last = e
+            if check_flood and s.flooded(start):
+                raise FloodError("all-space flood at console attach: %r"
+                                 % s.buf[start:][-500:])
+    if check_flood and s.flooded(start):
+        raise FloodError("all-space flood while waiting for %r: %r"
+                         % (anchor, s.buf[start:][-500:]))
+    raise TimeoutError(err_msg % s.buf[start:][-4000:].decode(errors="replace")) from last
+
+
 def attach_vm(s, vm_id: int, prompt: str | bytes, *,
               pre_sleep_s: float = 0.0, wake_retries: int = 8,
               timeout_s: float = 60.0) -> None:
@@ -147,34 +176,14 @@ def attach_vm(s, vm_id: int, prompt: str | bytes, *,
     if pre_sleep_s:
         time.sleep(pre_sleep_s)
     p = s.mark()
-    last: Exception | None = None
-    deadline = time.time() + timeout_s
     # A lost wake byte can consume the entire attach timeout. Bound each wait
     # as well as the total number of attempts.
     max_tries = max(1, wake_retries) * 5
-    for _ in range(max_tries):
-        if time.time() > deadline:
-            break
-        if s.flooded(p):
-            raise FloodError("all-space flood at console attach: %r"
-                             % s.buf[p:][-500:])
-        s.send("\n")
-        try:
-            s.expect(prompt, min(1.5, max(0.2, deadline - time.time())),
-                     start=p)
-            return
-        except TimeoutError as e:
-            last = e
-            if s.flooded(p):
-                raise FloodError("all-space flood at console attach: %r"
-                                 % s.buf[p:][-500:])
-    if s.flooded(p):
-        raise FloodError("all-space flood while waiting for %r: %r"
-                         % (prompt, s.buf[p:][-500:]))
-    raise TimeoutError(
-        "wake prompt %r never appeared after %d retries; output so far:\n%s"
-        % (prompt, max_tries,
-           s.buf[p:][-4000:].decode(errors="replace"))) from last
+    _pump_until(
+        s, "\n", prompt, timeout_s=timeout_s, start=p, max_tries=max_tries,
+        check_flood=True,
+        err_msg=("wake prompt %r never appeared after %d retries; "
+                 "output so far:\n%%s" % (prompt, max_tries)))
 
 
 def escape_pump(s, anchor: str | bytes = "console -> host", *,
@@ -184,18 +193,9 @@ def escape_pump(s, anchor: str | bytes = "console -> host", *,
     A dropped escape byte leaves the console attached to the guest.
     """
     p = s.mark()
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        s.send(b"\x1d")
-        try:
-            s.expect(anchor, min(1.5, max(0.2, deadline - time.time())),
-                     start=p)
-            return
-        except TimeoutError:
-            continue
-    raise TimeoutError(
-        "escape anchor %r never appeared; output so far:\n%s"
-        % (anchor, s.buf[p:][-2000:].decode(errors="replace")))
+    _pump_until(
+        s, b"\x1d", anchor, timeout_s=timeout_s, start=p,
+        err_msg="escape anchor %r never appeared; output so far:\n%%s" % (anchor,))
 
 
 def escape_to_host(s, *, timeout_s: float = 25.0) -> None:
@@ -211,18 +211,9 @@ def wake_host(s, *, timeout_s: float = 25.0) -> None:
     newlines to run the host shell's line loop and print `hypervisor> `.
     """
     p = s.mark()
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        s.send("\n")
-        try:
-            s.expect("hypervisor> ", min(1.5, max(0.2, deadline - time.time())),
-                     start=p)
-            return
-        except TimeoutError:
-            continue
-    raise TimeoutError(
-        "host prompt never appeared after guest death; output so far:\n%s"
-        % s.buf[p:][-2000:].decode(errors="replace"))
+    _pump_until(
+        s, "\n", "hypervisor> ", timeout_s=timeout_s, start=p,
+        err_msg="host prompt never appeared after guest death; output so far:\n%s")
 
 
 def hotkey(s, key: str, *, expect_vm: bool = True,

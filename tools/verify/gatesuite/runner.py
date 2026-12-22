@@ -95,6 +95,12 @@ def _prepare(session, fixture, env, name):
         raise FixtureError("fixture %s: %s" % (name, str(e)[:1500])) from e
 
 
+def _open_fixture_session(fixture, env: artifacts.Env, tag: str,
+                          attempt: int, name: str) -> tuple[QemuSession, str]:
+    sock, log = _session_paths(env, tag, attempt)
+    return QemuSession(fixture.qemu_args(env, sock), sock, log, name=name), log
+
+
 def _run_fresh(gate: Gate, env: artifacts.Env,
                opts: RunOptions) -> GateResult:
     fixture = fixtures.get(gate.fixture)
@@ -107,9 +113,8 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
     budget = _Attempts(opts)
     while True:
         attempt = budget.number
-        sock, log = _session_paths(env, "g-%s" % gate.id, attempt)
-        session = QemuSession(fixture.qemu_args(env, sock), sock, log,
-                              name="gate-%s" % gate.id)
+        session, log = _open_fixture_session(
+            fixture, env, "g-%s" % gate.id, attempt, "gate-%s" % gate.id)
         t0 = time.monotonic()
         try:
             _prepare(session, fixture, env, gate.fixture)
@@ -164,10 +169,10 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
     budget = _Attempts(opts)
     while True:
         attempt = budget.number
-        sock, log = _session_paths(env, "sc-%s-a%d" % (key, attempt), 1)
-        session = QemuSession(fixture.qemu_args(env, sock), sock, log,
-                              name="scenario-" + key)
+        session, log = _open_fixture_session(
+            fixture, env, "sc-%s-a%d" % (key, attempt), 1, "scenario-" + key)
         results: list[GateResult] = []
+        keep = False
         t0 = time.monotonic()
         try:
             _prepare(session, fixture, env, sc.fixture)
@@ -204,6 +209,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                         g.id, g.name, sc.fixture, SKIP, 0.0,
                         detail="blocked_by=%s" % f.gate_id, log_path=log,
                         scenario=key))
+            keep = opts.keep_on_fail
             return results
         except Exception as e:
             if opts.forensics:
@@ -219,7 +225,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                         log_path=log, scenario=key, attempts=attempt))
             return results
         finally:
-            session.close()
+            session.close(keep=keep)
     return [GateResult(g.id, g.name, sc.fixture, BLOCKED,
                        detail="fixture: %s" % str(last)[:1500],
                        scenario=key, attempts=attempt, log_path=log)
@@ -251,10 +257,9 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
         while True:
             attempt = budget.number
             if session is None:
-                sock, log = _session_paths(
-                    env, "b-%s-g-%s" % (key, gate.id), attempt)
-                session = QemuSession(fixture.qemu_args(env, sock), sock,
-                                      log, name="batch-" + key)
+                session, log = _open_fixture_session(
+                    fixture, env, "b-%s-g-%s" % (key, gate.id),
+                    attempt, "batch-" + key)
                 try:
                     _prepare(session, fixture, env, gate.fixture)
                 except (FixtureError, FloodError) as e:
@@ -283,10 +288,13 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                 if opts.forensics:
                     print("  batch %s gate %s attempt %d failed: %s"
                           % (key, gate.id, attempt, e))
+                if not budget.retry(e):
+                    session.close(keep=opts.keep_on_fail and
+                                  not isinstance(e, (FixtureError, FloodError)))
+                    session = None
+                    break
                 session.close()
                 session = None
-                if not budget.retry(e):
-                    break
         if last is not None:
             status = (BLOCKED if isinstance(last, (FixtureError, FloodError))
                       else FAIL)

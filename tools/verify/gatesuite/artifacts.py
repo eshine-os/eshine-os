@@ -4,60 +4,94 @@
 
 from __future__ import annotations
 
+from collections import ChainMap
+from collections.abc import Mapping
 import dataclasses
 import os
 import shutil
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
-WORK = os.environ.get("ESHINE_WORK", os.path.join(REPO, ".work"))
-RUN_DIR = os.environ.get("ESHINE_RUN_DIR", os.path.join(WORK, "run"))
-LOG_DIR = os.environ.get("ESHINE_LOG_DIR", os.path.join(WORK, "logs"))
-_local_qemu = os.path.join(WORK, "qemu-10.2.1", "bin", "qemu-system-aarch64")
-QEMU = os.environ.get("ESHINE_QEMU") or "qemu-system-aarch64"
-if (not os.environ.get("ESHINE_QEMU") and not shutil.which(QEMU)
-        and os.path.isfile(_local_qemu) and os.access(_local_qemu, os.X_OK)):
-    QEMU = _local_qemu
-GDB = os.environ.get("ESHINE_GDB", "gdb-multiarch")
-ELF = os.path.join(REPO, "eshine.elf")
-RTOS_BIN = os.path.join(REPO, "rtos.bin")
-GUEST2 = os.path.join(REPO, "guest2.bin")
-LINUX_DIR = os.environ.get("ESHINE_LINUX_DIR", os.path.join(WORK, "linux"))
-LINUX_IMG = os.environ.get(
-    "ESHINE_LINUX_IMAGE",
-    os.path.join(LINUX_DIR, "linux-6.6", "arch/arm64/boot/Image"))
-INITRAMFS = os.environ.get(
-    "ESHINE_INITRAMFS", os.path.join(LINUX_DIR, "initramfs.cpio"))
-BB = os.environ.get("ESHINE_BUSYBOX",
-                    os.path.join(REPO, "tools/ramfs/bin/busybox"))
-VERSION = open(os.path.join(REPO, "VERSION"), encoding="utf-8").read().strip()
-BANNER = ("eshine-os " + VERSION).encode()
 
 
 @dataclasses.dataclass(frozen=True)
 class Env:
-    repo: str = REPO
-    work: str = WORK
-    run_dir: str = RUN_DIR
-    log_dir: str = LOG_DIR
-    qemu: str = QEMU
-    gdb: str = GDB
-    elf: str = ELF
-    rtos_bin: str = RTOS_BIN
-    guest2: str = GUEST2
-    linux_img: str = LINUX_IMG
-    initramfs: str = INITRAMFS
-    busybox: str = BB
-    version: str = VERSION
-    banner: bytes = BANNER
+    repo: str
+    work: str
+    run_dir: str
+    log_dir: str
+    qemu: str
+    gdb: str
+    elf: str
+    rtos_bin: str
+    guest2: str
+    linux_img: str
+    initramfs: str
+    busybox: str
+    version: str
+    banner: bytes
 
     def ensure_dirs(self) -> None:
         os.makedirs(self.run_dir, exist_ok=True)
         os.makedirs(self.log_dir, exist_ok=True)
 
 
-def load_env() -> Env:
-    env = Env()
+def _build_env(environ: Mapping[str, str]) -> Env:
+    work = environ.get("ESHINE_WORK", os.path.join(REPO, ".work"))
+    run_dir = environ.get("ESHINE_RUN_DIR", os.path.join(work, "run"))
+    log_dir = environ.get("ESHINE_LOG_DIR", os.path.join(work, "logs"))
+    local_qemu = os.path.join(work, "qemu-10.2.1", "bin", "qemu-system-aarch64")
+    qemu = environ.get("ESHINE_QEMU") or "qemu-system-aarch64"
+    if (not environ.get("ESHINE_QEMU") and not shutil.which(qemu)
+            and os.path.isfile(local_qemu) and os.access(local_qemu, os.X_OK)):
+        qemu = local_qemu
+    linux_dir = environ.get("ESHINE_LINUX_DIR", os.path.join(work, "linux"))
+    with open(os.path.join(REPO, "VERSION"), encoding="utf-8") as vf:
+        version = vf.read().strip()
+    return Env(
+        repo=REPO,
+        work=work,
+        run_dir=run_dir,
+        log_dir=log_dir,
+        qemu=qemu,
+        gdb=environ.get("ESHINE_GDB", "gdb-multiarch"),
+        elf=os.path.join(REPO, "eshine.elf"),
+        rtos_bin=os.path.join(REPO, "rtos.bin"),
+        guest2=os.path.join(REPO, "guest2.bin"),
+        linux_img=environ.get(
+            "ESHINE_LINUX_IMAGE",
+            os.path.join(linux_dir, "linux-6.6", "arch/arm64/boot/Image")),
+        initramfs=environ.get(
+            "ESHINE_INITRAMFS", os.path.join(linux_dir, "initramfs.cpio")),
+        busybox=environ.get(
+            "ESHINE_BUSYBOX",
+            os.path.join(REPO, "tools/ramfs/bin/busybox")),
+        version=version,
+        banner=("eshine-os " + version).encode(),
+    )
+
+
+# Backward-compatible module-level defaults resolved once at import time.
+_DEFAULT_ENV = _build_env(os.environ)
+WORK = _DEFAULT_ENV.work
+RUN_DIR = _DEFAULT_ENV.run_dir
+LOG_DIR = _DEFAULT_ENV.log_dir
+QEMU = _DEFAULT_ENV.qemu
+GDB = _DEFAULT_ENV.gdb
+ELF = _DEFAULT_ENV.elf
+RTOS_BIN = _DEFAULT_ENV.rtos_bin
+GUEST2 = _DEFAULT_ENV.guest2
+LINUX_DIR = os.environ.get("ESHINE_LINUX_DIR", os.path.join(WORK, "linux"))
+LINUX_IMG = _DEFAULT_ENV.linux_img
+INITRAMFS = _DEFAULT_ENV.initramfs
+BB = _DEFAULT_ENV.busybox
+VERSION = _DEFAULT_ENV.version
+BANNER = _DEFAULT_ENV.banner
+
+
+def load_env(overrides: Mapping[str, str] | None = None) -> Env:
+    environ = ChainMap(overrides, os.environ) if overrides else os.environ
+    env = _build_env(environ)
     env.ensure_dirs()
     return env
 

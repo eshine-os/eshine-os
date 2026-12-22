@@ -166,5 +166,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             os.makedirs(os.path.dirname(os.path.abspath(args.json)),
                         exist_ok=True)
-            open(args.json, "w", encoding="utf-8").write(text + "\n")
+            with open(args.json, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
     return report.exit_code(allow_skip=not args.strict_artifacts)
