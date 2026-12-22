@@ -61,6 +61,10 @@ u32 gic_vif_lrs(void)
     return n > VGIC_MAX_LRS ? VGIC_MAX_LRS : n;
 }
 
+#define VGIC_LRS(op) \
+    op(0) op(1) op(2) op(3) op(4) op(5) op(6) op(7) \
+    op(8) op(9) op(10) op(11) op(12) op(13) op(14) op(15)
+
 u64 vgic_read_lr(u32 idx)
 {
     u64 val = 0;
@@ -68,22 +72,9 @@ u64 vgic_read_lr(u32 idx)
     if (idx >= gic_vif_lrs())
         return 0;
     switch (idx) {
-    case 0:  __asm__ volatile("mrs %0, ich_lr0_el2"  : "=r"(val)); break;
-    case 1:  __asm__ volatile("mrs %0, ich_lr1_el2"  : "=r"(val)); break;
-    case 2:  __asm__ volatile("mrs %0, ich_lr2_el2"  : "=r"(val)); break;
-    case 3:  __asm__ volatile("mrs %0, ich_lr3_el2"  : "=r"(val)); break;
-    case 4:  __asm__ volatile("mrs %0, ich_lr4_el2"  : "=r"(val)); break;
-    case 5:  __asm__ volatile("mrs %0, ich_lr5_el2"  : "=r"(val)); break;
-    case 6:  __asm__ volatile("mrs %0, ich_lr6_el2"  : "=r"(val)); break;
-    case 7:  __asm__ volatile("mrs %0, ich_lr7_el2"  : "=r"(val)); break;
-    case 8:  __asm__ volatile("mrs %0, ich_lr8_el2"  : "=r"(val)); break;
-    case 9:  __asm__ volatile("mrs %0, ich_lr9_el2"  : "=r"(val)); break;
-    case 10: __asm__ volatile("mrs %0, ich_lr10_el2" : "=r"(val)); break;
-    case 11: __asm__ volatile("mrs %0, ich_lr11_el2" : "=r"(val)); break;
-    case 12: __asm__ volatile("mrs %0, ich_lr12_el2" : "=r"(val)); break;
-    case 13: __asm__ volatile("mrs %0, ich_lr13_el2" : "=r"(val)); break;
-    case 14: __asm__ volatile("mrs %0, ich_lr14_el2" : "=r"(val)); break;
-    case 15: __asm__ volatile("mrs %0, ich_lr15_el2" : "=r"(val)); break;
+#define READ_LR(n) case n: __asm__ volatile("mrs %0, ich_lr" #n "_el2" : "=r"(val)); break;
+    VGIC_LRS(READ_LR)
+#undef READ_LR
     default: break;
     }
     return val;
@@ -94,22 +85,9 @@ void vgic_write_lr(u32 idx, u64 val)
     if (idx >= gic_vif_lrs())
         return;
     switch (idx) {
-    case 0:  __asm__ volatile("msr ich_lr0_el2, %0"  :: "r"(val)); break;
-    case 1:  __asm__ volatile("msr ich_lr1_el2, %0"  :: "r"(val)); break;
-    case 2:  __asm__ volatile("msr ich_lr2_el2, %0"  :: "r"(val)); break;
-    case 3:  __asm__ volatile("msr ich_lr3_el2, %0"  :: "r"(val)); break;
-    case 4:  __asm__ volatile("msr ich_lr4_el2, %0"  :: "r"(val)); break;
-    case 5:  __asm__ volatile("msr ich_lr5_el2, %0"  :: "r"(val)); break;
-    case 6:  __asm__ volatile("msr ich_lr6_el2, %0"  :: "r"(val)); break;
-    case 7:  __asm__ volatile("msr ich_lr7_el2, %0"  :: "r"(val)); break;
-    case 8:  __asm__ volatile("msr ich_lr8_el2, %0"  :: "r"(val)); break;
-    case 9:  __asm__ volatile("msr ich_lr9_el2, %0"  :: "r"(val)); break;
-    case 10: __asm__ volatile("msr ich_lr10_el2, %0" :: "r"(val)); break;
-    case 11: __asm__ volatile("msr ich_lr11_el2, %0" :: "r"(val)); break;
-    case 12: __asm__ volatile("msr ich_lr12_el2, %0" :: "r"(val)); break;
-    case 13: __asm__ volatile("msr ich_lr13_el2, %0" :: "r"(val)); break;
-    case 14: __asm__ volatile("msr ich_lr14_el2, %0" :: "r"(val)); break;
-    case 15: __asm__ volatile("msr ich_lr15_el2, %0" :: "r"(val)); break;
+#define WRITE_LR(n) case n: __asm__ volatile("msr ich_lr" #n "_el2, %0" :: "r"(val)); break;
+    VGIC_LRS(WRITE_LR)
+#undef WRITE_LR
     default: break;
     }
 }
