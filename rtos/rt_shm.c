@@ -78,14 +78,22 @@ long rt_shm_attach(struct rt_proc *p, long seg, u64 va)
             if (p->vma[j].pool == 2 && p->vma[j].shm_id == (u32)seg)
                 return -17;
     }
-    if (rt_as_declare_shm(p, base, base + (u64)s->npages * 4096,
-                          (u32)seg) < 0)
+    if (p->nvma >= RT_AS_VMA_MAX)
         return -12;
+    /* Only committed VMAs own a reference for detach and exit. */
     for (i = 0; i < s->npages; i++)
         if (rt_as_map_user(p, base + (u64)i * 4096, s->pa[i]) < 0)
-            return -12;
+            goto rollback;
+    if (rt_as_declare_shm(p, base, base + (u64)s->npages * 4096,
+                          (u32)seg) < 0)
+        goto rollback;
     s->refs++;
     return (long)base;
+
+rollback:
+    if (i)
+        rt_as_shm_clear(p, base, base + (u64)i * 4096);
+    return -12;
 }
 
 long rt_shm_detach(struct rt_proc *p, long seg)
