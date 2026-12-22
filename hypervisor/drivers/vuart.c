@@ -97,15 +97,15 @@ u64 vuart_mmio_read(struct vuart *vu, u64 off)
     case UART_CR:
         return __atomic_load_n(&vu->cr, __ATOMIC_ACQUIRE);
     case UART_IBRD:
-        return vu->ibrd;
+        return __atomic_load_n(&vu->ibrd, __ATOMIC_RELAXED);
     case UART_FBRD:
-        return vu->fbrd;
+        return __atomic_load_n(&vu->fbrd, __ATOMIC_RELAXED);
     case UART_LCRH:
-        return vu->lcr_h;
+        return __atomic_load_n(&vu->lcr_h, __ATOMIC_RELAXED);
     case UART_IFLS:
-        return vu->ifls;
+        return __atomic_load_n(&vu->ifls, __ATOMIC_RELAXED);
     case UART_DMACR:
-        return vu->dmacr;
+        return __atomic_load_n(&vu->dmacr, __ATOMIC_RELAXED);
     case UART_FR:
         return vuart_rx_has_data(vu) ? 0UL : FR_RXFE;
     case 0xFE0: return 0x11UL;         /* PL011 peripheral ID 0x00141011 */
@@ -125,17 +125,14 @@ void vuart_mmio_write(struct vuart *vu, u32 vmid, u64 off, u64 val, bool fg)
 {
     char c = (char)val;
 
-    if (off == UART_IMSC) {
-        console_lock();
+    switch (off) {
+    case UART_IMSC:
         __atomic_store_n(&vu->imsc, (u32)val & IRQ_RX, __ATOMIC_RELEASE);
-        console_unlock();
         return;
-    }
-    if (off == UART_ICR) {
-        u32 ris;
-
+    case UART_ICR: {
         console_lock();
-        ris = vu->ris & ~((u32)val & IRQ_RX);
+        u32 ris = vu->ris & ~((u32)val & IRQ_RX);
+
         /* Keep RX pending if unread bytes raced with ICR clear. */
         if (vu->rx_h != vu->rx_t)
             ris |= IRQ_RX;
@@ -143,34 +140,31 @@ void vuart_mmio_write(struct vuart *vu, u32 vmid, u64 off, u64 val, bool fg)
         console_unlock();
         return;
     }
-    if (off == UART_CR) {
+    case UART_CR:
         console_lock();
         __atomic_store_n(&vu->cr, (u32)val, __ATOMIC_RELEASE);
         console_unlock();
         return;
-    }
-    if (off == UART_IBRD) {
-        vu->ibrd = (u32)val;
+    case UART_IBRD:
+        __atomic_store_n(&vu->ibrd, (u32)val, __ATOMIC_RELAXED);
+        return;
+    case UART_FBRD:
+        __atomic_store_n(&vu->fbrd, (u32)val, __ATOMIC_RELAXED);
+        return;
+    case UART_LCRH:
+        __atomic_store_n(&vu->lcr_h, (u32)val, __ATOMIC_RELAXED);
+        return;
+    case UART_IFLS:
+        __atomic_store_n(&vu->ifls, (u32)val, __ATOMIC_RELAXED);
+        return;
+    case UART_DMACR:
+        __atomic_store_n(&vu->dmacr, (u32)val, __ATOMIC_RELAXED);
+        return;
+    case UART_DR:
+        break;
+    default:
         return;
     }
-    if (off == UART_FBRD) {
-        vu->fbrd = (u32)val;
-        return;
-    }
-    if (off == UART_LCRH) {
-        vu->lcr_h = (u32)val;
-        return;
-    }
-    if (off == UART_IFLS) {
-        vu->ifls = (u32)val;
-        return;
-    }
-    if (off == UART_DMACR) {
-        vu->dmacr = (u32)val;
-        return;
-    }
-    if (off != UART_DR)
-        return;
     console_lock();
     /* Early console writes may precede UART enable. */
     if ((vu->cr & CR_TXE) == 0u) {
