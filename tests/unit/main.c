@@ -6,6 +6,8 @@
  * and dual-licensed common/eshine_log_core.c.
  */
 #include "utest.h"
+#include <limits.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -74,6 +76,30 @@ static void log_ring(void)
     CHECK(!eshine_log_ring_delta(out, 1, &cursor));
 }
 
+static int fmt_check(char *buf, unsigned int sz, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = log_vsnprintf(buf, sz, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+static void log_format(void)
+{
+    char buf[128];
+
+    fmt_check(buf, sizeof buf, "%d %d %lld %u %x %zx %s %c",
+              INT_MIN, 42, (long long)LLONG_MIN, 7u, 0xabu,
+              (size_t)0x1234, "ok", '!');
+    CHECK(!strcmp(buf, "-2147483648 42 -9223372036854775808 7 ab 1234 ok !"));
+    fmt_check(buf, 5, "abcdef");
+    CHECK(!strcmp(buf, "abcd"));
+    CHECK(fmt_check(buf, 1, "abc") == 0 && buf[0] == '\0');
+}
+
 static void stage2(void)
 {
     CHECK(stage2_guest_range(0x7000, 4096, 0x8000UL));
@@ -139,6 +165,7 @@ int main(void)
 {
     RUN(log_ring);
     RUN(log_filter);
+    RUN(log_format);
     RUN(stage2);
     RUN(frt);
     RUN(hrtimer);

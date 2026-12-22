@@ -115,6 +115,18 @@ static void put_u64(char *p, unsigned int *off, unsigned int sz,
         p[(*off)++] = tmp[--n];
 }
 
+#define VA_GET_UNSIGNED(ap, lcount, is_size) \
+    ((is_size) ? (unsigned long long)__builtin_va_arg((ap), __SIZE_TYPE__) : \
+     (lcount) >= 2 ? __builtin_va_arg((ap), unsigned long long) : \
+     (lcount) == 1 ? (unsigned long long)__builtin_va_arg((ap), unsigned long) : \
+                     (unsigned long long)__builtin_va_arg((ap), unsigned int))
+
+#define VA_GET_SIGNED(ap, lcount, is_size) \
+    ((is_size) ? (long long)__builtin_va_arg((ap), __PTRDIFF_TYPE__) : \
+     (lcount) >= 2 ? __builtin_va_arg((ap), long long) : \
+     (lcount) == 1 ? (long long)__builtin_va_arg((ap), long) : \
+                     (long long)__builtin_va_arg((ap), int))
+
 __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
                                         const char *fmt, __builtin_va_list ap)
 {
@@ -128,34 +140,37 @@ __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
         fmt++;
         if (*fmt == '%') { buf[off++] = *fmt++; continue; }
         int lcount = 0;
+        int is_size = 0;
         while (*fmt == 'l' || *fmt == 'z') {
             if (*fmt == 'l') lcount++;
+            else is_size = 1;
             fmt++;
         }
-        (void)lcount;
         switch (*fmt) {
         case 'd': case 'i': {
-            long long v = __builtin_va_arg(ap, long long);
-            if (v < 0) put_u64(buf, &off, sz, (unsigned long long)(-v), 10, 0, 1);
-            else       put_u64(buf, &off, sz, (unsigned long long)v, 10, 0, 0);
+            long long v = VA_GET_SIGNED(ap, lcount, is_size);
+            if (v < 0)
+                put_u64(buf, &off, sz, 0ULL - (unsigned long long)v, 10, 0, 1);
+            else
+                put_u64(buf, &off, sz, (unsigned long long)v, 10, 0, 0);
             fmt++;
             break;
         }
         case 'u':
-            put_u64(buf, &off, sz, __builtin_va_arg(ap, unsigned long long), 10, 0, 0);
+            put_u64(buf, &off, sz, VA_GET_UNSIGNED(ap, lcount, is_size), 10, 0, 0);
             fmt++;
             break;
         case 'x':
-            put_u64(buf, &off, sz, __builtin_va_arg(ap, unsigned long long), 16, 0, 0);
+            put_u64(buf, &off, sz, VA_GET_UNSIGNED(ap, lcount, is_size), 16, 0, 0);
             fmt++;
             break;
         case 'X':
-            put_u64(buf, &off, sz, __builtin_va_arg(ap, unsigned long long), 16, 1, 0);
+            put_u64(buf, &off, sz, VA_GET_UNSIGNED(ap, lcount, is_size), 16, 1, 0);
             fmt++;
             break;
         case 'p':
             put_str(buf, &off, sz, "0x");
-            put_u64(buf, &off, sz, (unsigned long long)__builtin_va_arg(ap, void *), 16, 0, 0);
+            put_u64(buf, &off, sz, (unsigned long long)(__UINTPTR_TYPE__)__builtin_va_arg(ap, void *), 16, 0, 0);
             fmt++;
             break;
         case 's':
@@ -181,40 +196,69 @@ __attribute__((weak)) int log_vsnprintf(char *buf, unsigned int sz,
 #define ES_LINE_MAX 256
 #define ES_MOD_W    8
 
-static int fmt_ts(char *buf, unsigned int sz, unsigned long long us)
+struct log_cursor {
+    char *buf;
+    unsigned int off;
+    unsigned int sz;
+};
+
+static void cur_putc(struct log_cursor *c, char ch)
+{
+    if (c->off + 1 < c->sz)
+        c->buf[c->off++] = ch;
+}
+
+static void cur_puts(struct log_cursor *c, const char *s)
+{
+    while (s && *s && c->off + 1 < c->sz)
+        c->buf[c->off++] = *s++;
+}
+
+static void cur_put_2d(struct log_cursor *c, unsigned int v)
 {
     static const char dig[] = "0123456789";
+
+    cur_putc(c, dig[(v / 10) % 10]);
+    cur_putc(c, dig[v % 10]);
+}
+
+static void cur_put_3d(struct log_cursor *c, unsigned int v)
+{
+    static const char dig[] = "0123456789";
+
+    cur_putc(c, dig[(v / 100) % 10]);
+    cur_putc(c, dig[(v / 10) % 10]);
+    cur_putc(c, dig[v % 10]);
+}
+
+static void fmt_ts(struct log_cursor *c, unsigned long long us)
+{
     unsigned int h  = (unsigned int)((us / 3600000000ULL) % 24);
     unsigned int m  = (unsigned int)((us /   60000000ULL) % 60);
     unsigned int s  = (unsigned int)((us /    1000000ULL) % 60);
     unsigned int ms = (unsigned int)((us /       1000ULL) % 1000);
     unsigned int uu = (unsigned int)(us % 1000ULL);
-    unsigned int o = 0;
 
-    buf[o++] = '[';
-    buf[o++] = dig[h / 10];  buf[o++] = dig[h % 10];  buf[o++] = ':';
-    buf[o++] = dig[m / 10];  buf[o++] = dig[m % 10];  buf[o++] = ':';
-    buf[o++] = dig[s / 10];  buf[o++] = dig[s % 10];  buf[o++] = '.';
-    buf[o++] = dig[(ms / 100) % 10]; buf[o++] = dig[(ms / 10) % 10]; buf[o++] = dig[ms % 10];
-    buf[o++] = ',';
-    buf[o++] = dig[(uu / 100) % 10]; buf[o++] = dig[(uu / 10) % 10]; buf[o++] = dig[uu % 10];
-    buf[o++] = ']'; buf[o++] = ' ';
-    buf[o] = 0;
-    (void)sz;
-    return (int)o;
+    cur_putc(c, '[');
+    cur_put_2d(c, h);
+    cur_putc(c, ':');
+    cur_put_2d(c, m);
+    cur_putc(c, ':');
+    cur_put_2d(c, s);
+    cur_putc(c, '.');
+    cur_put_3d(c, ms);
+    cur_putc(c, ',');
+    cur_put_3d(c, uu);
+    cur_puts(c, "] ");
 }
 
-static int fmt_mod(char *buf, unsigned int sz, const char *name)
+static void fmt_mod(struct log_cursor *c, const char *name)
 {
-    unsigned int o = 0;
+    unsigned int start = c->off;
 
-    if (name)
-        while (name[o] && o + 1 < sz)
-            { buf[o] = name[o]; o++; }
-    while (o < ES_MOD_W && o + 1 < sz)
-        buf[o++] = ' ';
-    buf[o] = 0;
-    return (int)o;
+    cur_puts(c, name ? name : "?");
+    while (c->off - start < ES_MOD_W && c->off + 1 < c->sz)
+        c->buf[c->off++] = ' ';
 }
 
 #define ES_RING_SIZE (32 * 1024)
@@ -288,9 +332,9 @@ void eshine_log_vemit(eshine_log_module_t *mod, eshine_log_level_t lvl,
 {
     char msg[ES_LINE_MAX];
     char ln[ES_LINE_MAX];
-    unsigned int off = 0;
+    struct log_cursor c = { .buf = ln, .off = 0, .sz = sizeof(ln) };
     unsigned long long ts;
-    unsigned int rem = sizeof(ln);
+    const char *lvl_str;
 
     if (!mod)
         mod = &eshine_log_default_mod;
@@ -302,32 +346,18 @@ void eshine_log_vemit(eshine_log_module_t *mod, eshine_log_level_t lvl,
     log_vsnprintf(msg, sizeof(msg), fmt, ap);
     msg[sizeof(msg) - 1] = 0;
 
-    {
-        int n = fmt_ts(ln, rem, ts);
-        off += (unsigned int)n; rem -= (unsigned int)n;
-    }
-    if (rem > 6) {
-        ln[off++] = '<';
-        ln[off++] = eshine_log_level_str(lvl)[0];
-        ln[off++] = eshine_log_level_str(lvl)[1];
-        ln[off++] = eshine_log_level_str(lvl)[2];
-        ln[off++] = '>';
-        ln[off++] = ' ';
-        rem -= 6;
-    }
-    {
-        int n = fmt_mod(ln + off, rem, mod->name ? mod->name : "?");
-        off += (unsigned int)n; rem -= (unsigned int)n;
-    }
-    if (rem > 2) { ln[off++] = ':'; ln[off++] = ' '; rem -= 2; }
-    {
-        unsigned int i = 0;
-        while (msg[i] && rem > 1) { ln[off++] = msg[i++]; rem--; }
-    }
-    ln[off] = 0;
+    lvl_str = eshine_log_level_str(lvl);
+    fmt_ts(&c, ts);
+    cur_putc(&c, '<');
+    cur_puts(&c, lvl_str);
+    cur_puts(&c, "> ");
+    fmt_mod(&c, mod->name);
+    cur_puts(&c, ": ");
+    cur_puts(&c, msg);
+    c.buf[c.off] = 0;
 
-    log_ring_store(ln, off, (unsigned int)lvl, mod->name, ts);
-    log_emit_str(ln, off);
+    log_ring_store(c.buf, c.off, (unsigned int)lvl, mod->name, ts);
+    log_emit_str(c.buf, c.off);
 }
 
 void eshine_log_emit(eshine_log_module_t *mod, eshine_log_level_t lvl,
