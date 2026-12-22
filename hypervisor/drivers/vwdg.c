@@ -45,12 +45,13 @@ bool vwdg_feed(u32 id) { return refresh(id, false); }
 
 bool vwdg_armed_locked(u32 id)
 {
-    return timers[id].armed;
+    return id < ESHINE_MAX_VMS && timers[id].armed;
 }
 
 void vwdg_disarm_locked(u32 id)
 {
-    timers[id].armed = false;
+    if (id < ESHINE_MAX_VMS)
+        timers[id].armed = false;
 }
 
 void vwdg_poll(void)
