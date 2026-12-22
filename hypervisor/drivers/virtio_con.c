@@ -353,11 +353,15 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
     u32 port;
 
     switch (off) {
-    case VIRTIO_REG_DRV_FEATURES:
-        vc->drv_features = (u32)val &
-            (u32)(VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT);
+    case VIRTIO_REG_DEV_FEAT_SEL:
+        vc->dev_feat_sel = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
+        vc->drv_feat_sel = (u32)val;
+        return;
+    case VIRTIO_REG_DRV_FEATURES:
+        if (!vc->drv_feat_sel)
+            vc->drv_features = (u32)val & (u32)(VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT);
         return;
     case VIRTIO_REG_QUEUE_SEL:
         vc->queue_sel = (u32)val;
@@ -435,9 +439,11 @@ static u64 con_read_locked(const struct eshine_vm *vm, u64 off)
     case VIRTIO_REG_VENDOR_ID:
         return 0x4553UL;
     case VIRTIO_REG_DEV_FEATURES:
-        return VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT;
+        return vc->dev_feat_sel ? 0UL : (VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT);
     case VIRTIO_REG_DEV_FEAT_SEL:
-        return 0UL;
+        return vc->dev_feat_sel;
+    case VIRTIO_REG_DRV_FEAT_SEL:
+        return vc->drv_feat_sel;
     case VIRTIO_REG_QUEUE_SEL:
         return vc->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:

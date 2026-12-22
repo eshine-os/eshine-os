@@ -421,10 +421,15 @@ static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val)
     struct virtio_vsock *vs = &vm->vsock;
 
     switch (off) {
-    case VIRTIO_REG_DRV_FEATURES:
-        vs->drv_features = 0u;
+    case VIRTIO_REG_DEV_FEAT_SEL:
+        vs->dev_feat_sel = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
+        vs->drv_feat_sel = (u32)val;
+        return;
+    case VIRTIO_REG_DRV_FEATURES:
+        if (!vs->drv_feat_sel)
+            vs->drv_features = 0u;
         return;
     case VIRTIO_REG_QUEUE_SEL:
         vs->queue_sel = (u32)val;
@@ -486,7 +491,9 @@ static u64 vsock_read_locked(const struct eshine_vm *vm, u64 off)
     case VIRTIO_REG_DEV_FEATURES:
         return 0UL;
     case VIRTIO_REG_DEV_FEAT_SEL:
-        return 0UL;
+        return vs->dev_feat_sel;
+    case VIRTIO_REG_DRV_FEAT_SEL:
+        return vs->drv_feat_sel;
     case VIRTIO_REG_QUEUE_SEL:
         return vs->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:

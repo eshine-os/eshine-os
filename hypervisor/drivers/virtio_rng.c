@@ -203,10 +203,15 @@ static void rng_write_locked(struct eshine_vm *vm, u64 off, u64 val)
     struct virtio_rng *vr = &vm->vrng;
 
     switch (off) {
-    case VIRTIO_REG_DRV_FEATURES:
-        vr->drv_features = 0u;
+    case VIRTIO_REG_DEV_FEAT_SEL:
+        vr->dev_feat_sel = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
+        vr->drv_feat_sel = (u32)val;
+        return;
+    case VIRTIO_REG_DRV_FEATURES:
+        if (!vr->drv_feat_sel)
+            vr->drv_features = 0u;
         return;
     case VIRTIO_REG_QUEUE_SEL:
         vr->queue_sel = (u32)val;
@@ -272,7 +277,9 @@ static u64 rng_read_locked(const struct eshine_vm *vm, u64 off)
     case VIRTIO_REG_DEV_FEATURES:
         return 0UL;
     case VIRTIO_REG_DEV_FEAT_SEL:
-        return 0UL;
+        return vr->dev_feat_sel;
+    case VIRTIO_REG_DRV_FEAT_SEL:
+        return vr->drv_feat_sel;
     case VIRTIO_REG_QUEUE_SEL:
         return vr->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:

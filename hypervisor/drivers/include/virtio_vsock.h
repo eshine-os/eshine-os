@@ -50,6 +50,7 @@ struct virtio_vsock_pkt {
 
 struct virtio_vsock {
     u32 status;
+    u32 dev_feat_sel, drv_feat_sel;
     u32 drv_features;
     u32 queue_align;
     u32 queue_sel;

@@ -142,10 +142,15 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
     struct virtio_mmio *vt = &vm->virtio;
 
     switch (off) {
-    case VIRTIO_REG_DRV_FEATURES:
-        vt->drv_features = (u32)val;
+    case VIRTIO_REG_DEV_FEAT_SEL:
+        vt->dev_feat_sel = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
+        vt->drv_feat_sel = (u32)val;
+        return;
+    case VIRTIO_REG_DRV_FEATURES:
+        if (!vt->drv_feat_sel)
+            vt->drv_features = 0u;
         return;
     case VIRTIO_REG_QUEUE_SEL:
         vt->queue_sel = (u32)val;
@@ -202,7 +207,9 @@ static u64 block_read(struct eshine_vm *vm, u32 vmid, u64 off)
     case VIRTIO_REG_DEV_FEATURES:
         return 0UL;
     case VIRTIO_REG_DEV_FEAT_SEL:
-        return 0UL;
+        return vt->dev_feat_sel;
+    case VIRTIO_REG_DRV_FEAT_SEL:
+        return vt->drv_feat_sel;
     case VIRTIO_REG_QUEUE_SEL:
         return vt->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:
@@ -516,10 +523,15 @@ static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64
 {
 
     switch (off) {
-    case VIRTIO_REG_DRV_FEATURES:
-        vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;
+    case VIRTIO_REG_DEV_FEAT_SEL:
+        vn->dev_feat_sel = (u32)val;
         return;
     case VIRTIO_REG_DRV_FEAT_SEL:
+        vn->drv_feat_sel = (u32)val;
+        return;
+    case VIRTIO_REG_DRV_FEATURES:
+        if (!vn->drv_feat_sel)
+            vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;
         return;
     case VIRTIO_REG_QUEUE_SEL:
         vn->queue_sel = (u32)val;
@@ -585,9 +597,11 @@ static u64 vnet_read(struct virtio_net *vn, u32 vmid, u64 off)
     case VIRTIO_REG_VENDOR_ID:
         return 0x4553UL;
     case VIRTIO_REG_DEV_FEATURES:
-        return VIRTIO_NET_F_MAC;
+        return vn->dev_feat_sel ? 0UL : (VIRTIO_NET_F_MAC);
     case VIRTIO_REG_DEV_FEAT_SEL:
-        return 0UL;
+        return vn->dev_feat_sel;
+    case VIRTIO_REG_DRV_FEAT_SEL:
+        return vn->drv_feat_sel;
     case VIRTIO_REG_QUEUE_SEL:
         return vn->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:

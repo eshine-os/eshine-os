@@ -53,6 +53,7 @@ static inline u32 virtio_status_write(u32 old, u64 value)
 
 struct virtio_mmio {
     u32 status;
+    u32 dev_feat_sel, drv_feat_sel;
     u32 drv_features;
     u32 queue_pfn;
     u32 queue_align;
@@ -82,6 +83,7 @@ u64 virtio_ext_mmio(struct eshine_vm *vm, u64 off, bool write, u64 val);
 struct virtio_net {
     bool attached;                      /* Lifecycle state, not guest status. */
     u32 status;
+    u32 dev_feat_sel, drv_feat_sel;
     u32 drv_features;
     u32 queue_pfn[VIRTIO_NET_QUEUES];
     u32 queue_num[VIRTIO_NET_QUEUES];
