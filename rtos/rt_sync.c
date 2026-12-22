@@ -378,18 +378,6 @@ static void fx_disarm(void)
     rt_cur->wait_src = RT_WSRC_NONE;
 }
 
-static void pi_refresh_chain(rt_task_t *t)
-{
-    u32 depth = 0;
-
-    while (t && depth++ < RT_POOL_MAX) {
-        if (t->state == RT_FREE || t->state == RT_DEAD)
-            break;
-        rt_pi_refresh(t, RT_NPRIO);
-        t = __atomic_load_n(&t->pend_owner, __ATOMIC_ACQUIRE);
-    }
-}
-
 static struct rt_pi_state *pi_find_locked(struct rt_proc *p, u64 va)
 {
     for (u32 i = 0; i < RT_PI_FUTEX_MAX; i++)
@@ -495,7 +483,7 @@ static bool futex_unpend(rt_task_t *t, bool expired)
 
             set_donor(t, NULL);
             if (owner)
-                pi_refresh_chain(owner);
+                rt_pi_refresh(owner, RT_NPRIO);
             pi_gc_locked(ps);
         }
         if (expired) {
@@ -718,7 +706,7 @@ static long rt_futex_lock_pi(struct rt_proc *p, u64 va, u64 ticks)
                 ps->owner = rt_cur;
                 for (rt_task_t *w = ps->wq_head; w; w = w->wq_next)
                     set_donor(w, rt_cur);
-                pi_refresh_chain(rt_cur);
+                rt_pi_refresh(rt_cur, RT_NPRIO);
                 pi_gc_locked(ps);
             }
             rt_spin_unlock(&futex_lock, d);
@@ -760,7 +748,7 @@ static long rt_futex_lock_pi(struct rt_proc *p, u64 va, u64 ticks)
         set_donor(rt_cur, owner);
         rt_wq_push(&ps->wq_head, &ps->wq_tail, rt_cur);
         rt_rdy_leave(rt_cur, RT_BLOCK);
-        pi_refresh_chain(owner);
+        rt_pi_refresh(owner, RT_NPRIO);
         rt_spin_unlock(&futex_lock, d);
         rt_sched();
         if (rt_cur->fut_woken) {
@@ -828,13 +816,13 @@ static long rt_futex_unlock_pi(struct rt_proc *p, u64 va)
             set_donor(next, NULL);
         pi_gc_locked(ps);
     }
-    pi_refresh_chain(rt_cur);
+    rt_pi_refresh(rt_cur, RT_NPRIO);
     if (next) {
         next->pend_deadline = 0;
         next->pend_qh = NULL;
         next->pend_qt = NULL;
         next->fut_woken = 1;
-        pi_refresh_chain(next);
+        rt_pi_refresh(next, RT_NPRIO);
         if (next->cpu == rt_cpu_id() &&
             __atomic_load_n(&next->prio, __ATOMIC_RELAXED) <
             __atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED))
@@ -872,7 +860,7 @@ static void pi_handoff_dead_locked(struct rt_pi_state *ps, bool in_addr_space)
         next->pend_qh = NULL;
         next->pend_qt = NULL;
         next->fut_woken = 1;
-        pi_refresh_chain(next);
+        rt_pi_refresh(next, RT_NPRIO);
         rt_ready_push(next);
     }
     pi_gc_locked(ps);
@@ -891,7 +879,7 @@ void rt_futex_pi_owner_exit(struct rt_proc *p, rt_task_t *dying,
             pi_states[i].owner == dying)
             pi_handoff_dead_locked(&pi_states[i], in_addr_space);
     }
-    pi_refresh_chain(dying);
+    rt_pi_refresh(dying, RT_NPRIO);
     rt_spin_unlock(&futex_lock, d);
 }
 
