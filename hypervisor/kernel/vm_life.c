@@ -69,12 +69,12 @@ const char *vm_state_name(enum vm_state s)
     return names[s];
 }
 
-bool vm_transition(struct eshine_vm *vm, enum vm_state next)
+void vm_transition(struct eshine_vm *vm, enum vm_state next)
 {
-    if (next >= VM_STATE_MAX || !allowed[vm->state][next])
+    if ((u32)vm->state >= VM_STATE_MAX || (u32)next >= VM_STATE_MAX ||
+        !allowed[vm->state][next])
         panic("vm_transition: illegal state transition");
     vm->state = next;
-    return true;
 }
 
 /* Only active guest dispatch or the reserved slot owner may sample this.
@@ -90,9 +90,16 @@ static int create_reserved(u32 id)
 {
     struct eshine_vm *vm = &vm_table[id];
 
+    u64 flags = vm_slot_lock(id);
+
+    if (!vm_life[id].reserved)
+        panic("VM creation without reservation");
     if (vm->state == VM_DEAD)
         vm_transition(vm, VM_INIT);
-    if (vm->state != VM_INIT) {
+    bool ready = vm->state == VM_INIT;
+
+    vm_slot_unlock(id, flags);
+    if (!ready) {
         console_lock();
         vm_id_label(id);
         console_puts("denied: slot busy\n");
@@ -187,7 +194,9 @@ static int create_reserved(u32 id)
         console_unlock();
         return -1;
     }
+    flags = vm_slot_lock(id);
     vm_transition(vm, VM_CREATED);
+    vm_slot_unlock(id, flags);
     console_lock();
     vm_id_label(id);
     console_puts("CREATED (ram ");

@@ -59,7 +59,7 @@ struct eshine_vm {
 };
 
 const char *vm_state_name(enum vm_state s);
-bool vm_transition(struct eshine_vm *vm, enum vm_state next);
+void vm_transition(struct eshine_vm *vm, enum vm_state next);
 
 int  vm_create(u32 id);
 int  vm_start(u32 id);

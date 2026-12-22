@@ -100,8 +100,7 @@ void err_guest_fault(struct vcpu *v, u64 esr)
 
 bool err_timeout_locked(u32 id)
 {
-    if (!vm_transition(&vm_table[id], VM_TEARDOWN))
-        return false;
+    vm_transition(&vm_table[id], VM_TEARDOWN);
     policy[id].timeout = true;
     vm_life[id].reserved = true;
     vm_life[id].reason = VCPU_RESET;
