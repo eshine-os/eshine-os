@@ -217,6 +217,13 @@ static bool con_event_ready(const struct eshine_vm *vm, u32 id, u32 vi)
            vgic_spi_enabled(&vm->vgic, GIC_SPI_VCON);
 }
 
+/* Poll the NIC outside the distributor lock, both at WFI and before entry. */
+static bool ext_pending(struct eshine_vm *vm, u32 vi)
+{
+    return vi == 0 && vm->vmid == 2 &&
+           vgic_spi_enabled(&vm->vgic, GIC_SPI_EXT) && virtio_ext_pending(vm);
+}
+
 static bool run_admitted(u32 id, u32 vi, u64 *result)
 {
     struct eshine_vm *vm = &vm_table[id];
@@ -235,7 +242,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
             (virtio_vsock_irq_ready(vm) &&
              vgic_spi_enabled(&vm->vgic, GIC_SPI_VSOCK));
 
-        if (vgic_sgi_pending(&vm->vgic, vi) ||
+        if (vgic_sgi_pending(&vm->vgic, vi) || ext_pending(vm, vi) ||
             vgic_spi_pending_for(&vm->vgic, vi) ||
             vgic_vcpu_has_pending(v) ||
             (vi == 0 && (v->wait_reason != VCPU_WAIT_TIMER ||
@@ -312,6 +319,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         while (vgic_sgi_take(&vm->vgic, vi, &sintid, &sprio)) {
             vgic_inject_sgi(sintid, sprio);
         }
+        /* SGIs take priority. A deasserted level must also be routed. */
+        vgic_route_ext(ext_pending(vm, vi));
     }
     {
         u32 spi_id;
