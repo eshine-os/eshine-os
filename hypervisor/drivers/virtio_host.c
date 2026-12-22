@@ -27,6 +27,7 @@ struct host_queue {
 
 static struct host_queue diskq, rxq, txq;
 static u64 disk, net;
+static bool disk_failed;
 static u32 hdr_len;
 static u8 rx[2048], tx[2048], bounce[BLK_MAX_BYTES];
 static struct { u32 type, reserved; u64 sector; } request;
@@ -95,7 +96,10 @@ static bool transfer(u64 base, struct host_queue *q)
 
 void host_io_start(void)
 {
-    disk = net = 0;
+    net = 0;
+    /* A guest restart must not replace a timed-out backing device. */
+    if (!disk_failed)
+        disk = 0;
     if (!PLAT_VIRTIO_MMIO_BASE)
         return;
     for (u32 i = 0; i < 32; i++) {
@@ -142,7 +146,8 @@ bool host_has_net(void) { return net != 0; }
 
 bool host_block(u32 type, u64 sector, u8 *data, u32 len)
 {
-    if (!disk || rd(disk, VIRTIO_REG_STATUS) != HOST_READY || type > 1 ||
+    if (!disk || disk_failed || rd(disk, VIRTIO_REG_STATUS) != HOST_READY ||
+        type > 1 ||
         !len || len > sizeof(bounce) || len % SECTOR_SIZE ||
         sector >= BLK_END - BLK_FIRST ||
         len / SECTOR_SIZE > BLK_END - BLK_FIRST - sector)
@@ -156,7 +161,12 @@ bool host_block(u32 type, u64 sector, u8 *data, u32 len)
     diskq.desc[0] = (struct vq_desc){(u64)&request, sizeof(request), NEXT, 1};
     diskq.desc[1] = (struct vq_desc){(u64)bounce, len, NEXT | (type ? 0 : WRITE), 2};
     diskq.desc[2] = (struct vq_desc){(u64)&result, 1, WRITE, 0};
-    if (!transfer(disk, &diskq) || result)
+    if (!transfer(disk, &diskq)) {
+        /* Keep host_has_disk() true, but never reuse the timed-out queue. */
+        disk_failed = true;
+        return false;
+    }
+    if (result)
         return false;
     if (!type)
         memcpy(data, bounce, len);
