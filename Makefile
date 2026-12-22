@@ -223,10 +223,10 @@ demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 
 tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
-tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a
+tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a tools/ramfs-common.h
 tools/ramfs/bin/ztest: private DEMO_INC := -I$(ZLIBDIR)/zlib-1.3.1
 tools/ramfs/bin/ztest: private DEMO_LIB := $(ZLIBDIR)/libz.a
-tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a
+tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a tools/ramfs-common.h
 
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: tools/ramfs-%.c
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)

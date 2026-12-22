@@ -4,55 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
-
-static const char *slurp_err;
-
-static char *slurp(const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    long n;
-    char *b;
-
-    if (!f) {
-        slurp_err = "fopen";
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        slurp_err = "seek-end";
-        fclose(f);
-        return NULL;
-    }
-    n = ftell(f);
-    if (n < 0) {
-        slurp_err = "ftell";
-        fclose(f);
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        slurp_err = "seek-set";
-        fclose(f);
-        return NULL;
-    }
-    b = malloc((size_t)n + 1);
-    if (!b) {
-        slurp_err = "malloc";
-        fclose(f);
-        return NULL;
-    }
-    if (fread(b, 1, (size_t)n, f) != (size_t)n) {
-        slurp_err = "fread";
-        fclose(f);
-        free(b);
-        return NULL;
-    }
-    b[n] = '\0';
-    fclose(f);
-    return b;
-}
+#include "ramfs-common.h"
 
 int main(void)
 {
-    char *j = slurp("/etc/services.json");
+    const char *slurp_err = "unknown";
+    char *j = ramfs_slurp("/etc/services.json", NULL, &slurp_err);
     cJSON *root, *svcs, *c;
     int n;
 

@@ -4,47 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include "zlib.h"
-
-static char *slurp(const char *path, long *out)
-{
-    FILE *f = fopen(path, "rb");
-    long n;
-    char *b;
-
-    if (!f)
-        return NULL;
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n < 0) {
-        fclose(f);
-        return NULL;
-    }
-    b = malloc((size_t)n + 1);
-    if (!b) {
-        fclose(f);
-        return NULL;
-    }
-    if (fread(b, 1, (size_t)n, f) != (size_t)n) {
-        fclose(f);
-        free(b);
-        return NULL;
-    }
-    b[n] = '\0';
-    fclose(f);
-    *out = n;
-    return b;
-}
+#include "ramfs-common.h"
 
 int main(void)
 {
     const char *src_path = "/var/log/slog";
     long n = 0;
-    char *src = slurp(src_path, &n);
+    char *src = ramfs_slurp(src_path, &n, NULL);
 
     if (!src) {
         src_path = "/etc/services.json";
-        src = slurp(src_path, &n);
+        src = ramfs_slurp(src_path, &n, NULL);
         if (!src) {
             printf("ztest: no input\n");
             return 1;
@@ -77,7 +47,7 @@ int main(void)
             return 1;
         }
         fclose(z);
-        zb = (unsigned char *)slurp("/tmp/slog.z", &zn);
+        zb = (unsigned char *)ramfs_slurp("/tmp/slog.z", &zn, NULL);
         if (!zb || zn != (long)clen) {
             printf("ztest: readback failed\n");
             return 1;

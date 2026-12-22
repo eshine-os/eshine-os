@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # Build the static archive directly to avoid host configure probes.
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
 WORK="$ESHINE_ZLIB_DIR"
@@ -18,15 +18,15 @@ fi
 cd zlib-${VER}
 
 echo "== 编 libz.a(核心源直编;CC 携 musl 头)=="
-SRCS="adler32.c crc32.c deflate.c infback.c inffast.c inflate.c inftrees.c \
- trees.c zutil.c compress.c uncompr.c"
-OBJS=""
-for s in $SRCS; do
-    ${CROSS}gcc -O2 -c -I. \
+SRCS=(adler32.c crc32.c deflate.c infback.c inffast.c inflate.c inftrees.c
+      trees.c zutil.c compress.c uncompr.c)
+OBJS=()
+for s in "${SRCS[@]}"; do
+    "${CROSS}gcc" -O2 -c -I. \
         -isystem "$MUSL/inst/include" \
         -specs "$MUSL/inst/lib/musl-gcc.specs" \
         -o "$WORK/${s%.c}.o" "$s"
-    OBJS="$OBJS $WORK/${s%.c}.o"
+    OBJS+=("$WORK/${s%.c}.o")
 done
-${CROSS}ar rcs "$WORK/libz.a" $OBJS
+"${CROSS}ar" rcs "$WORK/libz.a" "${OBJS[@]}"
 echo "== 产物: $WORK/libz.a =="
