@@ -537,19 +537,9 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     }
     for (i = 0; i < parent->nvma; i++) {
         if (parent->vma[i].pool == 2) {
-            if (rt_as_declare_shm(child, parent->vma[i].start,
-                                  parent->vma[i].end,
-                                  parent->vma[i].shm_id) < 0)
+            /* Each inherited SHM VMA owns its reference immediately. */
+            if (rt_shm_attach(child, parent->vma[i].shm_id, 0) < 0)
                 return -1;
-            continue;
-        }
-        if (parent->vma[i].pool == 0) {
-            /*
-             * Identity mappings already have backing and consume no anonymous
-             * pages.
-             */
-            rt_as_declare(child, parent->vma[i].start,
-                          parent->vma[i].end);
             continue;
         }
         if (as_declare_vma(child, parent->vma[i].start,
@@ -557,7 +547,6 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
                            parent->vma[i].flags) < 0)
             return -1;
     }
-    rt_shm_fork(child);
     for (bi = 0; bi < 8; bi++) {
         if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
             continue;
@@ -992,6 +981,7 @@ void rt_proc_exit(struct rt_proc *p, int code)
     rt_shm_exit(p);
     p->l1[AS_BLK_USER] = 0;
     p->l1[AS_BLK_MMAP] = 0;
+    p->l1[AS_BLK_XSPACE] = 0;
     as_tlb_flush();
     for (bi = 0; bi < 8; bi++) {
         if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)

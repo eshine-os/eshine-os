@@ -141,25 +141,6 @@ int rt_shm_pfault(struct rt_proc *p, u64 va, u32 shm_id)
            (u64)(shm_id - 1) * RT_XSPACE_SPAN)) >> 12]);
 }
 
-void rt_shm_fork(struct rt_proc *child)
-{
-    u32 i, k;
-
-    for (i = 0; i < child->nvma; i++) {
-        struct rt_shm_seg *s;
-
-        if (child->vma[i].pool != 2)
-            continue;
-        s = seg_of((long)child->vma[i].shm_id);
-        if (!s)
-            continue;
-        for (k = 0; k < s->npages; k++)
-            rt_as_map_user(child, child->vma[i].start + (u64)k * 4096,
-                           s->pa[k]);
-        s->refs++;
-    }
-}
-
 void rt_shm_exit(struct rt_proc *p)
 {
     u32 i;

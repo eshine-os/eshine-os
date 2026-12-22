@@ -454,7 +454,6 @@ long rt_shm_attach(struct rt_proc *p, long seg, u64 va);
 long rt_shm_detach(struct rt_proc *p, long seg);
 long rt_shm_destroy(long seg);
 int  rt_shm_pfault(struct rt_proc *p, u64 va, u32 shm_id);
-void rt_shm_fork(struct rt_proc *child);
 void rt_shm_exit(struct rt_proc *p);
 u64  rt_as_page_alloc(void);
 void rt_as_page_free(u64 pa);

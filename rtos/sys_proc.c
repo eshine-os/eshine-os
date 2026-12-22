@@ -161,20 +161,20 @@ long sys_fork(u64 *frame)
     if (rt_proc_create(NULL, &cp) < 0)
         return -ES_EAGAIN;
     if (rt_proc_fork_as(pp, cp) < 0) {
+        rt_proc_exit(cp, 0);
         rt_proc_reap(cp);
         return -ES_ENOMEM;
     }
-    cp->state = RT_PROC_RUN;
-    cp->parent = pp->pid;
-    rt_fd_fork(pp, cp);
-    rt_sig_fork(pp, cp);
     ct = rt_task_prepare_el0("child", NULL, NULL, rt_cur->prio + 1,
                              (void *)rt_cur->usp);
     if (!ct) {
-        rt_fd_close_all(cp);
+        rt_proc_exit(cp, 0);
         rt_proc_reap(cp);
         return -ES_EAGAIN;
     }
+    cp->parent = pp->pid;
+    rt_fd_fork(pp, cp);
+    rt_sig_fork(pp, cp);
     {
         u64 *dst = (u64 *)(void *)ct->sp;
         u32 i;
@@ -191,6 +191,7 @@ long sys_fork(u64 *frame)
     ct->tid = (u64)cp->pid;
     cp->leader = ct;
     rt_crash_snapshot(ct, (const u64 *)ct->sp);
+    cp->state = RT_PROC_RUN;
     rt_ready_push(ct);
     return (long)cp->pid;
 }
