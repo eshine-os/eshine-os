@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # Both guests use the same static binary. Limit applets to fit the RTOS image.
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
 WORK="$ESHINE_BUSYBOX_DIR"
@@ -40,8 +40,8 @@ if [ ! -d "busybox-${VER}" ]; then
         if [ -z "$found" ]; then
             echo "== 下载 busybox ${VER}(直连先试,失败时经 ESHINE_PROXY,回退 wget)=="
             CURL="curl -fL --retry 3"
-            if ! curl -sI --max-time 8 "$BB_URL" 2>/dev/null | head -1 | \
-                grep -q " 200"; then
+            if ! curl -sI --max-time 8 "$BB_URL" 2>/dev/null | sed -n '1p' | \
+                grep " 200" >/dev/null; then
                 if [ -n "${ESHINE_PROXY:-}" ]; then
                     CURL="$CURL -x $ESHINE_PROXY"
                 elif ! wget -q -T 20 --spider "$BB_URL"; then
@@ -109,16 +109,21 @@ flip_src '//applet:IF_MOUNT(APPLET(mount, BB_DIR_BIN, IF_DESKTOP(BB_SUID_MAYBE) 
          '//applet:IF_MOUNT(APPLET_NOEXEC(mount, mount, BB_DIR_BIN, BB_SUID_DROP, mount))'
 # Discard stale applet tables before an incremental build.
 rm -f include/applets.h include/applet_tables.h include/NUM_APPLETS.h applets/applet_tables
-yes "" |
-    yes '' | make ARCH=arm64 CROSS_COMPILE="$CROSS" oldconfig >/dev/null
+# 1.36.1 has oldconfig only. Its early EOF gives yes an expected SIGPIPE.
+make ARCH=arm64 CROSS_COMPILE="$CROSS" oldconfig < <(yes '') >/dev/null
 
 echo "== 构建(CC 携 musl 头+specs;LDFLAGS 窗基 0x40C00000)=="
 make ARCH=arm64 CROSS_COMPILE="$CROSS" CC="$CCFLAGS" \
-     EXTRA_LDFLAGS="$LDFLAGS_WIN" -j"$(nproc)" busybox_unstripped 2>&1 | tail -5
+     EXTRA_LDFLAGS="$LDFLAGS_WIN" -j"$(nproc)" busybox_unstripped >"$WORK/build.log" 2>&1 || {
+    rc=$?
+    tail -n 30 "$WORK/build.log" >&2
+    exit "$rc"
+}
+tail -n 5 "$WORK/build.log"
 
 cp busybox_unstripped busybox
 ${CROSS}strip busybox
-LC_ALL=C ${CROSS}readelf -lW busybox | grep -E "LOAD|Entry" | head -8
+LC_ALL=C ${CROSS}readelf -lW busybox | grep -E "LOAD|Entry" | sed -n '1,8p'
 sz=$(stat -c %s busybox)
 echo "size: $sz bytes"
 if [ "$sz" -gt 1500000 ]; then
