@@ -95,7 +95,7 @@ void err_guest_fault(struct vcpu *v, u64 esr)
         break;
     }
     flags = vm_slot_lock(id);
-    if (!policy[id].fatal || fault == ERR_INTERNAL)
+    if (!policy[id].fatal)
         policy[id].fault = fault;
     policy[id].fatal = true;
     vm_slot_unlock(id, flags);
