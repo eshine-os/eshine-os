@@ -15,7 +15,10 @@
 #define RT_FD_MAX 8u
 #define RT_OPEN_FILE_MAX (RT_PROC_MAX * RT_FD_MAX + RT_POOL_MAX * 2u)
 
+enum rt_file_kind { RT_FILE_REGULAR, RT_FILE_SOCKET, RT_FILE_UDP };
+
 struct rt_open_file {
+    enum rt_file_kind kind;
     u32 refs;
     int coid;
     u32 ocb;

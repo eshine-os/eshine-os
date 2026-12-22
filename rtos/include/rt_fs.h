@@ -52,7 +52,7 @@ struct rt_udp_packet {
 int  rt_fd_socket(struct rt_proc *p, int udp);
 static inline bool rt_fd_is_udp(const struct rt_open_file *file)
 {
-    return file->ocb >= RT_UDP_OCB;
+    return file->kind == RT_FILE_UDP;
 }
 long rt_fd_udp(struct rt_open_file *file, struct rt_fdreq *req,
                struct rt_udp_packet *reply);

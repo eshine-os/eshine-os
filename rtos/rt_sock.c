@@ -328,6 +328,7 @@ int rt_fd_socket(struct rt_proc *p, int udp)
         rt_fd_cancel(p, fd, file);
         return status;
     }
+    file->kind = udp ? RT_FILE_UDP : RT_FILE_SOCKET;
     rt_fd_publish(p, fd, file);
     return fd;
 }
