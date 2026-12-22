@@ -12,7 +12,7 @@ extern char __rodata_start[];
 extern char __data_start[];
 extern char __image_end[];
 
-#define EL2_IMG_L3_BLOCKS 4U
+#define EL2_IMG_L3_BLOCKS 4U  /* Bounded by the image span assertion in linker.ld. */
 #define EL2_BLOCK_SIZE    0x200000UL
 #define EL2_PAGE_SIZE     0x1000UL
 #define EL2_L1_SIZE       (512UL * EL2_BLOCK_SIZE)

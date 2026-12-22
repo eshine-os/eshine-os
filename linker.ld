@@ -68,6 +68,8 @@ SECTIONS
         . = __reboot_page + 4096;
     } :data
     __image_end = .;
+    ASSERT((__image_end - (__text_start & ~0x1fffff)) <= 4 * 0x200000,
+           "EL2 image exceeds the four L3 tables")
 
     /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }
