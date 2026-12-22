@@ -143,7 +143,7 @@ static bool vm_info_snapshot(u32 id, struct vm_info *info)
     vm_slot_unlock(id, flags);
 
     for (u32 vi = 0; vi < info->n_vcpu; vi++)
-        info->cpu_map[vi] = vm_cpu_map[id][vi];
+        info->cpu_map[vi] = vm_host_cpu(id, vi);
     return true;
 }
 

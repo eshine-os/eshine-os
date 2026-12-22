@@ -42,7 +42,7 @@ static bool vm_on_cpu(u32 id, u32 cpu)
     u32 vi;
 
     for (vi = 0; vi < ESHINE_MAX_VCPUS; vi++) {
-        if (vm_cpu_map[id][vi] == cpu)
+        if (vm_host_cpu(id, vi) == cpu)
             return true;
     }
     return false;
@@ -183,7 +183,7 @@ u32 sched_vtimer_sweep(void)
         for (vi = 0; vi < vm_vcpu_count(id); vi++) {
             struct vcpu *v = &vm_table[id].vcpus[vi];
 
-            if (vm_cpu_map[id][vi] != cpu_id())
+            if (vm_host_cpu(id, vi) != cpu_id())
                 continue;
             if (v->wait_state != 1UL || v->wait_reason != VCPU_WAIT_TIMER)
                 continue;
@@ -442,7 +442,7 @@ static bool pump_run_vcpu(u32 id, u32 vi)
         vm_slot_unlock(id, flags);
         return false;
     }
-    /* vm_cpu_map pins each vCPU to exactly one non-reentrant pump. */
+    /* The CPU map pins each vCPU to exactly one non-reentrant pump. */
     l->active |= 1U << vi;
     vm_slot_unlock(id, flags);
 
@@ -520,7 +520,7 @@ bool sched_pump(void)
 
             stale = vm_table[lid].state != VM_RUNNING ||
                     timer_generation[cpu_id()] != vm_life[lid].generation ||
-                    vm_cpu_map[lid][lvi] != cpu_id();
+                    vm_host_cpu(lid, lvi) != cpu_id();
             vm_slot_unlock(lid, flags);
         }
         if (stale)
@@ -541,7 +541,7 @@ bool sched_pump(void)
             u32 vi;
 
             for (vi = 0; vi < vm_vcpu_count(id); vi++) {
-                if (vm_cpu_map[id][vi] != cpu_id())
+                if (vm_host_cpu(id, vi) != cpu_id())
                     continue;
                 if (pump_run_vcpu(id, vi)) {
                     rr_next = (id + 1) % ESHINE_MAX_VMS;
@@ -564,7 +564,7 @@ void pump_cpu(u32 cpu)
             if (vm_table[id].state != VM_RUNNING)
                 continue;
             for (vi = 0; vi < vm_vcpu_count(id); vi++) {
-                if (vm_cpu_map[id][vi] != cpu)
+                if (vm_host_cpu(id, vi) != cpu)
                     continue;
                 if (pump_run_vcpu(id, vi))
                     ran = true;

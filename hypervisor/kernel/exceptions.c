@@ -258,7 +258,7 @@ static void smccc_dispatch(struct vcpu *v)
             tv->wait_reason = 0UL;
             tv->wait_state = 0UL;
             v->gprs[0] = 0UL;
-            sched_poke_cpu(vm_cpu_map[tvm->vmid][vi]);
+            sched_poke_cpu(vm_host_cpu(tvm->vmid, vi));
         }
     } else if (fn == 0x84000002UL) {  /* CPU_OFF */
         if (v->idx == 0UL) {
@@ -363,7 +363,7 @@ void el1_sync(struct vcpu *v)
                         tv->wait_state = 0UL;
                         tv->wait_reason = 0UL;
                     }
-                    sched_poke_cpu(vm_cpu_map[vm->vmid][f]);
+                    sched_poke_cpu(vm_host_cpu(vm->vmid, f));
                 }
             }
             v->pc += 4UL;

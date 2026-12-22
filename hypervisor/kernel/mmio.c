@@ -120,7 +120,7 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                                     tv->wait_state = 0UL;
                                     tv->wait_reason = 0UL;
                                 }
-                                sched_poke_cpu(vm_cpu_map[vm->vmid][spi_target]);
+                                sched_poke_cpu(vm_host_cpu(vm->vmid, spi_target));
                             }
                         }
                     }

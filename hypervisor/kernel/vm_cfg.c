@@ -372,11 +372,12 @@ bool vm_guest_ram_contains(u64 pa, u64 len)
     return false;
 }
 
-u32 vm_cpu_map[ESHINE_MAX_VMS][ESHINE_MAX_VCPUS] = {
-    { VM0_CPU0, VM0_CPU1 },
-    { VM1_CPU0, VM1_CPU1 },
-    { VM2_CPU0, VM2_CPU1 },
-};
+u32 vm_host_cpu(u32 id, u32 vi)
+{
+    if (vi >= vm_vcpu_count(id))
+        return PLAT_HOST_CPUS;
+    return vm_descs[id].cpu_map[vi];
+}
 
 u32 vm_vcpu_count(u32 id)
 {

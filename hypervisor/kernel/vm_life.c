@@ -335,7 +335,7 @@ int vm_start(u32 id) { return manage_slot(id, true); }
 static bool pause_eligible_locked(u32 id)
 {
     return id == 1 && vm_vcpu_count(id) == 1 &&
-           vm_cpu_map[id][0] == cpu_id() && !vm_life[id].reserved &&
+           vm_host_cpu(id, 0) == cpu_id() && !vm_life[id].reserved &&
            !vm_life[id].active && vm_table[id].state == VM_RUNNING &&
            !vwdg_armed_locked(id) && !(vm_table[id].vcpus[0].vtimer_ctl & 1UL);
 }

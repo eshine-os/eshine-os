@@ -16,7 +16,7 @@
 
 #define ESHINE_MAX_VMS    3
 #define ESHINE_MAX_VCPUS  2
-extern u32 vm_cpu_map[ESHINE_MAX_VMS][ESHINE_MAX_VCPUS];
+u32 vm_host_cpu(u32 id, u32 vi);
 /* Each vCPU stays on its assigned physical CPU. */
 #define ESHINE_MAX_MEM    4
 #define ESHINE_MAX_DEV    10
