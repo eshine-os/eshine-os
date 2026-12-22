@@ -10,26 +10,23 @@ static unsigned long ptimer_slots_lock;
 static u64 timer_generation[8];
 static u64 timer_retired[8];
 
-int rt_ptimer_in_pool(void *tm)
-{
-    u64 v = (u64)tm;
-
-    return v >= (u64)ptimer_pool &&
-           v < (u64)(ptimer_pool + 8) &&
-           (v - (u64)ptimer_pool) % sizeof(struct rt_ptimer) == 0;
-}
-
-static void ptimer_fire(void *arg)
+static void ptimer_fire(void *arg, u64 generation)
 {
     struct rt_ptimer *pt = arg;
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
     struct rt_proc *p = pt->owner;
+    u32 tid, signo;
+    u64 value;
     rt_task_t *t;
     unsigned int idx;
 
+    /* An expiry claimed before delete or rearm belongs to the old slot. */
+    if (timer_generation[pt - ptimer_pool] != generation)
+        goto out;
     if (!p || !p->used || p->state == RT_PROC_EXITING ||
         p->state == RT_PROC_ZOMBIE) {
         rt_timer_stop(&pt->tm);
-        return;
+        goto out;
     }
     if (pt->target_tid) {
         for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
@@ -40,13 +37,19 @@ static void ptimer_fire(void *arg)
         t = p->leader;
     }
     if (!t)
-        return;
+        goto out;
     if (t->sig_pending & (1u << pt->signo)) {
         pt->overrun++;
-        return;
+        goto out;
     }
-    rt_sig_queueinfo_ctx((long)(pt->target_tid ? pt->target_tid : t->tid),
-                         (u32)pt->signo, pt->value);
+    tid = t->tid;
+    signo = (u32)pt->signo;
+    value = pt->value;
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    rt_sig_queueinfo_ctx((long)tid, signo, value);
+    return;
+out:
+    rt_spin_unlock(&ptimer_slots_lock, d);
 }
 
 void sys_ptimer_exit_all(struct rt_proc *p)
@@ -209,7 +212,7 @@ static void ptimer_snapshot(const struct rt_ptimer *pt, u64 spec[4])
 {
     u64 now = rt_ticks;
     u64 interval = pt ? pt->interval_ns : 0;
-    u64 deadline = pt ? pt->tm.deadline : 0;
+    u64 deadline = pt ? rt_timer_deadline(&pt->tm) : 0;
     u64 remaining = deadline > now ? (deadline - now) * 10000000ULL : 0;
 
     spec[0] = interval / 1000000000ULL;
@@ -228,7 +231,8 @@ static void ptimer_arm(struct rt_ptimer *pt, const u64 spec[4])
     if (value) {
         u64 ticks = (value + 9999999ULL) / 10000000ULL;
 
-        rt_timer_start(&pt->tm, ticks ? ticks : 1, interval != 0);
+        rt_timer_start(&pt->tm, ticks ? ticks : 1, interval != 0,
+                       timer_generation[pt - ptimer_pool] + 1);
     }
 }
 

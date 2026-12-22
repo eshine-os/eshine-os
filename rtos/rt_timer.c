@@ -3,7 +3,15 @@
 #include "rtos.h"
 #include "timer.h"
 
-static rt_timer_t *tp[RT_TMAX];
+/* The tick path compares keys but never dereferences caller-owned timers. */
+static unsigned long timer_lock;
+static struct timer_slot {
+    const rt_timer_t *key;
+    rt_timer_t callback;
+    u64 deadline;
+    u64 period;
+    u64 generation;
+} timers[RT_TMAX];
 
 /* Seqlock-protected timekeeper backed by CNTVCT_EL0 / CNTFRQ_EL0. */
 struct rt_timekeeper {
@@ -605,88 +613,90 @@ int rt_hrtimer_sleep_until(u64 deadline_cycles, u32 clock_id, u8 is_abstime,
     return self->sig_intr ? -ES_EINTR : 0;
 }
 
-void rt_timer_init(rt_timer_t *t, void (*fn)(void *), void *arg)
-{
-    t->deadline = 0;
-    t->period = 0;
-    t->fn = fn;
-    t->arg = arg;
-}
-
-int rt_timer_start(rt_timer_t *t, u64 ticks, int periodic)
+static struct timer_slot *timer_find(const rt_timer_t *key)
 {
     unsigned int i;
 
-    if (!t->fn || ticks == 0)
-        return -1;
-    t->deadline = rt_ticks + ticks;
-    t->period = periodic ? ticks : 0;
-    for (i = 0; i < RT_TMAX; i++) {
-        if (tp[i] == t)
-            return 0;
+    for (i = 0; i < RT_TMAX; i++)
+        if (timers[i].key == key)
+            return &timers[i];
+    return NULL;
+}
+
+void rt_timer_init(rt_timer_t *t, rt_timer_fn fn, void *arg)
+{
+    u64 d = rt_spin_lock(&timer_lock);
+    struct timer_slot *slot = timer_find(t);
+
+    if (slot)
+        slot->key = NULL;
+    t->fn = fn;
+    t->arg = arg;
+    rt_spin_unlock(&timer_lock, d);
+}
+
+int rt_timer_start(rt_timer_t *t, u64 ticks, int periodic, u64 generation)
+{
+    u64 d = rt_spin_lock(&timer_lock);
+    struct timer_slot *slot = timer_find(t);
+    int rc = -1;
+
+    if (!slot)
+        slot = timer_find(NULL);
+    if (slot && t && t->fn && ticks) {
+        slot->key = t;
+        slot->callback = *t;
+        slot->deadline = rt_ticks + ticks;
+        slot->period = periodic ? ticks : 0;
+        slot->generation = generation;
+        rc = 0;
     }
-    for (i = 0; i < RT_TMAX; i++) {
-        if (!tp[i]) {
-            tp[i] = t;
-            return 0;
-        }
-    }
-    return -1;
+    rt_spin_unlock(&timer_lock, d);
+    return rc;
+}
+
+u64 rt_timer_deadline(const rt_timer_t *t)
+{
+    u64 d = rt_spin_lock(&timer_lock);
+    struct timer_slot *slot = timer_find(t);
+    u64 deadline = slot ? slot->deadline : 0;
+
+    rt_spin_unlock(&timer_lock, d);
+    return deadline;
 }
 
 void rt_timer_stop(rt_timer_t *t)
 {
-    unsigned int i;
+    u64 d = rt_spin_lock(&timer_lock);
+    struct timer_slot *slot = timer_find(t);
 
-    t->deadline = 0;
-    t->period = 0;
-    for (i = 0; i < RT_TMAX; i++) {
-        if (tp[i] == t)
-            tp[i] = NULL;
-    }
+    if (slot)
+        slot->key = NULL;
+    rt_spin_unlock(&timer_lock, d);
 }
 
 void rt_timer_tick(void)
 {
     unsigned int i;
 
-    /* Validate pool membership before dereferencing a timer. */
-    static u8 guard_hit;
-
-    if (!guard_hit) {
-        for (i = 0; i < RT_TMAX; i++) {
-            u64 v = (u64)tp[i];
-
-            u64 base = (u64)rt_pool_base();
-
-            if (v != 0 && !rt_ptimer_in_pool((void *)v) &&
-                (v < base ||
-                 v >= base + (u64)RT_POOL_MAX * sizeof(rt_task_t) ||
-                 (v - base) % sizeof(rt_task_t) != 0)) {
-                rt_puts_u64("tp-corrupt tick=", rt_ticks, " idx=");
-                rt_puts_u64("", i, " val=");
-                rt_puts_hex("", v, " cur=");
-                rt_puts(rt_cur->name);
-                rt_puts("\n");
-                guard_hit = 1;
-                break;
-            }
-        }
-    }
     for (i = 0; i < RT_TMAX; i++) {
-        rt_timer_t *t = tp[i];
+        struct timer_slot *slot = &timers[i];
+        rt_timer_t callback;
+        u64 generation;
+        u64 d = rt_spin_lock(&timer_lock);
 
-        if (!t || !t->deadline)
+        if (!slot->key || (s64)(rt_ticks - slot->deadline) < 0) {
+            rt_spin_unlock(&timer_lock, d);
             continue;
-        if ((long long)rt_ticks - (long long)t->deadline >= 0) {
-            if (t->period)
-                t->deadline += t->period;
-            else {
-                /* The callback still needs the timer. */
-                t->deadline = 0;
-                tp[i] = NULL;
-            }
-            t->fn(t->arg);
         }
+        callback = slot->callback;
+        generation = slot->generation;
+        if (slot->period)
+            slot->deadline += slot->period;
+        else
+            slot->key = NULL;
+        rt_spin_unlock(&timer_lock, d);
+        /* A callback may stop its own periodic timer. */
+        callback.fn(callback.arg, generation);
     }
 }

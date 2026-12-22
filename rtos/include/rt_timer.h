@@ -7,15 +7,16 @@
 
 #define RT_TMAX 8u
 
+typedef void (*rt_timer_fn)(void *, u64 generation);
+
 typedef struct rt_timer {
-    u64 deadline;
-    u64 period;
-    void (*fn)(void *);
+    rt_timer_fn fn;
     void *arg;
 } rt_timer_t;
 
-void rt_timer_init(rt_timer_t *t, void (*fn)(void *), void *arg);
-int  rt_timer_start(rt_timer_t *t, u64 ticks, int periodic);
+void rt_timer_init(rt_timer_t *t, rt_timer_fn fn, void *arg);
+int  rt_timer_start(rt_timer_t *t, u64 ticks, int periodic, u64 generation);
+u64 rt_timer_deadline(const rt_timer_t *t);
 void rt_timer_stop(rt_timer_t *t);
 void rt_timer_tick(void);
 

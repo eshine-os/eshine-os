@@ -474,14 +474,16 @@ void rt_demo_overflow(void)
 static rt_timer_t swt_os, swt_pd, swt_late;
 static unsigned int swt_pd_count;
 
-static void swt_oneshot_cb(void *arg)
+static void swt_oneshot_cb(void *arg, u64 generation)
 {
+    (void)generation;
     (void)arg;
     rt_puts("swt: oneshot fired\n");
 }
 
-static void swt_periodic_cb(void *arg)
+static void swt_periodic_cb(void *arg, u64 generation)
 {
+    (void)generation;
     (void)arg;
     swt_pd_count++;
     rt_puts_u64("swt: periodic ", swt_pd_count, "\n");
@@ -491,8 +493,9 @@ static void swt_periodic_cb(void *arg)
     }
 }
 
-static void swt_late_cb(void *arg)
+static void swt_late_cb(void *arg, u64 generation)
 {
+    (void)generation;
     (void)arg;
     rt_puts("swt: late fired\n");
 }
@@ -513,8 +516,8 @@ void rt_demo_swt(void)
     rt_timer_init(&swt_pd, swt_periodic_cb, NULL);
     rt_timer_init(&swt_late, swt_late_cb, NULL);
     swt_pd_count = 0;
-    if (rt_timer_start(&swt_os, 30, 0) || rt_timer_start(&swt_pd, 15, 1) ||
-        rt_timer_start(&swt_late, 50, 0)) {
+    if (rt_timer_start(&swt_os, 30, 0, 0) || rt_timer_start(&swt_pd, 15, 1, 0) ||
+        rt_timer_start(&swt_late, 50, 0, 0)) {
         rt_puts("swtdemo: timer pool full\n");
         return;
     }
