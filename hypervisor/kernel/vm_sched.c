@@ -553,18 +553,6 @@ bool sched_pump(void)
     return progressed;
 }
 
-void hv_sp_el1_tramp_hit(struct vcpu *v, u64 val, u64 tag)
-{
-    console_puts("[SP_EL1-TRAMP] cpu=");
-    util_putdec(cpu_id());
-    console_puts(" vcpu=");
-    util_putdec(v->idx);
-    console_puts(" val=");
-    console_puthex(val);
-    console_puts(" tag=");
-    console_puthex(tag);
-    console_puts("\n");
-}
 
 void pump_cpu(u32 cpu)
 {

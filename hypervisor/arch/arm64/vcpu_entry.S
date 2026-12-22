@@ -63,40 +63,12 @@ el1_serror_entry:
 .global el1_trap
 el1_trap:
     save_guest_frame
-    ldr     x9, [x0, #248]
-    movz    x10, #0x4018, lsl #16
-    movk    x10, #0x8e00
-    cmp     x9, x10
-    b.lo    8f
-    movz    x10, #0x4018, lsl #16
-    movk    x10, #0x9180
-    cmp     x9, x10
-    b.hs    8f
-    mov     x28, x0
-    mov     x1, x9
-    mov     x2, #1
-    bl      hv_sp_el1_tramp_hit
-    mov     x0, x28
-8:
     b       el1_sync
 
 .global trap_resume
 trap_resume:
     ldr     x1, [x0, #248]
     msr     sp_el1, x1
-    movz    x9, #0x4018, lsl #16
-    movk    x9, #0x8e00
-    cmp     x1, x9
-    b.lo    7f
-    movz    x9, #0x4018, lsl #16
-    movk    x9, #0x9180
-    cmp     x1, x9
-    b.hs    7f
-    mov     x28, x0
-    mov     x2, #3
-    bl      hv_sp_el1_tramp_hit
-    mov     x0, x28
-7:
     ldr     x1, [x0, #416]
     msr     sp_el0, x1
     ldr     x1, [x0, #432]             /* Linux keeps its per-CPU base here. */
