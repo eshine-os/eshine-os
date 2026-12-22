@@ -4,24 +4,7 @@
 #include "kernel/include/console.h"
 #include "kernel/include/util.h"
 
-#define UART_DR   0x00UL
-#define UART_FR   0x18UL
-#define UART_IBRD 0x24UL
-#define UART_FBRD 0x28UL
-#define UART_LCRH 0x2CUL
-#define UART_CR   0x30UL
-#define UART_IFLS 0x34UL
-#define UART_IMSC 0x38UL
-#define UART_RIS  0x3CUL
-#define UART_MIS  0x40UL
-#define UART_ICR  0x44UL
-#define UART_DMACR 0x48UL
-#define FR_RXFE   (1u << 4)
-#define FR_TXFF   (1u << 5)
-#define IRQ_RX    (1u << 4)
-#define CR_UARTEN 0x001u
-#define CR_TXE    0x100u
-#define CR_RXE    0x200u
+#include "drivers/include/pl011_regs.h"
 
 void vuart_init(struct vuart *vu)
 {

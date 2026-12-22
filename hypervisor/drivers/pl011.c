@@ -2,28 +2,10 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "drivers/include/uart.h"
 #include "drivers/include/pl011.h"
+#include "drivers/include/pl011_regs.h"
 #include "platform/platform.h"
 
 #define UART0_BASE      PLAT_UART_BASE
-#define UART_DR         0x00
-#define UART_FR         0x18
-#define UART_IBRD       0x24
-#define UART_FBRD       0x28
-#define UART_LCRH       0x2c
-#define UART_CR         0x30
-#define UART_IMSC       0x38
-#define UART_ICR        0x44
-
-#define FR_TXFF         (1u << 5)
-#define FR_RXFE         (1u << 4)
-
-#define LCRH_FEN        (1u << 6)
-#define LCRH_WLEN_8N1   (3u << 5)
-
-#define CR_UARTEN       (1u << 0)
-#define CR_TXE          (1u << 8)
-#define CR_RXE          (1u << 9)
-
 static inline void wr(u32 off, u32 v)
 {
     *(volatile u32 *)(UART0_BASE + off) = v;
