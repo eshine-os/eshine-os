@@ -6,6 +6,7 @@
 #include "hvc.h"
 #include "timer.h"
 #include "fdt.h"
+#include "xvm.h"
 
 #ifndef GUEST_ID
 #define GUEST_ID 0
@@ -24,12 +25,6 @@
 #define GBUF_MAX 128
 
 static char linebuf[GBUF_MAX];
-/* Keep the sequence and acknowledgement fields in sync with rt_xvm.c. */
-struct xvm_win {
-    volatile u64 seq;
-    volatile u64 ack;
-    char text[64];
-};
 static volatile unsigned int wake_count;
 static volatile unsigned int vgic_test_seen[4];
 static volatile unsigned int vgic_test_count;
@@ -386,7 +381,7 @@ void guest_main(void)
                 puts_uart("releasing console...\n");
                 hvc_host();
             } else if (streq(linebuf, "xvm")) {
-                struct xvm_win *w = (struct xvm_win *)0x41200000UL;
+                struct xvm_win *w = (struct xvm_win *)PLAT_XVM_SHM_IPA;
 
                 puts_uart("xvm: waiting for vm0...\n");
                 while (w->ack == w->seq)

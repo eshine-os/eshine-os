@@ -144,7 +144,7 @@ container-build:
 container-verify:
 	scripts/container.sh verify --suite smoke
 
-guest/main1.o: guest/main.c guest/hvc.h guest/mmio.h guest/miniuart.h guest/gic.h guest/timer.h guest/virtio.h guest/fdt.h
+guest/main1.o: guest/main.c guest/hvc.h guest/mmio.h guest/miniuart.h guest/gic.h guest/timer.h guest/virtio.h guest/fdt.h guest/xvm.h
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
 
 guest2.elf: guest/start.o guest/vec.o guest/main1.o guest/linker.ld

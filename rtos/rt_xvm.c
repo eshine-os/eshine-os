@@ -1,13 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
-
-/* The writer can reuse the payload once ack catches up with seq. */
-struct xvm_win {
-    volatile u64 seq;
-    volatile u64 ack;
-    char text[64];
-};
+#include "xvm.h"
 
 #define XVM_WIN ((struct xvm_win *)RT_XVM_BASE)
 
