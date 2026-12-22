@@ -42,7 +42,7 @@ static rt_task_t *pf_task_live(u32 cursor, u32 *out_next)
     u32 live = 0, i;
 
     for (i = 0; i < RT_POOL_MAX; i++) {
-        if (pool[i].state == RT_FREE)
+        if (!rt_task_is_live(&pool[i]))
             continue;
         if (live == cursor) {
             *out_next = live + 1;

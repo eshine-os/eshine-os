@@ -446,6 +446,13 @@ long rt_as_attach_shm(struct rt_proc *p, u32 id, const u64 *pages, u32 count);
 int  rt_as_detach_shm(struct rt_proc *p, u32 id);
 struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code);
 void rt_proc_reap(struct rt_proc *p);
+static inline bool rt_task_is_live(const rt_task_t *t)
+{
+    return t->state != RT_FREE && t->state != RT_DEAD &&
+           t->state != RT_CREATING;
+}
+
+rt_task_t *rt_task_find_by_id(u64 tid);
 rt_task_t *rt_ps_first(unsigned int *idx);
 rt_task_t *rt_ps_next(unsigned int *idx);
 rt_task_t *rt_idle_task(unsigned int cpu);

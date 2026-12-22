@@ -18,7 +18,6 @@ static void ptimer_fire(void *arg, u64 generation)
     u32 tid, signo;
     u64 value;
     rt_task_t *t;
-    unsigned int idx;
 
     /* An expiry claimed before delete or rearm belongs to the old slot. */
     if (timer_generation[pt - ptimer_pool] != generation)
@@ -28,14 +27,7 @@ static void ptimer_fire(void *arg, u64 generation)
         rt_timer_stop(&pt->tm);
         goto out;
     }
-    if (pt->target_tid) {
-        for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
-            if (t->state != RT_FREE && t->state != RT_DEAD &&
-                t->state != RT_CREATING && t->tid && t->tid == pt->target_tid)
-                break;
-    } else {
-        t = p->leader;
-    }
+    t = pt->target_tid ? rt_task_find_by_id(pt->target_tid) : p->leader;
     if (!t)
         goto out;
     if (t->sig_pending & (1u << pt->signo)) {

@@ -52,9 +52,8 @@ void rt_health_show(void)
     unsigned int idx = 0, tasks = 0;
     rt_task_t *t;
 
-    while ((t = rt_ps_next(&idx)) != NULL) {
-        if (t != rt_idle_task(0) && t->state != RT_FREE &&
-            t->state != RT_DEAD)
+    for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx)) {
+        if (t != rt_idle_task(0) && rt_task_is_live(t))
             tasks++;
     }
     rt_puts_u64("health: uptime ", (u64)rt_ticks, " tick");

@@ -622,6 +622,17 @@ rt_task_t *rt_ps_next(unsigned int *idx)
     return NULL;
 }
 
+rt_task_t *rt_task_find_by_id(u64 tid)
+{
+    unsigned int idx;
+    rt_task_t *t;
+
+    for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx))
+        if (rt_task_is_live(t) && tid && t->tid == tid)
+            return t;
+    return NULL;
+}
+
 int rt_task_in_pool(rt_task_t *t)
 {
     return t >= pool && t < pool + RT_POOL_MAX;

@@ -659,8 +659,7 @@ long sys_demo(u64 *frame)
         if (!who)
             return (long)__atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED);
         for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
-            if (cand->state != RT_FREE && cand->state != RT_DEAD &&
-                cand->state != RT_CREATING && cand->proc == p &&
+            if (rt_task_is_live(cand) && cand->proc == p &&
                 cand->tid == who)
                 return (long)__atomic_load_n(&cand->prio, __ATOMIC_RELAXED);
         }
@@ -718,8 +717,7 @@ static rt_task_t *sched_target(long pid, struct rt_proc **pp)
         rt_task_t *cand;
 
         for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
-            if (cand->state != RT_FREE && cand->state != RT_DEAD &&
-                cand->state != RT_CREATING && cand->proc &&
+            if (rt_task_is_live(cand) && cand->proc &&
                 cand->tid == (u64)pid) {
                 if (pp)
                     *pp = cand->proc;
@@ -1018,8 +1016,7 @@ long sys_get_robust_list(u64 *frame)
             rt_task_t *cand;
 
             for (cand = rt_ps_first(&idx); cand; cand = rt_ps_next(&idx)) {
-                if (cand->state != RT_FREE && cand->state != RT_DEAD &&
-                    cand->state != RT_CREATING && cand->proc &&
+                if (rt_task_is_live(cand) && cand->proc &&
                     cand->tid && cand->tid == (u64)who) {
                     t = cand;
                     break;
