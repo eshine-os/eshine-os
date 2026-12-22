@@ -157,7 +157,7 @@ RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Iguest
 RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
 	rtos/rt_mm0.o rtos/rt_syscall.o rtos/sys_proc.o rtos/sys_demo.o rtos/sys_mm.o \
 	rtos/sys_ipc.o rtos/sys_fs.o rtos/sys_time.o \
-          rtos/rt_uart.o rtos/rt_shell.o rtos/ux_elf.o rtos/ux_svc_gov.o \
+          rtos/rt_uart.o rtos/rt_shell.o rtos/ux_demos_core.o rtos/ux_demos_posix.o rtos/ux_elf.o rtos/ux_svc_gov.o \
           rtos/rt_main.o rtos/rt_fp.o \
           rtos/rt_sync.o rtos/rt_ipc.o rtos/rt_demo.o rtos/rt_timer.o \
           rtos/rt_as.o rtos/rt_msg.o rtos/rt_fsrv.o rtos/rt_tty.o rtos/rt_ramfs.o rtos/ramfs.o \

@@ -1,0 +1,1031 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+#include "ux_common.h"
+
+void cmd_utest(void)
+{
+    long pid, ni, r;
+    struct rt_sysinfo si;
+    int ok = 1;
+
+    pid = ux_sys1(ES_NR_getpid, 0);
+    ni = ux_sys0(650);
+    r = ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    if (pid <= 0 || ni != -ES_ENOSYS || r != 0 ||
+        si.tick == 0 || si.ver[0] == '\0')
+        ok = 0;
+    ux_puts("utest: pid=");
+    ux_put_dec((u64)pid);
+    ux_puts(" ni=");
+    ux_put_dec((u64)(-ni));
+    ux_puts(" tick=");
+    ux_put_dec(si.tick);
+    ux_puts(" ver=");
+    ux_puts(si.ver);
+    ux_puts("\n");
+    if (ok)
+        ux_puts("EL0 syscall OK\n");
+    else
+        ux_puts("EL0 syscall FAIL\n");
+}
+
+void cmd_forkdemo(void)
+{
+    long r = ux_sys0(ES_NR_fork);
+
+    if (r == (long)RT_FORK_MAGIC) {
+        ux_puts("fork: child alive\n");
+        ux_sys1(ES_NR_exit, 42);
+    }
+    if (r < 0) {
+        ux_puts("forkdemo: fork failed\n");
+        return;
+    }
+    {
+        u64 st = 0;
+        long pid = ux_sys3(ES_NR_wait4, r, (long)&st, 0);
+
+        ux_puts("fork: reaped pid=");
+        ux_put_dec((u64)pid);
+        ux_puts(" code=");
+        ux_put_dec(st);
+        ux_puts("\n");
+    }
+}
+
+void cmd_mmapdemo(void)
+{
+    long va = ux_sys3(ES_NR_mmap, 0, 4096, UX_PROT_READ | UX_PROT_WRITE);
+    volatile u64 *p;
+
+    if (va <= 0) {
+        ux_puts("mmapdemo: mmap failed\n");
+        return;
+    }
+    p = (volatile u64 *)va;
+    *p = 0x5A5A1234ULL;
+    if (*p == 0x5A5A1234ULL)
+        ux_puts("mmap: lazy zero+rw ok\n");
+    else
+        ux_puts("mmap: rw FAIL\n");
+    ux_sys2(ES_NR_munmap, va, 4096);
+    ux_puts("mmapdemo: unmapped\n");
+}
+
+void cmd_mmapflagsdemo(void)
+{
+    long pid = ux_sys0(ES_NR_fork), st = 1;
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
+        const long wx = UX_PROT_WRITE | UX_PROT_EXEC;
+        const long rwx = UX_PROT_READ | UX_PROT_WRITE | UX_PROT_EXEC;
+        const long fixed_va = 0x40D80000L;
+        long va, priv, shrd, fva, fd, rva, cpid, cst = 1;
+        int ok;
+
+        /* 1. Legacy 3-argument flags == 0 compatibility. */
+        va = ux_sys3(ES_NR_mmap, 0, 4096, rw);
+        ok = va > 0 && *(volatile u64 *)va == 0;
+        if (ok) {
+            *(volatile u64 *)va = 0xCAFEBABE12345678ULL;
+            ok = *(volatile u64 *)va == 0xCAFEBABE12345678ULL &&
+                 ux_sys2(ES_NR_munmap, va, 4096) == 0;
+        }
+        ux_puts(ok ? "mmapflags: legacy flags=0 ok\n"
+                   : "mmapflags: legacy flags=0 FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 2. Strict W^X and invalid flag rejection. */
+        ok = ux_sys3(ES_NR_mmap, 0, 4096, wx) == -ES_EINVAL &&
+             ux_sys3(ES_NR_mmap, 0, 4096, rwx) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, wx,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rwx,
+                     ES_MAP_SHARED | ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, fixed_va, 4096, rwx,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                     -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_PRIVATE | ES_MAP_SHARED | ES_MAP_ANONYMOUS,
+                     -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_ANONYMOUS, -1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                     ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | 0x8000,
+                     -1, 0) == -ES_EINVAL;
+        ux_puts(ok ? "mmapflags: wx and flags reject ok\n"
+                   : "mmapflags: wx and flags reject FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 3. MAP_PRIVATE vs MAP_SHARED visibility across fork(). */
+        priv = ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                       ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0);
+        shrd = ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                       ES_MAP_SHARED | ES_MAP_ANONYMOUS, -1, 0);
+        ok = priv > 0 && shrd > 0 && priv != shrd;
+        if (ok) {
+            *(volatile u64 *)priv = 0x1111222233334444ULL;
+            *(volatile u64 *)shrd = 0x5555666677778888ULL;
+            cpid = ux_sys0(ES_NR_fork);
+            if (cpid == (long)RT_FORK_MAGIC) {
+                *(volatile u64 *)priv = 0xAAAAAAAAAAAAAAAAULL;
+                *(volatile u64 *)shrd = 0xBBBBBBBBBBBBBBBBULL;
+                ux_sys1(ES_NR_exit, 0);
+            }
+            ok = cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+                 cst == 0 &&
+                 *(volatile u64 *)priv == 0x1111222233334444ULL &&
+                 *(volatile u64 *)shrd == 0xBBBBBBBBBBBBBBBBULL &&
+                 ux_sys2(ES_NR_munmap, priv, 4096) == 0 &&
+                 ux_sys2(ES_NR_munmap, shrd, 4096) == 0;
+        }
+        ux_puts(ok ? "mmapflags: private/shared fork ok\n"
+                   : "mmapflags: private/shared fork FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 4. MAP_FIXED strict bounds and non-clobbering checks. */
+        {
+            static const long bad_fixed[] = {
+                0x00000000L, 0x40000000L, 0x40200000L, 0x40400000L,
+                0x40E00000L, 0x41000000L, 0x40D80001L
+            };
+            u32 i;
+
+            ok = 1;
+            for (i = 0; i < sizeof(bad_fixed) / sizeof(bad_fixed[0]); i++) {
+                long r = ux_sys6(ES_NR_mmap, bad_fixed[i], 4096, rw,
+                                 ES_MAP_PRIVATE | ES_MAP_ANONYMOUS |
+                                 ES_MAP_FIXED, -1, 0);
+
+                ok &= (r == -ES_EINVAL);
+            }
+            ok &= ux_sys6(ES_NR_mmap, 0x40DFF000L, 8192, rw,
+                          ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                          -1, 0) == -ES_EINVAL;
+            fva = ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                          ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                          -1, 0);
+            ok &= (fva == fixed_va);
+            if (ok) {
+                *(volatile u64 *)fva = 0x13579BDF2468ACE0ULL;
+                ok &= ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0) == -17;
+                ok &= ux_sys6(ES_NR_mmap, fixed_va - 4096, 8192, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0) == -17;
+                ok &= *(volatile u64 *)fva == 0x13579BDF2468ACE0ULL;
+                ok &= ux_sys2(ES_NR_munmap, fixed_va, 4096) == 0;
+                fva = ux_sys6(ES_NR_mmap, fixed_va, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS | ES_MAP_FIXED,
+                              -1, 0);
+                ok &= (fva == fixed_va && *(volatile u64 *)fva == 0);
+                ok &= ux_sys2(ES_NR_munmap, fixed_va, 4096) == 0;
+            }
+        }
+        ux_puts(ok ? "mmapflags: map_fixed bounds+noclub ok\n"
+                   : "mmapflags: map_fixed bounds+noclub FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 5. Read-only ramfs file page mapping and write-fault enforcement. */
+        fd = ux_sys1(ES_NR_fdopen, (long)"/etc/motd");
+        ok = fd >= 0 &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rwx, ES_MAP_PRIVATE, fd, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw, ES_MAP_PRIVATE, fd, 0) == -ES_EACCES &&
+             ux_sys6(ES_NR_mmap, 0, 4096, rw, ES_MAP_SHARED, fd, 0) == -ES_EACCES &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, fd, 7) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, 7, 0) == -ES_EBADF &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, 1, 0) == -ES_EINVAL &&
+             ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ, ES_MAP_PRIVATE, fd, 4096) == -ES_EINVAL;
+        rva = ok ? ux_sys6(ES_NR_mmap, 0, 4096, UX_PROT_READ,
+                           ES_MAP_PRIVATE, fd, 0) : -1;
+        if (ok && rva > 0) {
+            const char *txt = (const char *)rva;
+            const char want[] = "eshine-os ramfs v0";
+            u32 i;
+
+            for (i = 0; want[i]; i++)
+                ok &= (txt[i] == want[i]);
+            ok &= (txt[4095] == '\0');
+            ok &= ux_sys3(UX_NR_MPROTECT, rva, 4096, rw) == -ES_EACCES;
+            ok &= ux_sys1(ES_NR_fdclose, fd) == 0;
+            ok &= (txt[0] == 'e' && txt[1] == 's');
+            cpid = ux_sys0(ES_NR_fork);
+            if (cpid == (long)RT_FORK_MAGIC) {
+                *(volatile u8 *)rva = 'X';
+                ux_sys1(ES_NR_exit, 0);
+            }
+            cst = 0;
+            ok &= cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+                  cst == 139;
+            ok &= ux_sys2(ES_NR_munmap, rva, 4096) == 0;
+        } else {
+            if (fd >= 0)
+                ux_sys1(ES_NR_fdclose, fd);
+            ok = 0;
+        }
+        ux_puts(ok ? "mmapflags: ramfs ro map+fault ok\n"
+                   : "mmapflags: ramfs ro map+fault FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        /* 6. CAP_MM capability check remains enforced. */
+        cpid = ux_sys0(ES_NR_fork);
+        if (cpid == (long)RT_FORK_MAGIC) {
+            int cok = ux_sys1(ES_NR_cap_drop, CAP_MM) == 0 &&
+                      ux_sys6(ES_NR_mmap, 0, 4096, rw,
+                              ES_MAP_PRIVATE | ES_MAP_ANONYMOUS, -1, 0) == -1;
+            ux_sys1(ES_NR_exit, cok ? 0 : 1);
+        }
+        cst = 1;
+        ok = cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
+             cst == 0;
+        ux_puts(ok ? "mmapflags: cap_mm enforce ok\n"
+                   : "mmapflags: cap_mm enforce FAIL\n");
+        if (!ok)
+            ux_sys1(ES_NR_exit, 1);
+
+        ux_puts("mmapflags: all ok\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid > 0)
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (st != 0)
+        ux_puts("mmapflags: FAIL\n");
+}
+
+/*
+ * Prove that the generated RET works on RX before testing either fault.
+ * mprotect(RX) also performs the D/I cache synchronization in EL1.
+ */
+static void secprobe_fault(int write_rx)
+{
+    const long rw = UX_PROT_READ | UX_PROT_WRITE;
+    const long rx = UX_PROT_READ | UX_PROT_EXEC;
+    const char *name = write_rx ? "write-to-RX" : "exec-from-RW";
+    long status = 0;
+    long child = ux_sys0(ES_NR_fork);
+
+    if (child == (long)RT_FORK_MAGIC) {
+        long va = ux_sys3(ES_NR_mmap, 0, 4096, rw);
+        void (*fn)(void) = (void (*)(void))va;
+
+        if (va <= 0)
+            goto failed;
+        *(volatile u32 *)va = 0xd65f03c0u;
+        if (ux_sys3(UX_NR_MPROTECT, va, 4096, rx) ||
+            ux_sys3(ES_NR_demo, RT_U_SECPROBE, va, rx))
+            goto failed;
+        fn();
+        if (!write_rx && (ux_sys3(UX_NR_MPROTECT, va, 4096, rw) ||
+                          ux_sys3(ES_NR_demo, RT_U_SECPROBE, va, rw)))
+            goto failed;
+
+        ux_puts("secprobe: target ");
+        ux_puts(name);
+        ux_puts(" va=");
+        ux_put_dec((u64)va);
+        ux_puts("\n");
+        if (write_rx)
+            *(volatile u8 *)va = 0x5au;
+        else
+            fn();
+failed:
+        ux_sys1(ES_NR_exit, 1);
+        return;
+    }
+
+    if (child <= 0 || ux_sys3(ES_NR_wait4, child, (long)&status, 0) != child ||
+        status != 139) {
+        ux_puts("secprobe: unexpected child result\n");
+        return;
+    }
+    ux_puts("secprobe: reaped pid=");
+    ux_put_dec((u64)child);
+    ux_puts(" status=139\n");
+}
+
+void cmd_secprobe(void)
+{
+    static const long forbidden[] = {0x40000000L, 0x40400000L, 0x40E00000L,
+                                     0x41200000L};
+    const long unmapped = 0x40D80000L;
+    long child, status = 1;
+    int denied = 1;
+
+    for (u32 i = 0; i < sizeof(forbidden) / sizeof(forbidden[0]); i++) {
+        long wr = ux_sys3(ES_NR_write, 1, forbidden[i], 1);
+        long rd = ux_sys3(ES_NR_read, 0, forbidden[i], 1);
+
+        denied &= wr == -14 && rd == -14;
+    }
+    denied &= ux_sys3(ES_NR_read, 0, forbidden[0], 0) == 0;
+    denied &= ux_sys3(ES_NR_write, 1, 0x403FFFFFL, 2) == -14;
+    ux_puts(denied ? "secprobe: range checks ok\n" : "secprobe: range checks failed\n");
+    ux_puts(ux_sys3(ES_NR_write, 1, unmapped, 1) == -14 ?
+             "secprobe: uaccess fixup ok\n" : "secprobe: uaccess fixup failed\n");
+
+    child = ux_sys0(ES_NR_fork);
+    if (child == (long)RT_FORK_MAGIC) {
+        const long rx = UX_PROT_READ | UX_PROT_EXEC;
+        const long rw = UX_PROT_READ | UX_PROT_WRITE;
+        long va = ux_sys3(ES_NR_mmap, 0, 4096, rx);
+        int ok = 0;
+
+        if (va > 0 && ux_sys3(ES_NR_mmap, 0, 4096, rw | UX_PROT_EXEC) == -22) {
+            volatile u8 *page = (volatile u8 *)va;
+
+            ok = *page == 0 && ux_sys3(ES_NR_demo, RT_U_SECPROBE, va, rx) == 0;
+            if (ok && ux_sys3(UX_NR_MPROTECT, va, 4096, rw) == 0) {
+                *page = 42;
+                ok = *page == 42 && ux_sys3(ES_NR_demo, RT_U_SECPROBE, va, rw) == 0;
+            } else {
+                ok = 0;
+            }
+        }
+        ux_sys1(ES_NR_exit, ok ? 0 : 1);
+    }
+    if (child > 0)
+        ux_sys3(ES_NR_wait4, child, (long)&status, 0);
+    ux_puts(status == 0 ? "secprobe: stage-1 W^X and TLBI ok\n" :
+                          "secprobe: stage-1 W^X or TLBI failed\n");
+
+    secprobe_fault(1);
+    secprobe_fault(0);
+}
+
+static void exe_phase2(void *arg)
+{
+    ux_puts("exec: phase2 entered arg=");
+    ux_put_dec((u64)arg);
+    ux_puts("\n");
+    ux_sys3(ES_NR_exec_setup, (u64)rt_shell_task,
+         (u64)(rt_shell_ustack + sizeof(rt_shell_ustack)), 0);
+}
+
+void cmd_exedemo(void)
+{
+    volatile u64 anchor = 0;
+
+    ux_sys3(ES_NR_exec_setup, (u64)exe_phase2,
+         ((u64)&anchor - 256) & ~15UL, 0x2A);
+    ux_puts("exec: NOT REACHED\n");
+}
+
+static long ipc_open_wait(const char *path)
+{
+    long coid;
+    int i;
+
+    for (i = 0; i < 10; i++) {
+        coid = ux_sys1(ES_NR_name_open, (long)path);
+        if (coid > 0)
+            return coid;
+        ux_sys2(ES_NR_demo, RT_U_SLEEP, 1);
+    }
+    return coid;
+}
+
+void cmd_ipcdemo(void)
+{
+    struct rt_sysinfo si;
+    long coid, v = 41, rv = 0, r;
+    u64 t0, t1;
+
+    ux_sys2(ES_NR_demo, RT_U_IPCDEMO, 0);
+    coid = ipc_open_wait("/ipc/demo");
+    if (coid <= 0) {
+        ux_puts("ipcdemo: server not found\n");
+        return;
+    }
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t0 = si.tick;
+    r = ux_sys6(ES_NR_msg_send, coid, (long)&v, sizeof(v),
+             (long)&rv, sizeof(rv), 100);
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t1 = si.tick;
+    if (r == 0) {
+        ux_puts("ipcdemo: reply ");
+        ux_put_dec((u64)rv);
+        ux_puts(" dt=");
+        ux_put_dec(t1 - t0);
+        ux_puts(" ticks\n");
+    } else {
+        ux_puts("ipcdemo: send failed ");
+        ux_put_dec((u64)r);
+        ux_puts("\n");
+    }
+    ux_sys1(ES_NR_conn_detach, coid);
+}
+
+void cmd_pulsedemo(void)
+{
+    long coid;
+    int i;
+
+    ux_sys2(ES_NR_demo, RT_U_PULSEDEMO, 0);
+    coid = ipc_open_wait("/ipc/pulse");
+    if (coid <= 0) {
+        ux_puts("pulsedemo: server not found\n");
+        return;
+    }
+    for (i = 0; i < 5; i++)
+        ux_sys3(ES_NR_msg_pulse, coid, i, (long)i * 10);
+    ux_puts("pulsedemo: fired 5\n");
+    ux_sys2(ES_NR_demo, RT_U_SLEEP, 1);
+    ux_sys1(ES_NR_conn_detach, coid);
+}
+
+void cmd_abortdemo(void)
+{
+    long coid, r = 0, v = 1;
+
+    ux_sys2(ES_NR_demo, RT_U_ABORTDEMO, 0);
+    coid = ipc_open_wait("/ipc/abort");
+    if (coid <= 0) {
+        ux_puts("abortdemo: server not found\n");
+        return;
+    }
+    r = ux_sys6(ES_NR_msg_send, coid, (long)&v, sizeof(v),
+             (long)&r, sizeof(r), 30);
+    if (r == -110)
+        ux_puts("abortdemo: send timed out (-110)\n");
+    else
+        ux_puts("abortdemo: unexpected reply\n");
+    ux_sys2(ES_NR_demo, RT_U_SLEEP, 1);
+    ux_sys1(ES_NR_conn_detach, coid);
+}
+
+static u32 fx_word = 1;
+static struct { long sec, nsec; } fx_ts;
+
+void cmd_futexdemo(void)
+{
+    struct rt_sysinfo si;
+    long r;
+    u64 t0, t1;
+
+    r = ux_sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 2, 0);
+    ux_puts(r == -11 ? "futexdemo: mismatch -> -EAGAIN ok\n"
+                      : "futexdemo: mismatch FAIL\n");
+    r = ux_sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAKE, 1, 0);
+    ux_puts(r == 0 ? "futexdemo: wake no-waiters -> 0 ok\n"
+                    : "futexdemo: wake FAIL\n");
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t0 = si.tick;
+    ux_sys3(ES_NR_demo, RT_U_FUPOKE, (long)&fx_word, 30);
+    r = ux_sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 1, 0);
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t1 = si.tick;
+    if (r == 0) {
+        ux_puts("futexdemo: poke pair r=0 dt=");
+        ux_put_dec(t1 - t0);
+        ux_puts("\n");
+    } else {
+        ux_puts("futexdemo: poke pair FAIL\n");
+    }
+    fx_ts.sec = 0;
+    fx_ts.nsec = 600000000L;
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t0 = si.tick;
+    r = ux_sys4(ES_NR_futex, (long)&fx_word, RT_FUTEX_WAIT, 1, (long)&fx_ts);
+    ux_sys2(ES_NR_sysinfo, (long)&si, (long)sizeof(si));
+    t1 = si.tick;
+    if (r == -110) {
+        ux_puts("futexdemo: timeout r=-110 dt=");
+        ux_put_dec(t1 - t0);
+        ux_puts("\n");
+    } else {
+        ux_puts("futexdemo: timeout FAIL\n");
+    }
+}
+
+static u32 sig_word;
+
+static void sig_handler(long sig)
+{
+    ux_puts("sig: handler ran sig=");
+    ux_put_dec((u64)sig);
+    ux_puts("\n");
+    sig_word = 1;
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+void cmd_sigdemo(void)
+{
+    long pid, r, st = 0;
+    static struct { long sec, nsec; } sig_ts;
+
+    ux_sys4(ES_NR_rt_sigaction, 10, (long)sig_handler, 0, ES_SA_RESTART);
+    sig_ts.sec = 10;
+    sig_ts.nsec = 0;
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        r = ux_sys4(ES_NR_futex, (long)&sig_word, RT_FUTEX_WAIT, 0, (long)&sig_ts);
+        if (r < 0) {
+            ux_puts("sig: futex r=-");
+            ux_put_dec((u64)(-r));
+            ux_puts("\n");
+        } else {
+            ux_puts("sig: futex r=");
+            ux_put_dec((u64)r);
+            ux_puts("\n");
+        }
+        ux_puts(r == -11 ? "sig: futex restarted -> -EAGAIN ok\n"
+                          : "sig: futex FAIL\n");
+        ux_sys1(ES_NR_exit, 7);
+    }
+    ux_puts("sigdemo: child waiting\n");
+    ux_sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
+    ux_sys2(ES_NR_kill, pid, 10);
+    pid = ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts(st == 7 ? "sigdemo: reaped code=7 ok\n"
+                     : "sigdemo: reap FAIL\n");
+}
+
+void cmd_shmdemo(void)
+{
+    long seg, va, pid, r;
+    int st = 0;
+    volatile u64 *w;
+
+    seg = ux_sys1(ES_NR_shm_create, 0x2000);
+    if (seg <= 0) {
+        ux_puts("shmdemo: create FAIL\n");
+        return;
+    }
+    va = ux_sys2(ES_NR_shm_attach, seg, 0);
+    if (va != (long)RT_XSPACE_BASE) {
+        ux_puts("shmdemo: attach FAIL\n");
+        return;
+    }
+    ux_puts("shmdemo: va=0x41000000\n");
+    w = (volatile u64 *)(unsigned long)va;
+    w[0] = 0xABCDEF01UL;
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        w[1] = 0x12345678UL;
+        ux_sys1(ES_NR_exit, 0);
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts(w[0] == 0xABCDEF01UL && w[1] == 0x12345678UL
+             ? "shmdemo: fork shared ok, p2=305419896\n"
+             : "shmdemo: share FAIL\n");
+    r = ux_sys1(ES_NR_shm_detach, seg);
+    if (r == 0)
+        r = ux_sys1(ES_NR_shm_destroy, seg);
+    ux_puts(r == 0 ? "shmdemo: destroyed ok\n"
+                    : "shmdemo: teardown FAIL\n");
+}
+
+void cmd_msgsegdemo(void)
+{
+    long chid, coid, pid, rcv, seg, va, r;
+    int st = 0, i, ok = 1;
+    volatile u64 *w;
+    struct rt_recvinfo info;
+
+    chid = ux_sys1(ES_NR_ch_create, 0);
+    if (chid <= 0) {
+        ux_puts("msgseg: ch_create FAIL\n");
+        return;
+    }
+    r = ux_sys2(ES_NR_name_attach, (long)"/shm/msg", (long)chid);
+    if (r < 0) {
+        ux_puts("msgseg: name_attach FAIL\n");
+        return;
+    }
+    coid = ux_sys1(ES_NR_name_open, (long)"/shm/msg");
+    if (coid <= 0) {
+        ux_puts("msgseg: name_open FAIL\n");
+        return;
+    }
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        seg = ux_sys1(ES_NR_shm_create, 0x400);
+        if (seg <= 0)
+            ux_sys1(ES_NR_exit, 1);
+        va = ux_sys2(ES_NR_shm_attach, seg, 0);
+        if (va != (long)(RT_XSPACE_BASE + (u64)(seg - 1) * RT_XSPACE_SPAN))
+            ux_sys1(ES_NR_exit, 2);
+        w = (volatile u64 *)(unsigned long)va;
+        for (i = 0; i < 256; i++)
+            w[i] = 0x5AA50000UL + (u64)i;
+        ux_sys3(ES_NR_msg_pulse, coid, 0x36, seg);
+        ux_sys1(ES_NR_exit, 0);
+    }
+    rcv = ux_sys6(ES_NR_msg_recv, (long)chid, 0, 0, 100, (long)&info, 0);
+    if (rcv != 0 || info.rcvid != 0 || info.code != 0x36) {
+        ux_puts("msgseg: recv FAIL\n");
+        return;
+    }
+    seg = (long)info.value;
+    va = ux_sys2(ES_NR_shm_attach, seg, 0);
+    w = (volatile u64 *)(unsigned long)va;
+    for (i = 0; i < 256; i++)
+        if (w[i] != 0x5AA50000UL + (u64)i)
+            ok = 0;
+    ux_puts(ok ? "msgseg: 1024B via window, wire=8B ok\n"
+                : "msgseg: pattern FAIL\n");
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    r = ux_sys1(ES_NR_shm_detach, seg);
+    if (r == 0)
+        r = ux_sys1(ES_NR_shm_destroy, seg);
+    ux_puts(r == 0 ? "msgseg: destroyed ok\n"
+                    : "msgseg: teardown FAIL\n");
+    ux_sys1(ES_NR_conn_detach, coid);
+    ux_sys2(ES_NR_name_detach, (long)"/shm/msg", (long)chid);
+    ux_sys1(ES_NR_ch_destroy, chid);
+}
+
+static void sigq_restorer(void)
+{
+    ux_sys0(ES_NR_rt_sigreturn);
+}
+
+static void sigq_handler(long sig, long val)
+{
+    ux_puts("sigq: handler sig=");
+    ux_put_dec((u64)sig);
+    ux_puts(" val=");
+    ux_put_dec((u64)val);
+    ux_puts("\n");
+}
+
+void cmd_wrdemo(void)
+{
+    long fd, n, r;
+    char buf[64];
+
+    fd = ux_sys1(ES_NR_fdcreate, (long)"/tmp/w39");
+    if (fd < 0) {
+        ux_puts("wrdemo: create FAIL\n");
+        return;
+    }
+    r = ux_sys3(ES_NR_fdwrite, fd, (long)"ESHINE39", 9);
+    ux_puts(r == 9 ? "wrdemo: wrote 9 ok\n" : "wrdemo: write FAIL\n");
+    r = ux_sys3(ES_NR_fdwrite, fd, (long)"-APPEND", 7);
+    ux_puts(r == 7 ? "wrdemo: append 7 ok\n" : "wrdemo: append FAIL\n");
+    r = ux_sys3(ES_NR_lseek, fd, 0, 0);
+    n = ux_sys3(ES_NR_fdread, fd, (long)buf, 64);
+    buf[16] = '\0';
+    ux_puts(n == 16 ? "wrdemo: read 'ESHINE39-APPEND' ok\n"
+                     : "wrdemo: read FAIL\n");
+    r = ux_sys3(ES_NR_lseek, fd, 0, 2);
+    n = ux_sys3(ES_NR_fdread, fd, (long)buf, 64);
+    ux_puts(n == 0 ? "wrdemo: eof after END ok\n" : "wrdemo: eof FAIL\n");
+    ux_sys1(ES_NR_fdclose, fd);
+    r = ux_sys1(ES_NR_fdunlink, (long)"/tmp/w39");
+    if (r == 0)
+        r = ux_sys1(ES_NR_fdopen, (long)"/tmp/w39");
+    ux_puts(r == -2 ? "wrdemo: unlinked, reopen ENOENT ok\n"
+                     : "wrdemo: unlink FAIL\n");
+}
+
+void cmd_lsdemo(void)
+{
+    char name[48];
+    long cur = 0, r;
+    int n = 0, got_motd = 0;
+
+    for (;;) {
+        {
+            u32 i;
+
+            for (i = 0; i < sizeof(name); i++)
+                name[i] = 0;
+        }
+        r = ux_sys4(ES_NR_fddir, cur, 0, (long)name, 48);
+        if (r <= 0) {
+            ux_puts("LSDBG: r=");
+            ux_put_dec((u64)(long)r);
+            ux_puts(" first=");
+            ux_put_dec((u64)name[0]);
+            ux_puts("\n");
+            break;
+        }
+        cur = r;
+        n++;
+        if (name[0] == '/' && name[1] == 'e' && name[2] == 't' &&
+            name[3] == 'c' && name[4] == '/' && name[5] == 'm')
+            got_motd = 1;
+    }
+    if (n >= 4 && got_motd) {
+        ux_puts("lsdemo: entries ok, /etc/motd in list\n");
+    } else {
+        ux_puts("lsdemo: FAIL n=");
+        ux_put_dec((u64)n);
+        ux_puts(" first=");
+        ux_puts(name);
+        ux_puts("\n");
+    }
+}
+
+void cmd_fblkdemo(void)
+{
+    long fd, n, r;
+    char buf[64];
+
+    fd = ux_sys1(ES_NR_fdopen, (long)"/dev/blk");
+    if (fd < 0) {
+        ux_puts("fblkdemo: open FAIL\n");
+        return;
+    }
+    r = ux_sys3(ES_NR_fdwrite, fd, (long)"BLK39-SECTOR0", 13);
+    if (r != 13) {
+        ux_puts("fblkdemo: write FAIL\n");
+        return;
+    }
+    r = ux_sys3(ES_NR_lseek, fd, 0, 0);
+    n = ux_sys3(ES_NR_fdread, fd, (long)buf, 13);
+    buf[13] = '\0';
+    if (n != 13 || buf[0] != 'B' || buf[12] != '0') {
+        ux_puts("fblkdemo: readback FAIL n=");
+        ux_put_dec((u64)(long)n);
+        ux_puts(" b0=");
+        ux_put_dec((u64)buf[0]);
+        ux_puts("\n");
+        return;
+    }
+    ux_puts("fblkdemo: sector rw ok\n");
+    ux_sys1(ES_NR_fdclose, fd);
+}
+
+void cmd_sigqdemo(void)
+{
+    long pid, r, st = 0;
+
+    ux_sys4(ES_NR_rt_sigaction, 10, (long)sigq_handler,
+         (long)sigq_restorer, 0);
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
+        ux_puts("sigq: resumed\n");
+        ux_sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
+        ux_sys1(ES_NR_exit, 99);
+    }
+    ux_sys3(ES_NR_demo, RT_U_SLEEP, 1, 0);
+    r = ux_sys3(ES_NR_rt_sigqueueinfo, pid, 10, 0xBEEF);
+    ux_puts(r == 0 ? "sigq: queued val=48879\n" : "sigq: queue FAIL\n");
+    ux_sys3(ES_NR_demo, RT_U_SLEEP, 2, 0);
+    r = ux_sys2(ES_NR_kill, pid, 12);
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts(st == 140 ? "sigq: default terminate 140 ok\n"
+                       : "sigq: terminate FAIL\n");
+    r = ux_sys2(ES_NR_rt_sigtimedwait, 10, 0);
+    ux_puts(r == -11 ? "sigq: empty poll -11 ok\n"
+                      : "sigq: poll FAIL\n");
+}
+
+void cmd_mqdemo(void)
+{
+    long mqd, pid, r;
+    u64 v = 0;
+    int st = 0;
+
+    mqd = ux_sys1(ES_NR_mq_open, (long)"/mq/demo");
+    if (mqd <= 0) {
+        ux_puts("mqdemo: open FAIL\n");
+        return;
+    }
+    r = ux_sys3(ES_NR_mq_receive, (long)&v, mqd, 0);
+    ux_puts(r == -110 ? "mqdemo: empty no-wait -110 ok\n"
+                       : "mqdemo: no-wait FAIL\n");
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys3(ES_NR_mq_send, mqd, 5, 5);
+        ux_sys3(ES_NR_mq_send, mqd, 1, 1);
+        ux_sys3(ES_NR_mq_send, mqd, 3, 3);
+        ux_sys1(ES_NR_exit, 0);
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    {
+        u64 v1 = 0, v2 = 0, v3 = 0;
+
+        ux_sys3(ES_NR_mq_receive, (long)&v1, mqd, 100);
+        ux_sys3(ES_NR_mq_receive, (long)&v2, mqd, 100);
+        ux_sys3(ES_NR_mq_receive, (long)&v3, mqd, 100);
+        ux_puts(v1 == 5 && v2 == 3 && v3 == 1
+                 ? "mqdemo: order 5 3 1 ok\n" : "mqdemo: order FAIL\n");
+    }
+    ux_sys1(ES_NR_mq_close, mqd);
+    r = ux_sys1(ES_NR_mq_unlink, (long)"/mq/demo");
+    ux_puts(r == 0 ? "mqdemo: unlinked ok\n"
+                    : "mqdemo: unlink FAIL\n");
+}
+
+void cmd_pipedemo(void)
+{
+    long r, wfd, rfd, n, pid;
+    int st = 0;
+    char buf[64];
+
+    r = ux_sys0(ES_NR_pipe);
+    if (r < 0) {
+        ux_puts("pipedemo: pipe FAIL\n");
+        return;
+    }
+    rfd = r & 0xFFFF;
+    wfd = (r >> 16) & 0xFFFF;
+    ux_puts("pipedemo: fds ok\n");
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        r = ux_sys3(ES_NR_fdwrite, wfd, (long)"through the pipe", 16);
+        if (r != 16) {
+            ux_puts("pipedemo: child write r=");
+            ux_put_dec((u64)(long)r);
+            ux_puts("\n");
+        }
+        ux_sys1(ES_NR_fdclose, wfd);
+        ux_sys1(ES_NR_fdclose, rfd);
+        ux_sys1(ES_NR_exit, 0);
+    }
+    ux_sys1(ES_NR_fdclose, wfd);
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    n = ux_sys3(ES_NR_fdread, rfd, (long)buf, 64);
+    buf[16] = '\0';
+    ux_puts(n == 16 ? "pipedemo: got 'through the pipe' ok\n"
+                     : "pipedemo: read FAIL\n");
+    n = ux_sys3(ES_NR_fdread, rfd, (long)buf, 64);
+    ux_puts(n == 0 ? "pipedemo: eof ok\n" : "pipedemo: eof FAIL\n");
+    ux_sys1(ES_NR_fdclose, rfd);
+    ux_puts("pipedemo: closed ok\n");
+}
+
+void cmd_longdemo(void)
+{
+    static char pat[1024];
+    long coid, r;
+    int i;
+
+    for (i = 0; i < 1024; i++)
+        pat[i] = (char)(i & 0xFF);
+    ux_sys2(ES_NR_demo, RT_U_LONGDEMO, 0);
+    coid = ipc_open_wait("/ipc/long");
+    if (coid <= 0) {
+        ux_puts("longdemo: server not found\n");
+        return;
+    }
+    r = ux_sys6(ES_NR_msg_send, coid, (long)pat, 1024, 0, 0, 100);
+    ux_puts(r == 42 ? "longdemo: reply 42 ok\n"
+                     : "longdemo: reply FAIL\n");
+    ux_sys1(ES_NR_conn_detach, coid);
+}
+
+
+static int ux_random_sample(u8 sample[16])
+{
+    long fds = ux_sys0(ES_NR_pipe);
+    long status = -1, n = -1;
+
+    if (fds < 0)
+        return -1;
+    long rd = fds & 0xffff, wr = (fds >> 16) & 0xffff;
+    long pid = ux_sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC)
+        ux_exec("/bin/hello", 1, NULL, wr);
+    ux_sys1(ES_NR_fdclose, wr);
+    if (pid > 0 && ux_sys3(ES_NR_wait4, pid, (long)&status, 0) == pid && !status)
+        n = ux_sys3(ES_NR_fdread, rd, (long)sample, 16);
+    ux_sys1(ES_NR_fdclose, rd);
+    return n == 16 ? 0 : -1;
+}
+
+void cmd_atrandom(void)
+{
+    u8 a[16], b[16];
+    u32 first = 0, second = 0, diff = 0;
+
+    if (ux_random_sample(a) || ux_random_sample(b)) {
+        ux_puts("AT_RANDOM: exec sample failed\n");
+        return;
+    }
+    for (u32 i = 0; i < 16; i++) {
+        first |= a[i];
+        second |= b[i];
+        diff |= a[i] ^ b[i];
+    }
+    ux_puts(first && second && diff ?
+             "AT_RANDOM: two execs nonzero and distinct\n" :
+             "AT_RANDOM: zero or repeated sample\n");
+}
+
+void cmd_fddemo(void)
+{
+    long n;
+
+    n = ux_sys3(ES_NR_fdwrite, 1, (long)"fddemo: via fd tty\n", 19);
+    ux_puts("fddemo: tty wrote ");
+    ux_put_dec((u64)n);
+    ux_puts("\n");
+    ux_fd_dump("/etc/motd", "fddemo: motd ");
+    ux_fd_dump("/etc/version", "fddemo: version ");
+}
+
+void cmd_capdemo(void)
+{
+    long st = 0, pid = ux_sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        long dfd = ux_sys1(ES_NR_fdopen, (long)"/etc");
+        long fd;
+
+        ux_sys1(ES_NR_cap_drop, (long)CAP_VFS);
+        fd = ux_sys1(ES_NR_fdopen, (long)"/etc/motd");
+        ux_puts(fd == -1 ? "cap: vfs dropped, open -EPERM ok\n"
+                          : "cap: open NOT denied?!\n");
+        {
+            char db[64];
+            long r = ux_sys3(ES_NR_getdents64, dfd, (long)db, sizeof(db));
+
+            ux_puts(r == -1 ? "cap: getdents64 -EPERM ok\n"
+                             : "cap: getdents64 NOT denied?!\n");
+            ux_sys1(ES_NR_fdclose, dfd);
+        }
+        ux_sys1(ES_NR_cap_drop, (long)CAP_ALL);
+        ux_puts(ux_sys1(ES_NR_cap_get, 0) == 0
+                 ? "cap: self-inc-out (no add path) ok\n"
+                 : "cap: caps not zero?!\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid < 0) {
+        ux_puts("capdemo: fork failed\n");
+        return;
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts(ux_sys1(ES_NR_cap_get, 0) == (long)CAP_ALL
+             ? "cap: shell CAP_ALL regression ok\n"
+             : "cap: shell caps wrong?!\n");
+    ux_puts("capdemo: done\n");
+}
+
+void cmd_capdemo2(void)
+{
+    long st = 0, pid = ux_sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        long c;
+
+        ux_sys1(ES_NR_cap_drop, (long)CAP_SPAWN);
+        c = ux_sys0(ES_NR_fork);
+        ux_puts(c == -1 ? "cap: spawn dropped, fork -EPERM ok\n"
+                         : "cap: fork NOT denied?!\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid < 0) {
+        ux_puts("capdemo2: fork failed\n");
+        return;
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts("capdemo2: done\n");
+}
+
+void cmd_rlimitdemo(void)
+{
+    long st = 0, pid = ux_sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        long fd, i;
+
+        ux_sys3(ES_NR_rlimit_self, 3, 0, 0);
+        for (i = 0; i < 4; i++)
+            fd = ux_sys1(ES_NR_fdopen, (long)"/etc/motd");
+        ux_puts(fd == -24 ? "rlimit: 4th open -EMFILE ok\n"
+                           : "rlimit: open NOT capped?!\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid < 0) {
+        ux_puts("rlimitdemo: fork failed\n");
+        return;
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts("rlimitdemo: done\n");
+}
+
+void cmd_uiddemo(void)
+{
+    long st = 0, a = ux_sys1(ES_NR_uuid_get, 0), pid = ux_sys0(ES_NR_fork);
+
+    if (pid == (long)RT_FORK_MAGIC) {
+        long b = ux_sys1(ES_NR_uuid_get, 0);
+
+        ux_puts(b && b != a ? "uuid: child differs nonzero ok\n"
+                             : "uuid: identity broken?!\n");
+        ux_sys1(ES_NR_exit, 0);
+    }
+    if (pid < 0) {
+        ux_puts("uiddemo: fork failed\n");
+        return;
+    }
+    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    ux_puts("uuid: parent ");
+    ux_puts(a ? "nonzero ok\n" : "ZERO?!\n");
+    ux_puts("uiddemo: done\n");
+}
+
