@@ -9,27 +9,43 @@ import math
 import subprocess
 
 
-def collect(name, target):
-    def run(*argv):
-        return subprocess.check_output(argv, text=True, timeout=180)
+def _collect_fio(run, target):
+    data = json.loads(run("fio", "--readonly", "--name=read", "--rw=read",
+                          "--filename=" + target, "--size=64m", "--output-format=json"))
+    job = data["jobs"][0]
+    if job["error"]:
+        raise ValueError("fio job failed")
+    return {"bytes_per_second": job["read"]["bw_bytes"]}
 
-    if name == "fio":
-        data = json.loads(run("fio", "--readonly", "--name=read", "--rw=read",
-                              "--filename=" + target, "--size=64m", "--output-format=json"))
-        job = data["jobs"][0]
-        if job["error"]:
-            raise ValueError("fio job failed")
-        return {"bytes_per_second": job["read"]["bw_bytes"]}
-    if name == "iperf3":
-        data = json.loads(run("iperf3", "-c", target, "-J"))
-        return {"bits_per_second": data["end"]["sum_received"]["bits_per_second"]}
 
+def _collect_iperf3(run, target):
+    data = json.loads(run("iperf3", "-c", target, "-J"))
+    return {"bits_per_second": data["end"]["sum_received"]["bits_per_second"]}
+
+
+def _collect_samples(run, name, target):
     samples = [int(s) for s in run(target, name).splitlines()]
     if not samples or min(samples) < 0:
         raise ValueError("expected nonnegative integer microsecond samples")
     bins = Counter(x // 1000 for x in samples)
     return dict(loops=len(samples), max_us=max(samples), avg_us=sum(samples) // len(samples),
                 buckets={f"{k}-{k+1}ms": bins[k] for k in sorted(bins)})
+
+
+COLLECTORS = {
+    "fio": _collect_fio,
+    "iperf3": _collect_iperf3,
+}
+
+
+def collect(name, target):
+    def run(*argv):
+        return subprocess.check_output(argv, text=True, timeout=180)
+
+    fn = COLLECTORS.get(name)
+    if fn is not None:
+        return fn(run, target)
+    return _collect_samples(run, name, target)
 
 
 def main():

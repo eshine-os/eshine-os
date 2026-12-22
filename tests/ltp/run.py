@@ -36,7 +36,9 @@ def main():
             output, rc = result.stdout, result.returncode
             status = STATUS.get(rc, "ERROR")
         except subprocess.TimeoutExpired as exc:
-            status, output = "TIMEOUT", (exc.output or b"").decode(errors="replace")
+            raw = exc.output
+            output = raw.decode(errors="replace") if isinstance(raw, bytes) else (raw or "")
+            status = "TIMEOUT"
         except OSError as exc:
             status, output = "ERROR", str(exc)
         print(json.dumps(dict(case=case, status=status, exit_code=rc, output=output)), flush=True)
