@@ -415,14 +415,14 @@ void rt_wake_rx(void)
     rt_task_wake_all(RT_RX_BIT);
 }
 
-u64 ghost_ring[16][4];
 u64 rt_x30_probe[3];
 #ifdef RT_TRACE_RETURN
 u64 rt_resume_ring[64][4];
 u32 rt_resume_ring_idx;
-#endif
+u64 ghost_ring[16][4];
 u32 ghost_ring_idx;
 static unsigned long ghost_lk;
+#endif
 
 static bool slice_preempt_locked(rt_task_t *t, u32 c)
 {
@@ -443,6 +443,7 @@ void rt_tick_bookkeep(void)
 {
     rt_task_t *t;
     u32 c = rt_cpu_id();
+#ifdef RT_TRACE_RETURN
     {
         u64 sel, el1, tp, gd;
         u32 slot;
@@ -460,6 +461,7 @@ void rt_tick_bookkeep(void)
         ghost_ring[slot][3] = rt_ticks;
         rt_spin_unlock(&ghost_lk, gd);
     }
+#endif
 
     need_switch[c] = 0;
     /* Only CPU 0 scans sleepers to avoid duplicate wakeups. */

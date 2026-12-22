@@ -451,6 +451,7 @@ void rt_bookkeep_violation(rt_task_t *old, u64 poison_sp, u64 ksp, u64 site,
         rt_puts_hex("x30slot 0x", rt_x30_probe[0], "");
         rt_puts_hex(" x29slot 0x", rt_x30_probe[1], "");
         rt_puts_hex(" chk_sp 0x", rt_x30_probe[2], "\n");
+#ifdef RT_TRACE_RETURN
         {
             u32 k;
             u32 n = rt_resume_ring_idx < 64 ? rt_resume_ring_idx : 64;
@@ -479,6 +480,7 @@ void rt_bookkeep_violation(rt_task_t *old, u64 poison_sp, u64 ksp, u64 site,
                 rt_puts_hex(" @", ghost_ring[s][3], "\n");
             }
         }
+#endif
         {
             u32 k;
             u32 n = rt_irq_trace_idx < RT_IRQ_TRACE_N ?

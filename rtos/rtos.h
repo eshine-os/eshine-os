@@ -534,8 +534,10 @@ extern u32 rt_irq_trace_idx;
 
 extern u64 rt_x30_probe[3];
 
+#ifdef RT_TRACE_RETURN
 extern u64 rt_resume_ring[64][4];
 extern u32 rt_resume_ring_idx;
+#endif
 
 void rt_sched(void);
 rt_task_t *rt_pick_ready(void);
