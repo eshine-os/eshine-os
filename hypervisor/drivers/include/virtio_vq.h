@@ -69,6 +69,11 @@ static inline void virtio_spin_unlock(unsigned long *word, u64 daif)
     __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
 }
 
+static inline bool virtq_size_valid(u32 num, u32 limit)
+{
+    return num && num <= limit && !(num & (num - 1u));
+}
+
 static inline u64 virtq_desc_off(void)     { return 0UL; }
 static inline u64 virtq_avail_off(u32 num) { return 16UL * (u64)num; }
 static inline u64 virtq_used_off(u32 num)

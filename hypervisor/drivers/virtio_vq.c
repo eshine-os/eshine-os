@@ -20,7 +20,7 @@ bool virtq_map(const struct eshine_vm *vm, u32 pfn, u32 num, u32 max_num,
     u64 avail_ipa, used_ipa;
     void *desc, *avail, *used;
 
-    if (!vm || !out || !pfn || !num || num > max_num || (num & (num - 1u)))
+    if (!vm || !out || !pfn || !virtq_size_valid(num, max_num))
         return false;
     base = (u64)pfn << 12;
     desc_sz = 16UL * (u64)num;

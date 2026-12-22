@@ -151,7 +151,7 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
         vt->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
-        if (((u32)val & ((u32)val - 1u)) == 0u && (u32)val <= VIRTIO_QUEUE_MAX)
+        if (!vt->queue_sel && virtq_size_valid((u32)val, VIRTIO_QUEUE_MAX))
             vt->queue_num = (u32)val;
         else
             vt->status |= VIRTIO_STATUS_FAILED;
@@ -164,6 +164,8 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
             vt->status |= VIRTIO_STATUS_FAILED;
         return;
     case VIRTIO_REG_QUEUE_PFN:
+        if (vt->queue_sel)
+            return;
         vt->queue_pfn = (u32)val;
         vt->last_avail = 0;
         return;
@@ -204,9 +206,9 @@ static u64 block_read(struct eshine_vm *vm, u32 vmid, u64 off)
     case VIRTIO_REG_QUEUE_SEL:
         return vt->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:
-        return VIRTIO_QUEUE_MAX;
+        return vt->queue_sel ? 0UL : VIRTIO_QUEUE_MAX;
     case VIRTIO_REG_QUEUE_PFN:
-        return vt->queue_pfn;
+        return vt->queue_sel ? 0UL : vt->queue_pfn;
     case VIRTIO_REG_INT_STATUS:
         return vt->int_pend & 1UL;
     case VIRTIO_REG_STATUS:
@@ -316,7 +318,7 @@ static bool vnet_queue(const struct eshine_vm *vm, u32 id,
     u64 base = (u64)vn->queue_pfn[id] << 12;
     u32 n = vn->queue_num[id];
 
-    if (!base || !n || n > VIRTIO_NET_QUEUE_MAX || (n & (n - 1u)))
+    if (!base || !virtq_size_valid(n, VIRTIO_NET_QUEUE_MAX))
         return false;
     queue->size = n;
     queue->desc = vnet_dma(vm, base, 16UL * n);
@@ -524,9 +526,9 @@ static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64
         vn->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
-        if (((u32)val & ((u32)val - 1u)) == 0u &&
-            (u32)val <= (vn == &ext ? VIRTIO_NET_QUEUE_MAX : vnet_queue_max()) &&
-            vn->queue_sel < VIRTIO_NET_QUEUES)
+        if (vn->queue_sel < VIRTIO_NET_QUEUES &&
+            virtq_size_valid((u32)val, vn == &ext ? VIRTIO_NET_QUEUE_MAX :
+                                                    vnet_queue_max()))
             vn->queue_num[vn->queue_sel] = (u32)val;
         else
             vn->status |= VIRTIO_STATUS_FAILED;
@@ -590,6 +592,8 @@ static u64 vnet_read(struct virtio_net *vn, u32 vmid, u64 off)
     case VIRTIO_REG_QUEUE_SEL:
         return vn->queue_sel;
     case VIRTIO_REG_QUEUE_NUM_MAX:
+        if (vn->queue_sel >= VIRTIO_NET_QUEUES)
+            return 0;
         return vn == &ext ? VIRTIO_NET_QUEUE_MAX : vnet_queue_max();
     case VIRTIO_REG_QUEUE_PFN:
         return vn->queue_sel < VIRTIO_NET_QUEUES

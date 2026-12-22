@@ -431,9 +431,8 @@ static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         vs->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
-        if (vs->queue_sel < VIRTIO_VSOCK_QUEUES && (u32)val != 0u &&
-            (((u32)val & ((u32)val - 1u)) == 0u) &&
-            (u32)val <= VIRTIO_VSOCK_QUEUE_MAX)
+        if (vs->queue_sel < VIRTIO_VSOCK_QUEUES &&
+            virtq_size_valid((u32)val, VIRTIO_VSOCK_QUEUE_MAX))
             vs->vq[vs->queue_sel].num = (u32)val;
         else
             vs->status |= VIRTIO_STATUS_FAILED;

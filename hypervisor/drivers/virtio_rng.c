@@ -213,9 +213,8 @@ static void rng_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         vr->queue_sel = (u32)val;
         return;
     case VIRTIO_REG_QUEUE_NUM:
-        if (vr->queue_sel == 0u && (u32)val != 0u &&
-            (((u32)val & ((u32)val - 1u)) == 0u) &&
-            (u32)val <= VIRTIO_RNG_QUEUE_MAX)
+        if (vr->queue_sel == 0u &&
+            virtq_size_valid((u32)val, VIRTIO_RNG_QUEUE_MAX))
             vr->vq.num = (u32)val;
         else
             vr->status |= VIRTIO_STATUS_FAILED;
