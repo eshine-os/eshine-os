@@ -50,6 +50,7 @@ static u64 l0_pool[RT_PROC_MAX][512] __attribute__((aligned(4096)));
 static u64 l1_pool[RT_PROC_MAX][512] __attribute__((aligned(4096)));
 static u64 l2_pool[AS_L2_SLOTS][512] __attribute__((aligned(4096)));
 static u32 l2_used;
+static unsigned long l2_lock;
 static int  l2_owner[AS_L2_SLOTS];
 static u64 page_pool[AS_POOL_PAGES / 64];
 static u8  page_ref[AS_POOL_PAGES];
@@ -85,21 +86,25 @@ static void as_free_asid(u32 asid)
 static u64 *as_l2_alloc(int pid)
 {
     u32 i;
+    u64 d = rt_spin_lock(&l2_lock);
 
     for (i = 0; i < AS_L2_SLOTS; i++) {
         if (!(l2_used & (1u << i))) {
             l2_used |= 1u << i;
             l2_owner[i] = pid;
+            rt_spin_unlock(&l2_lock, d);
             as_zero(l2_pool[i], sizeof(l2_pool[i]));
             return l2_pool[i];
         }
     }
+    rt_spin_unlock(&l2_lock, d);
     return NULL;
 }
 
 static void as_l2_free(struct rt_proc *p)
 {
     u32 i, bi;
+    u64 d = rt_spin_lock(&l2_lock);
 
     for (i = 0; i < AS_L2_SLOTS; i++) {
         if ((l2_used & (1u << i)) && l2_owner[i] == p->pid) {
@@ -107,6 +112,7 @@ static void as_l2_free(struct rt_proc *p)
             l2_owner[i] = 0;
         }
     }
+    rt_spin_unlock(&l2_lock, d);
     for (bi = 0; bi < UBLK_COUNT; bi++)
         p->l2[bi] = NULL;
 }
