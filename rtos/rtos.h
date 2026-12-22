@@ -110,11 +110,24 @@ enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
 #define RT_FD_RDATA     64u
 struct rt_fdreq {
     u32 op;
-    u32 a;
-    u32 ocb;
-    u32 rsv;
-    char data[RT_FD_DATA];
+    union {
+        struct {
+            u32 a, ocb, rsv;
+            char data[RT_FD_DATA];
+        };
+        struct {
+            u32 count, handle, flags;
+            char bytes[RT_FD_DATA];
+        } io;
+        struct {
+            u32 flags, handle, mode;
+            char name[RT_FD_DATA];
+        } path;
+    };
 };
+_Static_assert(sizeof(struct rt_fdreq) == 60, "fd request size");
+_Static_assert(__builtin_offsetof(struct rt_fdreq, io.bytes) == 16, "fd data");
+_Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
 
 #define ES_NR_mq_open      570
 #define ES_NR_mq_send      571

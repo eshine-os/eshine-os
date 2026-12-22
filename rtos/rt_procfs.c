@@ -108,10 +108,10 @@ static void srv_procfs(void *arg)
             u32 i;
             u32 type = PF_T_TASK;
 
-            if (req.data[0] == '/' && req.data[1] == 'p' &&
-                req.data[2] == 'r' && req.data[3] == 'o' &&
-                req.data[4] == 'c') {
-                const char *sub = req.data + 5;
+            if (req.path.name[0] == '/' && req.path.name[1] == 'p' &&
+                req.path.name[2] == 'r' && req.path.name[3] == 'o' &&
+                req.path.name[4] == 'c') {
+                const char *sub = req.path.name + 5;
 
                 if (sub[0] == '\0' || (sub[0] == '/' && sub[1] == '\0'))
                     type = PF_T_TASK;
@@ -146,7 +146,7 @@ static void srv_procfs(void *arg)
                 pf_ocbs[req.ocb - 1].used ? &pf_ocbs[req.ocb - 1] : NULL;
             rt_task_t *t;
             u32 next, n;
-            u32 cap = req.a < RT_FD_RDATA ? req.a : RT_FD_RDATA;
+            u32 cap = req.io.count < RT_FD_RDATA ? req.io.count : RT_FD_RDATA;
 
             if (!o)
                 break;
@@ -229,11 +229,11 @@ static void srv_procfs(void *arg)
             continue;
         }
         case RT_FDOP_STAT:
-            if (req.data[5] == '/' && req.data[6] == 'm')
+            if (req.path.name[5] == '/' && req.path.name[6] == 'm')
                 r = ((long)0x81A4u) << 32;
-            else if (req.data[5] == '/' && req.data[6] == 'c')
+            else if (req.path.name[5] == '/' && req.path.name[6] == 'c')
                 r = ((long)0x81A4u) << 32;
-            else if (req.data[5] == '/' && req.data[6] == 'i')
+            else if (req.path.name[5] == '/' && req.path.name[6] == 'i')
                 r = ((long)0x81A4u) << 32;
             else
                 r = ((long)0x41EDu) << 32;

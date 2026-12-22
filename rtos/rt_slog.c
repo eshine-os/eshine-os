@@ -202,15 +202,15 @@ static void srv_slog(void *arg)
         }
         case RT_FDOP_WRITE: {
             struct slog_slot *s;
-            u32 n = req.a, i;
+            u32 n = req.io.count, i;
 
             if (n == 0 || n > RT_FD_DATA)
                 break;
             s = &slog_ring[slog_head];
-            s->level = (char)(req.data[0] & 3);
+            s->level = (char)(req.io.bytes[0] & 3);
             s->len = n - 1 > SLOG_LINE - 1 ? SLOG_LINE - 1 : n - 1;
             for (i = 0; i < s->len; i++)
-                s->text[i] = req.data[1 + i];
+                s->text[i] = req.io.bytes[1 + i];
             s->text[s->len] = '\0';
             if (slog_count < SLOG_RING)
                 slog_count++;

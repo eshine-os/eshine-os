@@ -71,7 +71,7 @@ static void srv_pipe(void *arg)
                 r = pp->writers ? -110 : 0;
                 break;
             }
-            n = req.a > pp->count ? pp->count : req.a;
+            n = req.io.count > pp->count ? pp->count : req.io.count;
             if (n > sizeof(rbuf))
                 n = sizeof(rbuf);
             for (u32 i = 0; i < n; i++) {
@@ -83,7 +83,7 @@ static void srv_pipe(void *arg)
             break;
         }
         case RT_FDOP_WRITE: {
-            u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
+            u32 n = req.io.count > RT_FD_DATA ? RT_FD_DATA : req.io.count;
 
             if (!pp || end != 1) {
                 r = -9;
@@ -97,7 +97,7 @@ static void srv_pipe(void *arg)
                 u32 i;
 
                 for (i = 0; i < n; i++) {
-                    pp->ring[pp->w] = req.data[i];
+                    pp->ring[pp->w] = req.io.bytes[i];
                     pp->w = (pp->w + 1) % PIPE_RING;
                 }
                 pp->count += n;
