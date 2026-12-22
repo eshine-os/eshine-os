@@ -30,13 +30,13 @@
 
 ```bash
 # 1. 增量构建三个镜像：eshine.elf / rtos.bin / guest2.bin
-bash .agents/bin/run-bounded.sh make -j"$(nproc)"
+make -j"$(nproc)"
 
 # 2. 启动 QEMU（最小环境不需要 Linux 6.6 镜像）
-bash .agents/bin/run-bounded.sh --qemu ./scripts/run_qemu.sh
+./scripts/run_qemu.sh
 
 # 3. 冒烟门禁（宿主启动 + EL2 MMU + VM 生命周期 + VM0 启动）
-bash .agents/bin/run-bounded.sh --qemu make verify-fast
+make verify-fast
 ```
 
 在 `hypervisor>` 提示符下手工完成 VM0 演示：
