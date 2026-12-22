@@ -10,7 +10,6 @@
 #define AS_BLK_MMAP      6UL
 #define AS_BLK_DTB       7UL
 #define AS_BLK_XSPACE    8UL
-#define AS_BLK_COUNT     9UL
 #define AS_POOL_BASE     (RT_RAM_BASE + 0x00400000UL)
 #define AS_POOL_PAGES    2048UL
 #define AS_MMAP_BASE     (RT_RAM_BASE + 0x00C00000UL)
@@ -109,7 +108,7 @@ static void as_l2_free(struct rt_proc *p)
             l2_owner[i] = 0;
         }
     }
-    for (bi = 0; bi < AS_BLK_COUNT; bi++)
+    for (bi = 0; bi < UBLK_COUNT; bi++)
         p->l2[bi] = NULL;
 }
 
@@ -181,20 +180,33 @@ static void as_pool_free_if_owned(u64 desc)
     }
 }
 
+/* Translate sparse L1 block numbers only after checking the user window. */
+static enum rt_user_table user_table(u32 bi)
+{
+    switch (bi) {
+    case AS_BLK_USER: return UBLK_USER;
+    case AS_BLK_MMAP: return UBLK_MMAP;
+    case AS_BLK_XSPACE: return UBLK_XSPACE;
+    default: return UBLK_COUNT;
+    }
+}
+
 static u64 *as_pte(struct rt_proc *p, u64 va)
 {
     u32 bi = (u32)((va >> 21) & 511);
     u32 pi = (u32)((va >> 12) & 511);
 
-    if (bi != AS_BLK_USER && bi != AS_BLK_MMAP && bi != AS_BLK_XSPACE)
+    enum rt_user_table slot = user_table(bi);
+
+    if (slot == UBLK_COUNT)
         return NULL;
-    if (!p->l2[bi]) {
-        p->l2[bi] = as_l2_alloc(p->pid);
-        if (!p->l2[bi])
+    if (!p->l2[slot]) {
+        p->l2[slot] = as_l2_alloc(p->pid);
+        if (!p->l2[slot])
             return NULL;
-        p->l1[bi] = AS_TABLE_DESC((u64)p->l2[bi]);
+        p->l1[bi] = AS_TABLE_DESC((u64)p->l2[slot]);
     }
-    return &p->l2[bi][pi];
+    return &p->l2[slot][pi];
 }
 
 static u64 as_page_perms(u32 prot)
@@ -278,7 +290,7 @@ int rt_as_user_mapped(struct rt_proc *p, u64 va)
         return 0;
     if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
         return 0;
-    return p->l2[bi] && (p->l2[bi][pi] & 1UL) != 0;
+    return p->l2[user_table(bi)] && (p->l2[user_table(bi)][pi] & 1UL) != 0;
 }
 
 void rt_as_page_free(u64 pa)
@@ -308,10 +320,10 @@ void rt_as_shm_clear(struct rt_proc *p, u64 start, u64 end)
     u32 bi = (u32)((start >> 21) & 511);
     u32 pi, pi_end = (u32)((end >> 12) & 511);
 
-    if (!p->l2[bi])
+    if (bi != AS_BLK_XSPACE || !p->l2[UBLK_XSPACE])
         return;
     for (pi = (u32)((start >> 12) & 511); pi < pi_end; pi++)
-        p->l2[bi][pi] = 0;
+        p->l2[UBLK_XSPACE][pi] = 0;
     as_tlb_flush();
 }
 
@@ -550,13 +562,12 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
                            parent->vma[i].flags) < 0)
             return -1;
     }
-    for (bi = 0; bi < 8; bi++) {
-        if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
-            continue;
-        if (!parent->l2[bi])
+    for (u32 slot = UBLK_USER; slot <= UBLK_MMAP; slot++) {
+        bi = slot == UBLK_USER ? AS_BLK_USER : AS_BLK_MMAP;
+        if (!parent->l2[slot])
             continue;
         for (pi = 0; pi < 512; pi++) {
-            u64 desc = parent->l2[bi][pi];
+            u64 desc = parent->l2[slot][pi];
             u64 sva, pg;
             struct rt_vma *v;
 
@@ -618,20 +629,18 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
             continue;
         if (p->vma[i].start == start && p->vma[i].end == end) {
             for (u64 va = start; va < end; va += AS_PAGE) {
-                u32 bi = (u32)((va >> 21) & 511);
                 u32 pi = (u32)((va >> 12) & 511);
 
-                if (p->l2[bi])
-                    p->l2[bi][pi] &= AS_PAGE_ADDR;
+                if (p->l2[UBLK_MMAP])
+                    p->l2[UBLK_MMAP][pi] &= AS_PAGE_ADDR;
             }
             as_tlb_flush();
             for (u64 va = start; va < end; va += AS_PAGE) {
-                u32 bi = (u32)((va >> 21) & 511);
                 u32 pi = (u32)((va >> 12) & 511);
 
-                if (p->l2[bi]) {
-                    as_pool_free_if_owned(p->l2[bi][pi]);
-                    p->l2[bi][pi] = 0;
+                if (p->l2[UBLK_MMAP]) {
+                    as_pool_free_if_owned(p->l2[UBLK_MMAP][pi]);
+                    p->l2[UBLK_MMAP][pi] = 0;
                 }
             }
             if (p->vma[i].pool == 1u || p->vma[i].pool == AS_VMA_FILE)
@@ -742,11 +751,10 @@ long rt_as_mmap_flags(struct rt_proc *p, u64 hint, u64 len, u32 prot,
 
             if (!pg) {
                 for (u64 r = va; r < a; r += AS_PAGE) {
-                    u32 bi = (u32)((r >> 21) & 511);
                     u32 pi = (u32)((r >> 12) & 511);
 
-                    as_pool_free_if_owned(p->l2[bi][pi]);
-                    p->l2[bi][pi] = 0;
+                    as_pool_free_if_owned(p->l2[UBLK_MMAP][pi]);
+                    p->l2[UBLK_MMAP][pi] = 0;
                 }
                 p->nvma--;
                 rt_mpart_uncharge(p, (u32)(len / AS_PAGE));
@@ -898,7 +906,7 @@ int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot)
     const u32 el1_blocks[] = {2, 3, 4, 5, AS_BLK_DTB, 9};
     u32 pi = (u32)((va >> 12) & 511);
     u64 mask = AS_PAGE_PERMS | AS_DESC_VALID;
-    u64 *user = p->l2[AS_BLK_USER], *mmap = p->l2[AS_BLK_MMAP];
+    u64 *user = p->l2[UBLK_USER], *mmap = p->l2[UBLK_MMAP];
     u32 data = (u32)(((u64)__user_rw_start >> 12) & 511);
 
     if (va < AS_MMAP_BASE || va >= AS_MMAP_END || !user || !mmap ||
@@ -978,7 +986,7 @@ struct rt_proc *rt_proc_lookup(int pid)
  */
 void rt_proc_exit(struct rt_proc *p, int code)
 {
-    u32 bi, pi;
+    u32 pi;
 
     p->exit_code = code;
     rt_mpart_exit_all(p);
@@ -987,17 +995,15 @@ void rt_proc_exit(struct rt_proc *p, int code)
     p->l1[AS_BLK_MMAP] = 0;
     p->l1[AS_BLK_XSPACE] = 0;
     as_tlb_flush();
-    for (bi = 0; bi < 8; bi++) {
-        if (bi != AS_BLK_USER && bi != AS_BLK_MMAP)
-            continue;
-        if (!p->l2[bi])
+    for (u32 slot = UBLK_USER; slot <= UBLK_MMAP; slot++) {
+        if (!p->l2[slot])
             continue;
         for (pi = 0; pi < 512; pi++) {
-            if (p->l2[bi][pi] & 1UL)
-                as_pool_free_if_owned(p->l2[bi][pi]);
-            p->l2[bi][pi] = 0;
+            if (p->l2[slot][pi] & 1UL)
+                as_pool_free_if_owned(p->l2[slot][pi]);
+            p->l2[slot][pi] = 0;
         }
-        p->l2[bi] = NULL;
+        p->l2[slot] = NULL;
     }
     as_l2_free(p);
     as_free_asid(p->asid);

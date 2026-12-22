@@ -51,6 +51,8 @@ struct rt_vma {
     u32 _pad;
 };
 
+enum rt_user_table { UBLK_USER, UBLK_MMAP, UBLK_XSPACE, UBLK_COUNT };
+
 struct rt_proc {
     u32 used;
     u32 state;
@@ -59,7 +61,7 @@ struct rt_proc {
     int exit_code;
     u32 asid;
     u64 *l0, *l1;
-    u64 *l2[9];
+    u64 *l2[UBLK_COUNT];
     struct rt_vma vma[RT_AS_VMA_MAX];
     u32 nvma;
     u64 mmap_next;
