@@ -25,12 +25,60 @@ static bool guest_range(u64 pa, u64 size)
            (pa >= page + PG_4K || pa + size <= page);
 }
 
+/* Preflight the entire layout before changing an existing address space. */
+static bool stage2_validate(const struct mem_region *mem, u32 n_mem,
+                            const struct vm_device *dev, u32 n_dev)
+{
+    u64 slot = 512;
+    u32 i;
+
+    if ((n_mem && !mem) || (n_dev && !dev))
+        return false;
+    for (i = 0; i < n_mem; i++) {
+        const struct mem_region *r = &mem[i];
+        u64 base = (r->ipa - RAM_IPA_BASE) >> 21;
+
+        if (!guest_range(r->pa, r->size) || r->size == 0 || (r->size & (BLK_2M - 1)) ||
+            (r->ipa & (BLK_2M - 1)) || (r->pa & (BLK_2M - 1)))
+            return false;
+        if (r->ipa < RAM_IPA_BASE || r->ipa >= RAM_IPA_END ||
+            r->size > RAM_IPA_END - r->ipa)
+            return false;
+        if (base + r->size / BLK_2M > 512)
+            return false;
+    }
+
+    for (i = 0; i < n_dev; i++) {
+        const struct vm_device *d = &dev[i];
+        u64 l2i = d->ipa >> 21;
+
+        if (d->size == 0 || (d->ipa & (PG_4K - 1)) || (d->size & (PG_4K - 1)))
+            return false;
+        if (d->ipa >= RAM_IPA_BASE || d->size > RAM_IPA_BASE - d->ipa)
+            return false;
+        if (d->attr == S2_ATTR_EMULATED)
+            continue;   /* Leave the hole for the MMIO fault handler. */
+        if (d->size != PG_4K || !guest_range(d->pa, d->size))
+            return false;
+        if (d->pa & (PG_4K - 1))
+            return false;
+        /* All passthrough pages must share the single L3 table. */
+        if (l2i >= 512 || (slot != 512 && l2i != slot))
+            return false;
+        slot = l2i;
+    }
+    return true;
+}
+
 /* Map RAM in 2 MiB blocks and devices one page at a time. */
 int stage2_build(struct vm_space *sp, u64 vmid,
                  const struct mem_region *mem, u32 n_mem,
                  const struct vm_device *dev, u32 n_dev)
 {
     u32 i, b;
+
+    if (!sp || !stage2_validate(mem, n_mem, dev, n_dev))
+        return -1;
 
     for (i = 0; i < 4; i++)
         sp->pgd[i] = 0;
@@ -46,14 +94,6 @@ int stage2_build(struct vm_space *sp, u64 vmid,
         const struct mem_region *r = &mem[i];
         u64 base = (r->ipa - RAM_IPA_BASE) >> 21;
 
-        if (!guest_range(r->pa, r->size) || r->size == 0 || (r->size & (BLK_2M - 1)) ||
-            (r->ipa & (BLK_2M - 1)) || (r->pa & (BLK_2M - 1)))
-            return -1;
-        if (r->ipa < RAM_IPA_BASE || r->ipa >= RAM_IPA_END ||
-            r->size > RAM_IPA_END - r->ipa)
-            return -1;
-        if (base + r->size / BLK_2M > 512)
-            return -1;
         for (b = 0; b < r->size / BLK_2M; b++)
             sp->l2_ram[base + b] = DSC_MAP(r->pa + (u64)b * BLK_2M, r->attr);
     }
@@ -62,16 +102,8 @@ int stage2_build(struct vm_space *sp, u64 vmid,
         const struct vm_device *d = &dev[i];
         u64 l2i = d->ipa >> 21;
 
-        if (d->size == 0 || (d->ipa & (PG_4K - 1)) || (d->size & (PG_4K - 1)))
-            return -1;
-        if (d->ipa >= RAM_IPA_BASE)
-            return -1;
         if (d->attr == S2_ATTR_EMULATED)
-            continue;   /* Leave the hole for the MMIO fault handler. */
-        if (d->size != PG_4K || !guest_range(d->pa, d->size))
-            return -1;
-        if (d->pa & (PG_4K - 1))
-            return -1;
+            continue;
         sp->l2_dev[l2i] = DSC_TABLE(sp->l3_dev);
         sp->l3_dev[(d->ipa >> 12) & 0x1FF] = DSC_PAGE(d->pa, d->attr) | DSC_XN;
     }
