@@ -93,6 +93,7 @@ void rt_event_set(rt_event_t *e, u32 bits)
 
 void rt_queue_init(rt_queue_t *q, u32 cap)
 {
+    q->lock = 0;
     q->head = 0;
     q->count = 0;
     q->cap = cap == 0 ? 1u : (cap > RT_QCAP ? RT_QCAP : cap);
@@ -106,25 +107,20 @@ int rt_queue_send_to(rt_queue_t *q, u64 msg, u64 ticks)
 
     for (;;) {
         int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&q->lock);
 
         if (q->count < q->cap) {
             q->buf[(q->head + q->count) % q->cap] = msg;
             q->count++;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->wait_src = RT_WSRC_NONE;
-            rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;
-            rt_cur->pend_qh = &q->tx_h;
-            rt_cur->pend_qt = &q->tx_t;
-            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-            rt_wq_push(&q->tx_h, &q->tx_t, rt_cur);
-            rt_rdy_leave(rt_cur, RT_BLOCK);
+            rt_wait_locked(&q->lock, &q->tx_h, &q->tx_t, RT_WSRC_NONE, deadline);
         }
-        rt_daif_load(d);
+        bool preempt = got && rt_wake_one_locked(&q->rx_h, &q->rx_t);
+        rt_spin_unlock(&q->lock, d);
         if (got) {
-            rt_handoff(&q->rx_h, &q->rx_t);
+            if (preempt)
+                rt_sched();
             rt_pend_disarm(rt_cur);
             return 0;
         }
@@ -144,7 +140,7 @@ int rt_queue_recv_to(rt_queue_t *q, u64 *msg, u64 ticks)
 
     for (;;) {
         int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&q->lock);
 
         if (q->count > 0) {
             if (msg)
@@ -153,18 +149,13 @@ int rt_queue_recv_to(rt_queue_t *q, u64 *msg, u64 ticks)
             q->count--;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->wait_src = RT_WSRC_NONE;
-            rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;
-            rt_cur->pend_qh = &q->rx_h;
-            rt_cur->pend_qt = &q->rx_t;
-            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-            rt_wq_push(&q->rx_h, &q->rx_t, rt_cur);
-            rt_rdy_leave(rt_cur, RT_BLOCK);
+            rt_wait_locked(&q->lock, &q->rx_h, &q->rx_t, RT_WSRC_NONE, deadline);
         }
-        rt_daif_load(d);
+        bool preempt = got && rt_wake_one_locked(&q->tx_h, &q->tx_t);
+        rt_spin_unlock(&q->lock, d);
         if (got) {
-            rt_handoff(&q->tx_h, &q->tx_t);
+            if (preempt)
+                rt_sched();
             rt_pend_disarm(rt_cur);
             return 0;
         }

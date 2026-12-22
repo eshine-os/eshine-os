@@ -626,7 +626,10 @@ u32   rt_cur_stack_margin(unsigned int slot);
 int   rt_stack_slot_ok(unsigned int slot);
 
 void rt_wq_push(rt_task_t **head, rt_task_t **tail, rt_task_t *t);
-void rt_handoff(rt_task_t **head, rt_task_t **tail);
+void rt_wait_locked(unsigned long *lock, rt_task_t **head, rt_task_t **tail,
+                    u32 source, u64 deadline);
+bool rt_wake_one_locked(rt_task_t **head, rt_task_t **tail);
+void rt_wait_timeout(rt_task_t *t);
 
 #define RT_QCAP 8u
 
@@ -643,6 +646,7 @@ typedef struct rt_event {
 } rt_event_t;
 
 typedef struct rt_queue {
+    unsigned long lock;
     u64 buf[RT_QCAP];
     u32 head, count, cap;
     rt_task_t *rx_h, *rx_t;

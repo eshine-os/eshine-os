@@ -61,6 +61,7 @@ struct rt_task {
     /* per-thread robust futex list (0 = unset) */
     u64 robust_head;
     u32 robust_len;
+    unsigned long *pend_lock; /* semaphore or queue owning the linked wait */
 };
 typedef struct rt_task rt_task_t;
 _Static_assert(__builtin_offsetof(rt_task_t, usp) == 672, "RT_TASK_USP=672");

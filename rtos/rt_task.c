@@ -87,6 +87,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->pend_qt = NULL;
     __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
     t->pend_mutex = NULL;
+    t->pend_lock = NULL;
     t->robust_head = 0;
     t->robust_len = 0;
     t->timed_out = 0;
@@ -292,10 +293,8 @@ void rt_task_wake_sleepers(void)
                 rt_mutex_timeout(t);
             } else if (t->wait_src == RT_WSRC_FUTX || t->wait_src == RT_WSRC_FPI) {
                 rt_futex_timeout(t);
-            } else if (rt_timeout_unpend_checked(t)) {
-                t->pend_deadline = 0;
-                t->timed_out = 1;
-                rt_ready_push(t);
+            } else {
+                rt_wait_timeout(t);
             }
         }
         if (TASK_LIVE(t) &&

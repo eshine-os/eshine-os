@@ -25,27 +25,43 @@ static rt_task_t *wq_pop(rt_task_t **head, rt_task_t **tail)
     return t;
 }
 
-void rt_handoff(rt_task_t **head, rt_task_t **tail)
+/* The object lock spans the condition check, linkage and state change.
+ * Ready locks nest inside it. The caller schedules only after unlocking. */
+void rt_wait_locked(unsigned long *lock, rt_task_t **head, rt_task_t **tail,
+                    u32 source, u64 deadline)
+{
+    rt_task_t *t = rt_cur;
+
+    t->wait_src = source;
+    t->timed_out = 0;
+    t->pend_deadline = deadline;
+    t->pend_qh = head;
+    t->pend_qt = tail;
+    __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
+    rt_wq_push(head, tail, t);
+    __atomic_store_n(&t->pend_lock, lock, __ATOMIC_RELEASE);
+    rt_rdy_leave(t, RT_BLOCK);
+}
+
+bool rt_wake_one_locked(rt_task_t **head, rt_task_t **tail)
 {
     rt_task_t *w;
-    u64 d = rt_daif_save();
 
     do {
         w = wq_pop(head, tail);
     } while (w && w->state != RT_BLOCK);
-    /*
-     * Move the waiter to the ready queue before unmasking IRQs so the timeout
-     * path cannot wake it twice.
-     */
-    if (w)
-        rt_ready_push(w);
-    rt_daif_load(d);
-    if (w && w->prio < rt_cur->prio)
-        rt_sched();
+    if (!w)
+        return false;
+    rt_pend_disarm(w);
+    bool preempt = w->cpu == rt_cpu_id() && w->prio < rt_cur->prio;
+
+    rt_ready_push(w);
+    return preempt;
 }
 
 void rt_pend_disarm(rt_task_t *t)
 {
+    __atomic_store_n(&t->pend_lock, NULL, __ATOMIC_RELEASE);
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
@@ -73,6 +89,34 @@ static bool unlink_waiter(rt_task_t *t)
         *t->pend_qt = pred;
     t->wq_next = NULL;
     return true;
+}
+
+static bool wait_unpend(rt_task_t *t, bool expired)
+{
+    unsigned long *lock = __atomic_load_n(&t->pend_lock, __ATOMIC_ACQUIRE);
+    bool removed = false;
+
+    if (!lock)
+        return false;
+    u64 d = rt_spin_lock(lock);
+
+    if (__atomic_load_n(&t->pend_lock, __ATOMIC_RELAXED) == lock &&
+        t->pend_qh && (!expired || (t->state == RT_BLOCK && t->pend_deadline &&
+        (s64)(rt_ticks - t->pend_deadline) >= 0)) && unlink_waiter(t)) {
+        rt_pend_disarm(t);
+        removed = true;
+        if (expired) {
+            t->timed_out = 1;
+            rt_ready_push(t);
+        }
+    }
+    rt_spin_unlock(lock, d);
+    return removed;
+}
+
+void rt_wait_timeout(rt_task_t *t)
+{
+    wait_unpend(t, true);
 }
 
 static void set_donor(rt_task_t *w, rt_task_t *owner)
@@ -123,9 +167,9 @@ bool rt_timeout_unpend_checked(rt_task_t *t)
         return mutex_unpend(t, false);
     if (t->wait_src == RT_WSRC_FUTX || t->wait_src == RT_WSRC_FPI)
         return futex_unpend(t, false);
-    if (t->pend_qh)
-        return unlink_waiter(t);
-    return false;
+    if (t->wait_src == RT_WSRC_MSG)
+        return t->pend_qh && unlink_waiter(t); /* caller owns msg_lock */
+    return wait_unpend(t, false);
 }
 
 void rt_timeout_unpend(rt_task_t *t)
@@ -135,6 +179,7 @@ void rt_timeout_unpend(rt_task_t *t)
 
 void rt_sem_init(rt_sem_t *s, long init)
 {
+    s->lock = 0;
     s->count = init;
     s->wq_head = NULL;
     s->wq_tail = NULL;
@@ -150,22 +195,15 @@ long rt_sem_take_to(rt_sem_t *s, u64 ticks)
 
     for (;;) {
         int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&s->lock);
 
         if (s->count > 0) {
             s->count--;
             got = 1;
         } else if (ticks != 0) {
-            rt_cur->wait_src = RT_WSRC_SEM;
-            rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;
-            rt_cur->pend_qh = &s->wq_head;
-            rt_cur->pend_qt = &s->wq_tail;
-            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-            rt_wq_push(&s->wq_head, &s->wq_tail, rt_cur);
-            rt_rdy_leave(rt_cur, RT_BLOCK);
+            rt_wait_locked(&s->lock, &s->wq_head, &s->wq_tail, RT_WSRC_SEM, deadline);
         }
-        rt_daif_load(d);
+        rt_spin_unlock(&s->lock, d);
         if (got) {
             rt_pend_disarm(rt_cur);
             return 0;
@@ -187,11 +225,13 @@ long rt_sem_take(rt_sem_t *s)
 
 long rt_sem_give(rt_sem_t *s)
 {
-    u64 d = rt_daif_save();
+    u64 d = rt_spin_lock(&s->lock);
 
     s->count++;
-    rt_daif_load(d);
-    rt_handoff(&s->wq_head, &s->wq_tail);
+    bool preempt = rt_wake_one_locked(&s->wq_head, &s->wq_tail);
+    rt_spin_unlock(&s->lock, d);
+    if (preempt)
+        rt_sched();
     return 0;
 }
 

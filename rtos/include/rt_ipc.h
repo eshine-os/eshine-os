@@ -6,6 +6,7 @@
 /* Fragment of rtos.h, included in place; not self-contained. */
 
 typedef struct rt_sem {
+    unsigned long lock;
     long count;
     rt_task_t *wq_head;
     rt_task_t *wq_tail;

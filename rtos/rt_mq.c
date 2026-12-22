@@ -5,10 +5,12 @@
 #define MQ_NAME 16
 
 struct rt_mq {
+    unsigned long lock;
     u32 used;
     u32 users;
     char name[MQ_NAME];
     u32 count;
+    u32 reserved; /* one-based index while a receiver copies to EL0 */
     u64 msg[RT_MQ_DEPTH];
     u8 prio[RT_MQ_DEPTH];
     rt_task_t *rx_h, *rx_t;
@@ -86,6 +88,8 @@ static void mq_insert(struct rt_mq *q, u64 val, u32 prio)
             q->prio[j] = q->prio[j - 1];
         }
     }
+    if (pos < q->reserved)
+        q->reserved++;
     q->msg[pos] = val;
     q->prio[pos] = (u8)prio;
     q->count++;
@@ -100,24 +104,19 @@ long rt_mq_send(long mqd, u64 val, u32 prio)
         return -22;
     for (;;) {
         int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&q->lock);
 
         if (q->count < RT_MQ_DEPTH) {
             mq_insert(q, val, prio);
             got = 1;
         } else {
-            rt_cur->wait_src = RT_WSRC_NONE;
-            rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;
-            rt_cur->pend_qh = &q->tx_h;
-            rt_cur->pend_qt = &q->tx_t;
-            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-            rt_wq_push(&q->tx_h, &q->tx_t, rt_cur);
-            rt_rdy_leave(rt_cur, RT_BLOCK);
+            rt_wait_locked(&q->lock, &q->tx_h, &q->tx_t, RT_WSRC_NONE, deadline);
         }
-        rt_daif_load(d);
+        bool preempt = got && !q->reserved && rt_wake_one_locked(&q->rx_h, &q->rx_t);
+        rt_spin_unlock(&q->lock, d);
         if (got) {
-            rt_handoff(&q->rx_h, &q->rx_t);
+            if (preempt)
+                rt_sched();
             rt_pend_disarm(rt_cur);
             return 0;
         }
@@ -138,42 +137,37 @@ long rt_mq_receive_user(long mqd, void *uval, u64 ticks)
     if (!q)
         return -22;
     for (;;) {
-        int got = 0;
-        u64 d = rt_daif_save();
+        u64 d = rt_spin_lock(&q->lock);
 
-        if (q->count > 0) {
+        if (q->count && !q->reserved) {
             u64 val = q->msg[0];
-            u32 i;
+            bool preempt = false;
 
-            /* Commit the dequeue only after the user copy succeeds. */
-            if (rt_copy_to_user(uval, &val, sizeof(val))) {
-                rt_daif_load(d);
-                rt_pend_disarm(rt_cur);
-                rt_handoff(&q->rx_h, &q->rx_t);
-                return -ES_EFAULT;
+            /* A higher-priority insertion may move the reserved item. */
+            q->reserved = 1;
+            rt_spin_unlock(&q->lock, d);
+            int failed = rt_copy_to_user(uval, &val, sizeof(val));
+            d = rt_spin_lock(&q->lock);
+            if (!failed) {
+                for (u32 i = q->reserved; i < q->count; i++) {
+                    q->msg[i - 1] = q->msg[i];
+                    q->prio[i - 1] = q->prio[i];
+                }
+                q->count--;
+                preempt = rt_wake_one_locked(&q->tx_h, &q->tx_t);
             }
-            for (i = 1; i < q->count; i++) {
-                q->msg[i - 1] = q->msg[i];
-                q->prio[i - 1] = q->prio[i];
-            }
-            q->count--;
-            got = 1;
-        } else if (ticks != 0) {
-            rt_cur->wait_src = RT_WSRC_NONE;
-            rt_cur->timed_out = 0;
-            rt_cur->pend_deadline = deadline;
-            rt_cur->pend_qh = &q->rx_h;
-            rt_cur->pend_qt = &q->rx_t;
-            __atomic_store_n(&rt_cur->pend_owner, NULL, __ATOMIC_RELEASE);
-            rt_wq_push(&q->rx_h, &q->rx_t, rt_cur);
-            rt_rdy_leave(rt_cur, RT_BLOCK);
-        }
-        rt_daif_load(d);
-        if (got) {
-            rt_handoff(&q->tx_h, &q->tx_t);
+            q->reserved = 0;
+            if (q->count)
+                preempt |= rt_wake_one_locked(&q->rx_h, &q->rx_t);
+            rt_spin_unlock(&q->lock, d);
             rt_pend_disarm(rt_cur);
-            return 0;
+            if (preempt)
+                rt_sched();
+            return failed ? -ES_EFAULT : 0;
         }
+        if (ticks)
+            rt_wait_locked(&q->lock, &q->rx_h, &q->rx_t, RT_WSRC_NONE, deadline);
+        rt_spin_unlock(&q->lock, d);
         if (ticks == 0)
             return -110;
         rt_sched();
@@ -201,7 +195,14 @@ long rt_mq_unlink(const char *path)
 
     for (i = 0; i < RT_MQ_MAX; i++)
         if (mqs[i].used && mq_streq(mqs[i].name, path) == 0) {
+            u64 d = rt_spin_lock(&mqs[i].lock);
+
+            if (mqs[i].reserved || mqs[i].rx_h || mqs[i].tx_h) {
+                rt_spin_unlock(&mqs[i].lock, d);
+                return -ES_EAGAIN;
+            }
             mqs[i].used = 0;
+            rt_spin_unlock(&mqs[i].lock, d);
             return 0;
         }
     return -2;
