@@ -210,7 +210,8 @@ long sys_futex(u64 *frame)
 
             if (sys_copy_from_user_checked(ts, (const void *)tmo, sizeof(ts)))
                 return -ES_EFAULT;
-            arg3 = ts[0] * RT_HZ + ts[1] / (1000000000ULL / RT_HZ);
+            if (sys_ts_to_ticks_ceil(ts, &arg3))
+                return -ES_EINVAL;
             if (!arg3)
                 return -ES_ETIMEDOUT;
         }

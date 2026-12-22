@@ -482,17 +482,12 @@ long sys_ppoll(u64 *frame)
                                (u64)n * sizeof(kfds[0])))
         return -ES_EFAULT;
     if (ts) {
-        const u64 tick_ns = 1000000000ULL / RT_HZ;
-        u64 kts[2], fractional_ticks;
+        u64 kts[2];
 
         if (sys_copy_from_user_checked(kts, (const void *)ts, sizeof(kts)))
             return -ES_EFAULT;
-        if (kts[1] >= 1000000000ULL)
+        if (sys_ts_to_ticks_ceil(kts, &timeout))
             return -ES_EINVAL;
-        fractional_ticks = (kts[1] + tick_ns - 1) / tick_ns;
-        if (kts[0] > (__INT64_MAX__ - fractional_ticks) / RT_HZ)
-            return -ES_EINVAL;
-        timeout = kts[0] * RT_HZ + fractional_ticks;
         start = rt_ticks;
     }
     for (;;) {

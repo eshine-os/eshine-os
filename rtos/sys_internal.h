@@ -9,6 +9,21 @@
  */
 #include "rtos.h"
 
+#define RT_TICK_NS (1000000000ULL / RT_HZ)
+
+static inline int sys_ts_to_ticks_ceil(const u64 ts[2], u64 *ticks)
+{
+    u64 fraction;
+
+    if (ts[1] >= 1000000000ULL)
+        return -ES_EINVAL;
+    fraction = (ts[1] + RT_TICK_NS - 1) / RT_TICK_NS;
+    if (ts[0] > (__INT64_MAX__ - fraction) / RT_HZ)
+        return -ES_EINVAL;
+    *ticks = ts[0] * RT_HZ + fraction;
+    return 0;
+}
+
 /* The saved x0 occupies a padded slot. See the frame layout in vec.S. */
 #define FR(i) (*(u64 *)((char *)frame + ((i) == 0 ? 16 : 24 + 8 * (i))))
 

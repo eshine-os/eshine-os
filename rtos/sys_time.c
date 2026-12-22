@@ -149,14 +149,15 @@ long sys_clock_nanosleep(u64 *frame)
 
 long sys_nanosleep(u64 *frame)
 {
-    u64 ts[2], ns, period = 1000000000ULL / RT_HZ;
+    u64 ts[2], ticks;
 
     if (sys_copy_from_user_checked(ts, (const void *)FR(0), sizeof(ts)))
         return -ES_EFAULT;
-    ns = ts[0] * 1000000000ULL + ts[1];
-    if (ns == 0)
+    if (sys_ts_to_ticks_ceil(ts, &ticks) || ticks == __INT64_MAX__)
+        return -ES_EINVAL;
+    if (ticks == 0)
         return 0;
-    rt_sleep_ticks((ns + period - 1) / period + 1);
+    rt_sleep_ticks(ticks + 1);
     return 0;
 }
 
@@ -205,7 +206,7 @@ static void ptimer_snapshot(const struct rt_ptimer *pt, u64 spec[4])
     u64 now = rt_ticks;
     u64 interval = pt ? pt->interval_ns : 0;
     u64 deadline = pt ? rt_timer_deadline(&pt->tm) : 0;
-    u64 remaining = deadline > now ? (deadline - now) * 10000000ULL : 0;
+    u64 remaining = deadline > now ? (deadline - now) * RT_TICK_NS : 0;
 
     spec[0] = interval / 1000000000ULL;
     spec[1] = interval % 1000000000ULL;
@@ -221,7 +222,7 @@ static void ptimer_arm(struct rt_ptimer *pt, const u64 spec[4])
     rt_timer_stop(&pt->tm);
     pt->interval_ns = interval;
     if (value) {
-        u64 ticks = (value + 9999999ULL) / 10000000ULL;
+        u64 ticks = value / RT_TICK_NS + !!(value % RT_TICK_NS);
 
         rt_timer_start(&pt->tm, ticks ? ticks : 1, interval != 0,
                        timer_generation[pt - ptimer_pool] + 1);
