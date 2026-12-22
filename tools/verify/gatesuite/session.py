@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import atexit
+from contextlib import ExitStack, suppress
 import os
 import signal
 import socket
@@ -20,7 +21,7 @@ def install_signal_handlers() -> None:
         for s in list(_LIVE):
             try:
                 s.close()
-            except Exception:
+            except OSError:
                 pass
         raise SystemExit(128 + signum)
 
@@ -41,7 +42,7 @@ def _close_live() -> None:
     for s in list(_LIVE):
         try:
             s.close()
-        except Exception:
+        except OSError:
             pass
 
 
@@ -58,12 +59,13 @@ class QemuSession:
         self.buf = b""
         self.epoch = 0
         self.gate_deadline: float | None = None
-        self._closed = False
+        self._resources = ExitStack()
 
     def _spawn(self) -> None:
         if os.path.exists(self.sock_path):
             os.unlink(self.sock_path)
-        self.log = open(self.log_path, "ab")
+        self._resources.callback(self._unlink)
+        self.log = self._resources.enter_context(open(self.log_path, "ab"))
         self.log.write(b"\n==== %s %s ====\n"
                        % (self.name.encode(), time.strftime(
                            "%Y-%m-%dT%H:%M:%S").encode()))
@@ -71,6 +73,7 @@ class QemuSession:
         self.proc = subprocess.Popen(
             self.args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True)
+        self._resources.callback(self._stop)
         _LIVE.add(self)
 
     def _connect(self, timeout_s: float) -> None:
@@ -81,11 +84,14 @@ class QemuSession:
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
                     s.connect(self.sock_path)
-                    self.sock = s
-                    return
                 except OSError as e:
                     last_error = e
-                    s.close()
+                else:
+                    self.sock = s
+                    return
+                finally:
+                    if self.sock is not s:
+                        s.close()
             time.sleep(0.05)
         raise TimeoutError("serial socket never appeared: %s (%r)"
                            % (self.sock_path, last_error))
@@ -95,28 +101,29 @@ class QemuSession:
               retry_sleep_s: float = 45.0) -> None:
         last_error: Exception | None = None
         for attempt in range(1, retries + 1):
+            self.close()
+            self._resources = ExitStack()
             self.buf = b""
-            try:
-                self._spawn()
-                self._connect(connect_timeout_s)
-            except (TimeoutError, ConnectionError, OSError) as e:
-                last_error = e
-                self.close(keep=False)
-                if attempt < retries:
-                    time.sleep(retry_sleep_s)
-                continue
-            saw_bytes, ok = self._wait_banner(banner, banner_timeout_s)
-            if ok:
-                return
-            # Bytes but no banner: a real boot failure, do not mask it.
-            if saw_bytes:
-                raise TimeoutError(
-                    "boot banner absent in %.0fs; output so far:\n%s"
-                    % (banner_timeout_s,
-                       self.buf.decode(errors="replace")))
-            last_error = TimeoutError(
-                "zero-byte boot (chardev family), attempt %d" % attempt)
-            self.close(keep=False)
+            self.epoch = 0
+            self.gate_deadline = None
+            with ExitStack() as attempt_cleanup:
+                attempt_cleanup.callback(self.close)
+                try:
+                    self._spawn()
+                    self._connect(connect_timeout_s)
+                except OSError as e:
+                    last_error = e
+                else:
+                    saw_bytes, ok = self._wait_banner(banner, banner_timeout_s)
+                    if ok:
+                        attempt_cleanup.pop_all()
+                        return
+                    if saw_bytes:
+                        raise TimeoutError(
+                            "boot banner absent in %.0fs; output so far:\n%s"
+                            % (banner_timeout_s, self.buf.decode(errors="replace")))
+                    last_error = TimeoutError(
+                        "zero-byte boot (chardev family), attempt %d" % attempt)
             if attempt < retries:
                 time.sleep(retry_sleep_s)
         raise TimeoutError("QEMU boot failed after %d attempts: %r"
@@ -210,44 +217,37 @@ class QemuSession:
         return (b"wvtrip: all-space chunk" in w
                 or b" " * 512 in w)
 
+    def _unlink(self) -> None:
+        with suppress(FileNotFoundError):
+            os.unlink(self.sock_path)
+
+    def _stop(self) -> None:
+        # start_new_session makes the child's PID its process group ID.
+        with suppress(ProcessLookupError):
+            os.killpg(self.proc.pid, signal.SIGTERM)
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            self.proc.wait(timeout=5)
+        self.proc = None
+
     def close(self, keep: bool = False) -> None:
-        if self._closed:
-            return
+        _LIVE.discard(self)
         if self.sock is not None:
-            try:
+            with suppress(OSError):
                 self.sock.close()
-            except OSError:
-                pass
             self.sock = None
-        if self.proc is not None and not keep:
-            try:
-                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                self.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                self.proc.wait(timeout=5)
-            self.proc = None
-        if not keep:
+        if keep and self.proc is not None:
+            # Hand off only the process and socket path, never the log fd.
             if self.log is not None:
                 self.log.close()
-                self.log = None
-            if os.path.exists(self.sock_path):
-                try:
-                    os.unlink(self.sock_path)
-                except OSError:
-                    pass
-            _LIVE.discard(self)
-            self._closed = True
-        else:
             print("KEEP_SESSION: qemu pid=%s sock=%s log=%s"
-                  % (self.proc.pid if self.proc else "?",
-                     self.sock_path, self.log_path))
+                  % (self.proc.pid, self.sock_path, self.log_path))
+        else:
+            self._resources.close()
+        self.log = None
 
     def __enter__(self) -> "QemuSession":
         return self
