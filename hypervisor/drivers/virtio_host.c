@@ -6,6 +6,8 @@
 
 /* Legacy physical transports. Only EL2-owned addresses enter these rings.
  * Each queue has at most one outstanding chain, always headed by slot 0. */
+#define HOST_READY (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | \
+                    VIRTIO_STATUS_DRIVER_OK)
 #define N 8
 #define WRITE 2u
 #define NEXT VIRTQ_DESC_F_NEXT
@@ -112,7 +114,6 @@ void host_io_start(void)
         wr(base, VIRTIO_REG_DRV_FEATURES, agreed);
         wr(base, PAGE_SIZE_REG, 4096);
         if (id == 2) {
-            disk = base;
             u64 cap = rd(base, VIRTIO_REG_CONFIG) |
                       ((u64)rd(base, VIRTIO_REG_CONFIG + 4) << 32);
             if (cap < BLK_END || (features & (1u << 5)) || !setup(base, &diskq, 0)) {
@@ -120,7 +121,8 @@ void host_io_start(void)
                 wr(base, VIRTIO_REG_STATUS, VIRTIO_STATUS_FAILED);
                 continue;
             }
-            wr(base, VIRTIO_REG_STATUS, 7);
+            wr(base, VIRTIO_REG_STATUS, HOST_READY);
+            disk = base;
             console_puts("vm2 persistent disk ready\n");
         } else if (setup(base, &rxq, 0) && setup(base, &txq, 1)) {
             net = base;
@@ -128,7 +130,7 @@ void host_io_start(void)
             console_puts("vm2 external hdr_len=");
             console_puthex(hdr_len);
             console_puts("\n");
-            wr(base, VIRTIO_REG_STATUS, 7);
+            wr(base, VIRTIO_REG_STATUS, HOST_READY);
             rxq.desc[0] = (struct vq_desc){(u64)rx, sizeof(rx), WRITE, 0};
             submit(net, &rxq);
         }
@@ -140,7 +142,7 @@ bool host_has_net(void) { return net != 0; }
 
 bool host_block(u32 type, u64 sector, u8 *data, u32 len)
 {
-    if (!disk || rd(disk, VIRTIO_REG_STATUS) != 7 || type > 1 ||
+    if (!disk || rd(disk, VIRTIO_REG_STATUS) != HOST_READY || type > 1 ||
         !len || len > sizeof(bounce) || len % SECTOR_SIZE ||
         sector >= BLK_END - BLK_FIRST ||
         len / SECTOR_SIZE > BLK_END - BLK_FIRST - sector)
@@ -163,7 +165,7 @@ bool host_block(u32 type, u64 sector, u8 *data, u32 len)
 
 bool host_send(const u8 *frame, u32 len)
 {
-    if (!net || len > sizeof(tx) - hdr_len || rd(net, VIRTIO_REG_STATUS) != 7)
+    if (!net || len > sizeof(tx) - hdr_len || rd(net, VIRTIO_REG_STATUS) != HOST_READY)
         return false;
     memset(tx, 0, hdr_len);
     memcpy(tx + hdr_len, frame, len);
