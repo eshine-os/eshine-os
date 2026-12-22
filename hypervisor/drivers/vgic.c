@@ -438,103 +438,56 @@ u32 vgic_spi_target(struct vgic *g, u32 intid)
     return result;
 }
 
-bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
+/* A NULL frame accepts any route. A peek never consumes pending state. */
+static bool spi_scan(struct vgic *g, const u32 *frame, bool take,
+                     u32 *intid, u8 *prio, u32 *target)
 {
-    u64 flags;
-    u32 w;
+    u64 flags = vgic_dist_lock(g);
+    bool found = false;
 
-    if (frame >= g->nframes)
-        return false;
-    flags = vgic_dist_lock(g);
-    if ((g->dist_ctlr & 3u) == 0u) {
-        vgic_dist_unlock(g, flags);
-        return false;
-    }
-    for (w = 0; w < VGIC_SPI_WORDS; w++) {
+    if (!(g->dist_ctlr & 3u) || (frame && *frame >= g->nframes))
+        goto out;
+    for (u32 w = 0; w < VGIC_SPI_WORDS; w++) {
         u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
 
         while (pend) {
             u32 bit = (u32)__builtin_ctz(pend);
             u32 idx = (w << 5) + bit;
+            u32 route = spi_target_locked(g, idx);
 
-            pend &= ~(1u << bit);
-            if (spi_target_locked(g, idx) != frame)
+            pend &= pend - 1;
+            if (frame && route != *frame)
                 continue;
-            g->dist_ipendr[w] &= ~(1u << bit);
-            if (intid)
-                *intid = 32u + idx;
-            if (prio)
-                *prio = g->dist_ipriorityr[idx];
-            vgic_dist_unlock(g, flags);
-            return true;
-        }
-    }
-    vgic_dist_unlock(g, flags);
-    return false;
-}
-
-bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target)
-{
-    u64 flags;
-    u32 w;
-
-    flags = vgic_dist_lock(g);
-    if ((g->dist_ctlr & 3u) == 0u) {
-        vgic_dist_unlock(g, flags);
-        return false;
-    }
-    for (w = 0; w < VGIC_SPI_WORDS; w++) {
-        u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
-
-        if (!pend)
-            continue;
-        {
-            u32 bit = (u32)__builtin_ctz(pend);
-            u32 idx = (w << 5) + bit;
-
-            g->dist_ipendr[w] &= ~(1u << bit);
+            if (take)
+                g->dist_ipendr[w] &= ~(1u << bit);
             if (intid)
                 *intid = 32u + idx;
             if (prio)
                 *prio = g->dist_ipriorityr[idx];
             if (target)
-                *target = spi_target_locked(g, idx);
-            vgic_dist_unlock(g, flags);
-            return true;
+                *target = route;
+            found = true;
+            goto out;
         }
     }
+out:
     vgic_dist_unlock(g, flags);
-    return false;
+    return found;
 }
 
-static bool spi_pending_for_locked(const struct vgic *g, u32 frame)
+bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio)
 {
-    u32 w;
+    return spi_scan(g, &frame, true, intid, prio, NULL);
+}
 
-    if (frame >= g->nframes || (g->dist_ctlr & 3u) == 0u)
-        return false;
-    for (w = 0; w < VGIC_SPI_WORDS; w++) {
-        u32 pend = g->dist_ipendr[w] & g->dist_isenabler[w];
-
-        while (pend) {
-            u32 bit = (u32)__builtin_ctz(pend);
-            u32 idx = (w << 5) + bit;
-
-            pend &= ~(1u << bit);
-            if (spi_target_locked(g, idx) == frame)
-                return true;
-        }
-    }
-    return false;
+bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target)
+{
+    return spi_scan(g, NULL, true, intid, prio, target);
 }
 
 bool vgic_spi_pending_for(struct vgic *g, u32 frame)
 {
-    u64 flags = vgic_dist_lock(g);
-    bool result = spi_pending_for_locked(g, frame);
-
-    vgic_dist_unlock(g, flags);
-    return result;
+    return spi_scan(g, &frame, false, NULL, NULL, NULL);
 }
 
 bool vgic_ppi_enabled(struct vgic *g, u32 intid)
