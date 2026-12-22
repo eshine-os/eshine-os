@@ -2,28 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-#define MM0_BLOCK (2UL << 20)
-
-#define MM0_ATTRIDX_NORMAL 0UL
-#define MM0_ATTRIDX_DEVICE 1UL
-#define MM0_DESC_VALID     (1UL << 0)
-#define MM0_AF             (1UL << 10)
-#define MM0_SH_INNER       (3UL << 8)
-#define MM0_AP_BOTH        (1UL << 6)
-#define MM0_AP_EL1         (0UL)
-#define MM0_UXN            (1UL << 54)
-#define MM0_PXN            (1UL << 53)
-
-#define MM0_DESC_NORMAL_BOTH(pa) \
-    ((pa) | MM0_DESC_VALID | (MM0_ATTRIDX_NORMAL << 2) | \
-     MM0_AP_BOTH | MM0_SH_INNER | MM0_AF)
-#define MM0_DESC_NORMAL_EL1(pa) \
-    ((pa) | MM0_DESC_VALID | (MM0_ATTRIDX_NORMAL << 2) | \
-     MM0_AP_EL1 | MM0_SH_INNER | MM0_AF)
-#define MM0_DESC_DEVICE_EL1(pa) \
-    ((pa) | MM0_DESC_VALID | (MM0_ATTRIDX_DEVICE << 2) | \
-     MM0_AP_EL1 | MM0_AF | MM0_UXN | MM0_PXN)
-#define MM0_DESC_TABLE(pa) ((pa) | 0x3UL)
+#include "include/rt_mmu_defs.h"
 
 static u64 mm0_l0[512]    __attribute__((aligned(4096)));
 u64 *const rt_mm0_l0 = mm0_l0;
@@ -35,10 +14,6 @@ static u64 mm0_l1_ram[512] __attribute__((aligned(4096)));
  * Leave the user image unmapped here. Each process maps it in its own page
  * table.
  */
-#define MM0_DESC_NORMAL_EL1_RO(pa) \
-    ((pa) | MM0_DESC_VALID | (MM0_ATTRIDX_NORMAL << 2) | \
-     ((1UL << 7) | MM0_AP_EL1) | MM0_SH_INNER | MM0_AF)
-
 void rt_mm0_init(void)
 {
     u32 i;
@@ -47,28 +22,28 @@ void rt_mm0_init(void)
     if (!built) {
         built = 1;
 
-        mm0_l0[0] = MM0_DESC_TABLE((u64)mm0_l1_dev);
-        mm0_l0[1] = MM0_DESC_TABLE((u64)mm0_l1_ram);
+        mm0_l0[0] = AS_TABLE_DESC((u64)mm0_l1_dev);
+        mm0_l0[1] = AS_TABLE_DESC((u64)mm0_l1_ram);
 
-        mm0_l1_dev[RT_GICD_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_GICD_BASE);
-        mm0_l1_dev[RT_UART_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_UART_BASE);
-        mm0_l1_dev[RT_VIRTIO_BASE >> 21] = MM0_DESC_DEVICE_EL1(RT_VIRTIO_BASE);
+        mm0_l1_dev[RT_GICD_BASE >> 21] = AS_BLOCK_DEVICE(RT_GICD_BASE);
+        mm0_l1_dev[RT_UART_BASE >> 21] = AS_BLOCK_DEVICE(RT_UART_BASE);
+        mm0_l1_dev[RT_VIRTIO_BASE >> 21] = AS_BLOCK_DEVICE(RT_VIRTIO_BASE);
 
         /*
          * Only EL1 may access the shared VM window. Neither EL may execute
          * it.
          */
-        mm0_l1_ram[9] = MM0_DESC_NORMAL_EL1(RT_XVM_BASE) | MM0_UXN | MM0_PXN;
+        mm0_l1_ram[9] = AS_BLOCK_EL1_DESC(RT_XVM_BASE) | AS_UXN | AS_PXN;
 
         for (i = 0; i < 8; i++) {
-            u64 pa = RT_RAM_BASE + (u64)i * MM0_BLOCK;
+            u64 pa = RT_RAM_BASE + (u64)i * AS_BLOCK;
 
             if (i == 0)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa) | MM0_UXN;
+                mm0_l1_ram[i] = AS_BLOCK_EL1_DESC(pa) | AS_UXN;
             else if (i >= 2 && i <= 5)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1(pa) | MM0_UXN | MM0_PXN;
+                mm0_l1_ram[i] = AS_BLOCK_EL1_DESC(pa) | AS_UXN | AS_PXN;
             else if (i == 7)
-                mm0_l1_ram[i] = MM0_DESC_NORMAL_EL1_RO(pa) | MM0_UXN | MM0_PXN;
+                mm0_l1_ram[i] = AS_BLOCK_EL1_RO(pa) | AS_PXN;
             else
                 mm0_l1_ram[i] = 0;
         }

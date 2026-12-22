@@ -2,8 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-#define AS_BLOCK    (2UL << 20)
-#define AS_PAGE     (1UL << 12)
+#include "include/rt_mmu_defs.h"
 
 #define AS_BLK_USER      1UL
 #define AS_BLK_POOL_LO   2UL
@@ -19,15 +18,6 @@
 
 #define AS_L2_SLOTS      24UL
 
-#define AS_ATTRIDX_NORM 0UL
-#define AS_AP_BOTH      (1UL << 6)
-#define AS_AP_EL1       (0UL)
-#define AS_AP_RO        (1UL << 7)
-#define AS_SH_INNER     (3UL << 8)
-#define AS_AF           (1UL << 10)
-#define AS_DESC_VALID   (1UL << 0)
-#define AS_PXN          (1UL << 53)
-#define AS_UXN          (1UL << 54)
 #define AS_PAGE_ADDR    0x0000FFFFFFFFF000UL
 #define AS_PAGE_PERMS   (AS_AP_BOTH | AS_AP_RO | AS_PXN | AS_UXN)
 #define AS_LAZY_SHIFT   56
@@ -36,15 +26,6 @@
 #define AS_PROT_WRITE   2u
 #define AS_PROT_EXEC    4u
 #define AS_VMA_FILE     3u
-#define AS_PAGE_DESC(pa) \
-    ((pa) | 0x3UL | (AS_ATTRIDX_NORM << 2) | AS_PXN | \
-     AS_SH_INNER | AS_AF)
-#define AS_BLOCK_EL1_DESC(pa) \
-    ((pa) | AS_DESC_VALID | (AS_ATTRIDX_NORM << 2) | AS_AP_EL1 | \
-     AS_SH_INNER | AS_AF | AS_UXN)
-#define AS_BLOCK_EL1_RO(pa) \
-    (AS_BLOCK_EL1_DESC(pa) | AS_AP_RO)
-#define AS_TABLE_DESC(pa) ((pa) | 0x3UL)
 
 static void as_tlb_flush(void);
 static void as_sync_icache(u64 start, u64 end);
