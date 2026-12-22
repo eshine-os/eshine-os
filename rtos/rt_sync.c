@@ -81,17 +81,21 @@ static void set_donor(rt_task_t *w, rt_task_t *owner)
 }
 
 /* A concurrent give may have won after the tick sampled the deadline. */
-static void mutex_unpend(rt_task_t *t, bool expired)
+static bool mutex_unpend(rt_task_t *t, bool expired)
 {
     rt_mutex_t *m = __atomic_load_n(&t->pend_mutex, __ATOMIC_ACQUIRE);
     u64 d;
 
+    bool removed = false;
+
     if (!m)
-        return;
+        return false;
     d = rt_spin_lock(&m->lock);
     if (__atomic_load_n(&t->pend_mutex, __ATOMIC_RELAXED) == m && (!expired ||
         (t->state == RT_BLOCK && t->pend_deadline &&
          (s64)(rt_ticks - t->pend_deadline) >= 0)) && unlink_waiter(t)) {
+        removed = true;
+        t->pend_qh = t->pend_qt = NULL;
         set_donor(t, NULL);
         __atomic_store_n(&t->pend_mutex, NULL, __ATOMIC_RELEASE);
         t->pend_deadline = 0;
@@ -103,6 +107,7 @@ static void mutex_unpend(rt_task_t *t, bool expired)
         }
     }
     rt_spin_unlock(&m->lock, d);
+    return removed;
 }
 
 void rt_mutex_timeout(rt_task_t *t)
@@ -114,10 +119,8 @@ static bool futex_unpend(rt_task_t *t, bool expired);
 
 bool rt_timeout_unpend_checked(rt_task_t *t)
 {
-    if (t->wait_src == RT_WSRC_MUT) {
-        mutex_unpend(t, false);
-        return true;
-    }
+    if (t->wait_src == RT_WSRC_MUT)
+        return mutex_unpend(t, false);
     if (t->wait_src == RT_WSRC_FUTX || t->wait_src == RT_WSRC_FPI)
         return futex_unpend(t, false);
     if (t->pend_qh)
@@ -279,6 +282,7 @@ long rt_mutex_give(rt_mutex_t *m)
             __atomic_load_n(&w->prio, __ATOMIC_RELAXED) <
             __atomic_load_n(&rt_cur->prio, __ATOMIC_RELAXED))
             resched = true;
+        w->pend_qh = w->pend_qt = NULL;
         __atomic_store_n(&w->pend_mutex, NULL, __ATOMIC_RELEASE);
         w->pend_deadline = 0;
         rt_ready_push(w);
