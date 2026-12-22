@@ -12,7 +12,7 @@ tools/ramfs-release.allowlist untouched and free of GPLv3."
 LICENSE = "BSD-2-Clause"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/BSD-2-Clause;md5=cb641bc04cda31daea61b1bc15da69f"
 
-PV = "27.04"
+require recipes-eshine/eshine-version.inc
 
 inherit core-image
 
@@ -24,16 +24,6 @@ EXTRA_IMAGEDEPENDS += "eshine-rtos"
 # and is deliberately isolated to this optional image; production builds
 # keep INCOMPATIBLE_LICENSE = "GPL-3.0* LGPL-3.0* AGPL-3.0*".
 IMAGE_FEATURES += "debug-tweaks"
-
-ESHINE_DEV_PACKAGES = " \
-    dropbear \
-    openssl \
-    strace \
-    gdb \
-    iproute2 \
-    fio \
-    iperf3 \
-"
 
 IMAGE_INSTALL += " \
     packagegroup-eshine-dev \

@@ -9,7 +9,7 @@ gdb is licensed under GPL-3.0-only."
 LICENSE = "BSD-2-Clause"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/BSD-2-Clause;md5=cb641bc04cda31daea61b1bc15da69f"
 
-PV = "27.04"
+require recipes-eshine/eshine-version.inc
 
 inherit packagegroup
 

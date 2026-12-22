@@ -13,7 +13,7 @@ artifact ledger. Boot params come from the machine definition."
 LICENSE = "BSD-2-Clause"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/BSD-2-Clause;md5=cb641bc04cda31daea161b1bc15da69f"
 
-PV = "27.04"
+require recipes-eshine/eshine-version.inc
 
 INHIBIT_DEFAULT_DEPS = "1"
 DEPENDS = ""
@@ -47,32 +47,42 @@ do_deploy () {
     install -m 0644 "${DEPLOY_DIR_IMAGE}/compliance/3rd/notices/"*.txt "$IMG/3rd/notices/"
     install -m 0644 "${DEPLOY_DIR_IMAGE}/source/eshine-os-${PV}-src.tar.gz" "$IMG/source/eshine-os-${PV}-src.tar.gz"
 
-    src_sha=$(sha256sum "$IMG/source/eshine-os-${PV}-src.tar.gz" | cut -d' ' -f1)
-    {
-        printf '{\n'
-        printf '  "version": "${PV}",\n'
-        printf '  "machine": "${MACHINE}",\n'
-        printf '  "artifacts": [\n'
-        first=1
-        for a in ${ARTIFACTS}; do
-            h=$(sha256sum "$IMG/boot/$a" | cut -d' ' -f1)
-            [ $first -eq 0 ] && printf ',\n'
-            first=0
-            printf '    {"name": "%s", "sha256": "%s"}' "$a" "$h"
-        done
-        printf '\n  ],\n'
-        printf '  "payload_licenses": {\n'
-        printf '    "eshine.elf": "GPL-2.0-only",\n'
-        printf '    "rtos.bin": "GPL-2.0-only (embeds eshine-ramfs.cpio)",\n'
-        printf '    "guest2.bin": "BSD-2-Clause",\n'
-        printf '    "eshine-ramfs.cpio": "BSD-2-Clause AND MIT AND Zlib"\n'
-        printf '  },\n'
-        printf '  "corresponding_source": {\n'
-        printf '    "path": "source/eshine-os-${PV}-src.tar.gz",\n'
-        printf '    "sha256": "%s"\n' "$src_sha"
-        printf '  }\n'
-        printf '}\n'
-    } > "$IMG/manifest.json"
+    python3 - "$IMG" "${PV}" "${MACHINE}" "${ARTIFACTS}" <<'PY'
+import hashlib, json, os, sys
+
+img, ver, machine, artifacts_raw = sys.argv[1:5]
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+artifacts = [
+    {"name": name, "sha256": sha256(os.path.join(img, "boot", name))}
+    for name in artifacts_raw.split()
+]
+src_rel = f"source/eshine-os-{ver}-src.tar.gz"
+manifest = {
+    "version": ver,
+    "machine": machine,
+    "artifacts": artifacts,
+    "payload_licenses": {
+        "eshine.elf": "GPL-2.0-only",
+        "rtos.bin": "GPL-2.0-only (embeds eshine-ramfs.cpio)",
+        "guest2.bin": "BSD-2-Clause",
+        "eshine-ramfs.cpio": "BSD-2-Clause AND MIT AND Zlib",
+    },
+    "corresponding_source": {
+        "path": src_rel,
+        "sha256": sha256(os.path.join(img, src_rel)),
+    },
+}
+with open(os.path.join(img, "manifest.json"), "w", encoding="utf-8") as mf:
+    json.dump(manifest, mf, indent=2)
+    mf.write("\n")
+PY
 
     cat > "$IMG/run.sh" <<RUNEOF
 #!/bin/sh
@@ -95,5 +105,6 @@ RUNEOF
     chmod 0755 "$IMG/run.sh"
 }
 addtask deploy after do_compile before do_build
+do_deploy[vardeps] += "PV MACHINE ARTIFACTS ESHINE_QEMU_MACHINE ESHINE_QEMU_CPU ESHINE_QEMU_MEMORY ESHINE_QEMU_CPUS ESHINE_QEMU_KERNEL_ADDR ESHINE_QEMU_GUEST2_ADDR"
 
 do_compile[noexec] = "1"

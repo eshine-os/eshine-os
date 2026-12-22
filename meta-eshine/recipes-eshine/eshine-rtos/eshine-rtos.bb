@@ -16,7 +16,7 @@ LIC_FILES_CHKSUM = " \
 "
 
 SECTION = "base"
-PV = "27.04"
+require recipes-eshine/eshine-version.inc
 
 # Use the cross tools listed in HOSTTOOLS instead of building gcc-cross.
 ESHINE_ARCHIVE = "eshine-os-${PV}.tar.gz"
