@@ -96,6 +96,56 @@ static u32 dist_family_base(u32 off)
     return 0xFFFFFFFFu;
 }
 
+struct vgic_irq_bank {
+    u32 *group, *enable, *pending, *active;
+};
+
+static struct vgic_irq_bank private_bank(struct vgic *g, u32 f)
+{
+    return (struct vgic_irq_bank) {
+        &g->sgi_igroupr0[f], &g->sgi_isenabler0[f],
+        &g->sgi_ipendr0[f], &g->sgi_iactiver0[f],
+    };
+}
+
+static u32 *bank_word(struct vgic_irq_bank bank, u32 reg)
+{
+    switch (reg) {
+    case 0x080u: return bank.group;
+    case 0x100u: case 0x180u: return bank.enable;
+    case 0x200u: case 0x280u: return bank.pending;
+    case 0x300u: case 0x380u: return bank.active;
+    default: return NULL;
+    }
+}
+
+static u32 *dist_word(struct vgic *g, u32 off, u32 size, u32 *reg)
+{
+    u32 n;
+
+    *reg = dist_family_base(off);
+    if (*reg == 0xFFFFFFFFu || (off & 3u) || size > 4u)
+        return NULL;
+    n = (off - *reg) >> 2;
+    if (!n || n > VGIC_SPI_WORDS)
+        return NULL;
+    n--;
+    return bank_word((struct vgic_irq_bank) {
+        &g->dist_igroupr[n], &g->dist_isenabler[n],
+        &g->dist_ipendr[n], &g->dist_iactiver[n],
+    }, *reg);
+}
+
+static void bank_write(u32 *word, u32 reg, u32 size, u64 val)
+{
+    if (reg == 0x080u)
+        word_write(word, reg, size, val);
+    else if (reg & 0x80u)
+        *word &= ~(u32)val;
+    else
+        *word |= (u32)val;
+}
+
 u64 vgic_dist_mmio_read(struct vgic *g, u32 off, u32 size)
 {
     u64 flags, ret = 0;
@@ -141,32 +191,10 @@ u64 vgic_dist_mmio_read(struct vgic *g, u32 off, u32 size)
                             : (g->dist_irouter[idx] & 0xFFFFFFFFUL);
         goto out;
     }
-    base = dist_family_base(off);
-    if (base == 0xFFFFFFFFu || (off & 3UL) != 0 || size > 4u)
-        goto out;
-    /* The redistributor handles INTIDs 0 through 31. */
-    n = (off - base) >> 2;
-    if (n == 0u)
-        goto out;
-    n -= 1u;
-    if (n >= VGIC_SPI_WORDS)
-        goto out;
-    switch (base) {
-    case 0x080u:
-        ret = word_read(g->dist_igroupr[n], off, size);
-        break;
-    case 0x100u:
-    case 0x180u:
-        ret = word_read(g->dist_isenabler[n], off, size);
-        break;
-    case 0x200u:
-    case 0x280u:
-        ret = word_read(g->dist_ipendr[n], off, size);
-        break;
-    default:
-        ret = word_read(g->dist_iactiver[n], off, size);
-        break;
-    }
+    u32 *word = dist_word(g, off, size, &base);
+
+    if (word)
+        ret = word_read(*word, off, size);
 out:
     vgic_dist_unlock(g, flags);
     return ret;
@@ -232,30 +260,10 @@ void vgic_dist_mmio_write(struct vgic *g, u32 off, u64 val, u32 size)
         }
         goto out;
     }
-    base = dist_family_base(off);
-    if (base == 0xFFFFFFFFu || (off & 3UL) != 0 || size > 4u)
-        goto out;
-    n = (off - base) >> 2;
-    if (n == 0u)
-        goto out;
-    n -= 1u;
-    if (n >= VGIC_SPI_WORDS)
-        goto out;
-    if (base == 0x080u) {
-        word_write(&g->dist_igroupr[n], off, size, val);
-    } else if (base == 0x100u) {
-        g->dist_isenabler[n] |= (u32)val;
-    } else if (base == 0x180u) {
-        g->dist_isenabler[n] &= ~(u32)val;
-    } else if (base == 0x200u) {
-        g->dist_ipendr[n] |= (u32)val;
-    } else if (base == 0x280u) {
-        g->dist_ipendr[n] &= ~(u32)val;
-    } else if (base == 0x300u) {
-        g->dist_iactiver[n] |= (u32)val;
-    } else {
-        g->dist_iactiver[n] &= ~(u32)val;
-    }
+    u32 *word = dist_word(g, off, size, &base);
+
+    if (word)
+        bank_write(word, base, size, val);
 out:
     vgic_dist_unlock(g, flags);
 }
@@ -292,14 +300,10 @@ static u64 redist_mmio_read_locked(struct vgic *g, u32 frame, u32 off, u32 size)
     if (off >= GICR_SGI && (off & 3UL) == 0 && size <= 4u) {
         u32 so = off - GICR_SGI;
 
-        if (so == 0x080u)
-            return word_read(g->sgi_igroupr0[frame], so, size);
-        if (so == 0x100u || so == 0x180u)
-            return word_read(g->sgi_isenabler0[frame], so, size);
-        if (so == 0x200u || so == 0x280u)
-            return word_read(g->sgi_ipendr0[frame], so, size);
-        if (so == 0x300u || so == 0x380u)
-            return word_read(g->sgi_iactiver0[frame], so, size);
+        u32 *word = bank_word(private_bank(g, frame), so);
+
+        if (word)
+            return word_read(*word, so, size);
         if (so == 0xC00u)
             return word_read(g->sgi_icfgr0[frame], so, size);
         if (so == 0xC04u)
@@ -343,20 +347,10 @@ static void redist_mmio_write_locked(struct vgic *g, u32 frame, u32 off, u64 val
     if (off >= GICR_SGI && (off & 3UL) == 0 && size <= 4u) {
         u32 so = off - GICR_SGI;
 
-        if (so == 0x080u)
-            word_write(&g->sgi_igroupr0[frame], so, size, val);
-        else if (so == 0x100u)
-            g->sgi_isenabler0[frame] |= v;
-        else if (so == 0x180u)
-            g->sgi_isenabler0[frame] &= ~v;
-        else if (so == 0x200u)
-            g->sgi_ipendr0[frame] |= v;
-        else if (so == 0x280u)
-            g->sgi_ipendr0[frame] &= ~v;
-        else if (so == 0x300u)
-            g->sgi_iactiver0[frame] |= v;
-        else if (so == 0x380u)
-            g->sgi_iactiver0[frame] &= ~v;
+        u32 *word = bank_word(private_bank(g, frame), so);
+
+        if (word)
+            bank_write(word, so, size, v);
         else if (so == 0xC00u)
             word_write(&g->sgi_icfgr0[frame], so, size, val);
         else if (so == 0xC04u)
