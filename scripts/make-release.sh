@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 # Boot the extracted archive to catch missing release files.
-set -e
+set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
 VER="$(cat "$REPO/VERSION")"
 OUT="$REPO/release"
 ALLOWLIST_REL="tools/ramfs-release.allowlist"
-STAGE="$(mktemp -d "$ESHINE_TMP_DIR/release-XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
+mkdir -p -- "$OUT"
+STAGE="$(mktemp -d -- "$ESHINE_TMP_DIR/release-XXXXXX")"
+PUB_STAGE="$(mktemp -d -- "$OUT/.release-stage.XXXXXX")"
+trap 'rm -rf -- "$STAGE" "$PUB_STAGE"' EXIT
 
 SRC="$STAGE/src"
 SRC_TAR="$STAGE/eshine-os-$VER-src.tar.gz"
@@ -71,9 +73,8 @@ if not cpio_bytes or cpio_bytes not in rtos_bytes:
     sys.exit(2)
 PYEOF
 
-echo "== assemble release/eshine-os-$VER =="
-IMG="$OUT/eshine-os-$VER"
-rm -rf "$IMG"
+echo "== assemble staged release/eshine-os-$VER =="
+IMG="$PUB_STAGE/eshine-os-$VER"
 install -d "$IMG/boot" "$IMG/LICENSES" "$IMG/3rd/notices" "$IMG/source"
 install -m 0644 "$SRC/eshine.elf" "$SRC/rtos.bin" "$SRC/guest2.bin" "$IMG/boot/"
 install -m 0644 "$SRC/rtos/ramfs.cpio" "$IMG/boot/eshine-ramfs.cpio"
@@ -148,72 +149,52 @@ exec "${ESHINE_QEMU:-qemu-system-aarch64}" \
 RUNEOF
 chmod 0755 "$IMG/run.sh"
 
-echo "== pack release/eshine-os-$VER.tar.gz =="
-rm -f "$OUT/eshine-os-$VER.tar.gz"
-tar -czf "$OUT/eshine-os-$VER.tar.gz" -C "$OUT" "eshine-os-$VER"
-[ -s "$OUT/eshine-os-$VER.tar.gz" ] || { echo "tar missing" >&2; exit 2; }
+echo "== pack staged release/eshine-os-$VER.tar.gz =="
+TAR_STAGE="$PUB_STAGE/eshine-os-$VER.tar.gz"
+tar -czf "$TAR_STAGE" -C "$PUB_STAGE" "eshine-os-$VER"
+[ -s "$TAR_STAGE" ] || { echo "tar missing" >&2; exit 2; }
 
 echo "== boot smoke from the packed release (unpack to a fresh dir) =="
 BOOT="$STAGE/unpack"
 mkdir -p "$BOOT"
-tar -xzf "$OUT/eshine-os-$VER.tar.gz" -C "$BOOT"
-python3 - "$BOOT/eshine-os-$VER" <<'PYEOF'
-import socket, subprocess, sys, time
+tar -xzf "$TAR_STAGE" -C "$BOOT"
+PYTHONPATH="$REPO/tools/verify" python3 - "$BOOT/eshine-os-$VER" "$ESHINE_LOG_DIR/release-boot.log" <<'PYEOF'
+import sys
 
-img = sys.argv[1]
+from gatesuite.session import QemuSession
+
+img, log_path = sys.argv[1:3]
 run = img + "/run.sh"
 sock_path = img + "/eshine-release.sock"
-q = subprocess.Popen([run, sock_path], stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL)
+session = QemuSession([run, sock_path], sock_path, log_path, name="release-boot")
 try:
-    dl = time.time() + 30
-    s = None
-    while time.time() < dl and s is None:
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(sock_path)
-        except OSError:
-            if s:
-                s.close()
-            s = None
-            time.sleep(0.2)
-    if s is None:
-        print("release boot: serial socket never came up", file=sys.stderr)
-        sys.exit(3)
-    s.settimeout(1.0)
-    buf = b""
-    def read_until(needle, tmo):
-        global buf
-        dl2 = time.time() + tmo
-        while needle not in buf:
-            if time.time() > dl2:
-                raise AssertionError("release boot: %r not found; tail=%r"
-                                     % (needle, buf[-250:]))
-            try:
-                d = s.recv(4096)
-                if d:
-                    buf += d
-            except socket.timeout:
-                pass
-    read_until(b"hypervisor> ", 30)
-    s.sendall(b"vmcreate 0\n")
-    read_until(b"vm0: CREATED", 15)
-    s.sendall(b"vmrun 0\n")
-    read_until(b"rtos: up", 30)
-    s.sendall(b"vmconsole 0\n")
-    read_until(b"console -> vm", 10)
-    s.sendall(b"\n")
-    read_until(b"rtos> ", 20)
-    s.sendall(b"run /bin/hello\n")
-    read_until(b"musl: hello from /bin/hello", 60)
-    s.close()
+    session.start(b"hypervisor> ", connect_timeout_s=30.0, banner_timeout_s=30.0, retries=1)
+    p = session.mark()
+    session.send("vmcreate 0\n")
+    session.expect("vm0: CREATED", 15.0, start=p)
+    p = session.mark()
+    session.send("vmrun 0\n")
+    session.expect("rtos: up", 30.0, start=p)
+    p = session.mark()
+    session.send("vmconsole 0\n")
+    session.expect("console -> vm", 10.0, start=p)
+    p = session.mark()
+    session.send("\n")
+    session.expect("rtos> ", 20.0, start=p)
+    p = session.mark()
+    session.send("run /bin/hello\n")
+    session.expect("musl: hello from /bin/hello", 60.0, start=p)
 finally:
-    q.terminate()
-    try:
-        q.wait(5)
-    except subprocess.TimeoutExpired:
-        q.kill()
+    session.close()
 print("release: unpacked tar boots end-to-end (musl hello) — RELEASE OK")
 PYEOF
 
+echo "== publish verified release into $OUT =="
+mv -f -- "$TAR_STAGE" "$OUT/eshine-os-$VER.tar.gz"
+OLD_IMG=""
+if [ -e "$OUT/eshine-os-$VER" ]; then
+    OLD_IMG="$PUB_STAGE/old-eshine-os-$VER"
+    mv -- "$OUT/eshine-os-$VER" "$OLD_IMG"
+fi
+mv -- "$IMG" "$OUT/eshine-os-$VER"
 echo "release: $OUT/eshine-os-$VER.tar.gz"

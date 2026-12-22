@@ -3,7 +3,9 @@
 # Copyright (c) 2026 Julian Chu
 # Stage files for a U-Boot loader with ATF already providing PSCI.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO/scripts/env.sh"
+cd "$REPO"
 case "${1:---dry-run}" in
     --dry-run|--pack) mode=${1:---dry-run} ;;
     *) echo "usage: $0 [--dry-run|--pack] [Image initrd]" >&2; exit 2 ;;
@@ -35,12 +37,14 @@ manifest() {
 }
 manifest
 [[ $mode == --pack ]] || exit 0
-mkdir -p .work
-out=$(mktemp -d .work/rk3588-boot.XXXXXXXX)
+mkdir -p -- "$ESHINE_WORK"
+out=$(mktemp -d -- "$ESHINE_WORK/rk3588-boot.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
 for i in "${!files[@]}"; do
     cp -- "${files[i]}" "$out/${names[i]}"
 done
 if (( ${#files[@]} == 6 )); then truncate -s 8M "$out/initrd"; fi
 manifest > "$out/load.txt"
 (cd "$out" && sha256sum -- * > SHA256SUMS)
+trap - EXIT
 echo "$out"
