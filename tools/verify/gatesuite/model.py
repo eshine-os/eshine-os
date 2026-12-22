@@ -8,6 +8,8 @@ import dataclasses
 import time
 from typing import Callable, Iterable
 
+from .session import FixtureError, FloodError
+
 PASS = "PASS"
 FAIL = "FAIL"
 SKIP = "SKIP"
@@ -147,7 +149,9 @@ class ScenarioContext(GateContext):
         t0 = time.monotonic()
         try:
             fn()
-        except BaseException as e:
+        except (FixtureError, FloodError):
+            raise
+        except Exception as e:
             raise ScenarioFailure(gate_id, name, e) from e
         result = GateResult(
             gate_id=gate_id, name=name, fixture=self.fixture_name,
