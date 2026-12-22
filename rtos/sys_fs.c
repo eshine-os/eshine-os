@@ -124,6 +124,14 @@ void sys_kpath_norm(char *p)
         p[i] = tmp[i];
 }
 
+static int sys_copy_in_path(char *path, u64 user, u32 size)
+{
+    if (sys_copy_in_str(path, user, size) < 0)
+        return -ES_EFAULT;
+    sys_kpath_norm(path);
+    return 0;
+}
+
 long sys_fdopen(u64 *frame)
 {
     char kpath[48];
@@ -131,9 +139,8 @@ long sys_fdopen(u64 *frame)
 
     if (!p)
         return -ES_EINVAL;
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+    if (sys_copy_in_path(kpath, FR(0), sizeof(kpath)))
         return -ES_EFAULT;
-    sys_kpath_norm(kpath);
     return rt_fd_open(p, kpath);
 }
 
@@ -143,9 +150,8 @@ long sys_fdcreate(u64 *frame)
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+    if (sys_copy_in_path(kpath, FR(0), sizeof(kpath)))
         return -ES_EFAULT;
-    sys_kpath_norm(kpath);
     return rt_fd_create(rt_cur->proc, kpath);
 }
 
@@ -155,9 +161,8 @@ long sys_fdunlink(u64 *frame)
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
+    if (sys_copy_in_path(kpath, FR(0), sizeof(kpath)))
         return -ES_EFAULT;
-    sys_kpath_norm(kpath);
     return rt_fd_unlink(rt_cur->proc, kpath);
 }
 
@@ -392,9 +397,8 @@ long sys_openat(u64 *frame)
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (sys_copy_in_str(kpath, FR(1), sizeof(kpath)) < 0)
+    if (sys_copy_in_path(kpath, FR(1), sizeof(kpath)))
         return -ES_EFAULT;
-    sys_kpath_norm(kpath);
     r = rt_fd_open(rt_cur->proc, kpath);
     if (r == -2 && (FR(2) & 0x40)) {
         r = rt_fd_create(rt_cur->proc, kpath);
@@ -421,34 +425,37 @@ long sys_getdents64(u64 *frame)
     return rt_fd_getdents64(rt_cur->proc, (int)FR(0), ub, len);
 }
 
+struct es_stat {
+    u64 dev, ino;
+    u32 mode, nlink;
+    u64 reserved[3];
+    u64 size, blksize, pad, blocks;
+    u64 tail[8];
+};
+
+_Static_assert(sizeof(struct es_stat) == 144, "stat size");
+_Static_assert(__builtin_offsetof(struct es_stat, blocks) == 72, "stat blocks");
+
 long sys_newfstatat(u64 *frame)
 {
     char kpath[48];
-    char st[144];
+    struct es_stat st = { .dev = 1, .ino = 2, .nlink = 1, .blksize = 4096 };
     void *up = (void *)FR(2);
     u32 mode = 0, size = 0;
     long r;
-    u32 i;
 
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    if (sys_copy_in_str(kpath, FR(1), sizeof(kpath)) < 0)
+    if (sys_copy_in_path(kpath, FR(1), sizeof(kpath)))
         return -ES_EFAULT;
-    sys_kpath_norm(kpath);
     if (!sys_access_ok(up, sizeof(st)))
         return -ES_EFAULT;
     if ((r = rt_fd_fstatat(rt_cur->proc, kpath, &mode, &size)) < 0)
         return r;
-    for (i = 0; i < sizeof(st); i++)
-        st[i] = 0;
-    *(u64 *)(void *)(st + 0) = 1;
-    *(u64 *)(void *)(st + 8) = 2;
-    *(u32 *)(void *)(st + 16) = mode;
-    *(u32 *)(void *)(st + 20) = 1;
-    *(u64 *)(void *)(st + 48) = size;
-    *(u64 *)(void *)(st + 56) = 4096;
-    *(u64 *)(void *)(st + 72) = (size + 511) / 512;
-    return rt_copy_to_user(up, st, sizeof(st));
+    st.mode = mode;
+    st.size = size;
+    st.blocks = ((u64)size + 511) / 512;
+    return rt_copy_to_user(up, &st, sizeof(st));
 }
 
 long sys_dup3(u64 *frame)
