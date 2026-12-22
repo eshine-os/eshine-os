@@ -289,6 +289,141 @@ static void cmd_vgictest(void)
               "vgic burst10 OK\n" : "vgic burst10 FAIL\n");
 }
 
+static void put_hex64(u64 v)
+{
+    char hex[17];
+    int i;
+
+    for (i = 15; i >= 0; i--) {
+        hex[i] = "0123456789abcdef"[v & 0xFUL];
+        v >>= 4;
+    }
+    hex[16] = '\0';
+    puts_uart(hex);
+}
+
+static void cmd_exit(void)
+{
+    hvc_exit();
+}
+
+static void cmd_yield(void)
+{
+    puts_uart("yielding...\n");
+    hvc_yield();
+    puts_uart("resumed\n");
+}
+
+static void cmd_smctest(void)
+{
+    puts_uart(smc_check(0x84000000UL, 0, 0x10001UL) ?
+              "smc version OK\n" : "smc version FAIL\n");
+    puts_uart(smc_check(0xc2000000UL, 0, ~0UL) ?
+              "smc sip OK\n" : "smc sip FAIL\n");
+    puts_uart(smc_check(0xc3000000UL, 0, ~0UL) ?
+              "smc oem OK\n" : "smc oem FAIL\n");
+    puts_uart(smc_check(0x8000ffffUL, 0, ~0UL) ?
+              "smc unknown OK\n" : "smc unknown FAIL\n");
+    puts_uart(smc_check(0x84000000UL, 1, ~0UL) ?
+              "smc imm OK\n" : "smc imm FAIL\n");
+}
+
+static void cmd_selftest(void)
+{
+    u64 sum = 0;
+    unsigned int i;
+
+    for (i = 0; i < 100; i++) {
+        sum += i;
+        __asm__ volatile("" : "+r"(sum));
+        uart_putc('.');
+    }
+    if (sum == 4950)
+        puts_uart("\nselftest OK\n");
+    else
+        puts_uart("\nselftest FAIL\n");
+}
+
+static void cmd_host(void)
+{
+    puts_uart("releasing console...\n");
+    hvc_host();
+}
+
+static void cmd_xvm(void)
+{
+    struct xvm_win *w = (struct xvm_win *)PLAT_XVM_SHM_IPA;
+
+    puts_uart("xvm: waiting for vm0...\n");
+    while (w->ack == w->seq)
+        __asm__ volatile("" ::: "memory");
+    __asm__ volatile("dmb ishld" ::: "memory");
+    puts_uart("xvm: got '");
+    puts_uart(w->text);
+    puts_uart("' seq=0x");
+    put_hex64(w->seq);
+    uart_putc('\n');
+    w->ack = w->seq;
+    puts_uart("xvm: acked\n");
+}
+
+static void cmd_spin(void)
+{
+    u64 cnt = 3000000000ULL;
+
+    puts_uart("spinning...\n");
+    while (cnt > 0) {
+        cnt--;
+        __asm__ volatile("" ::: "memory");
+    }
+    puts_uart("spun 3G iters (preempted ok)\n");
+}
+
+static void cmd_dwrite(void)
+{
+    char *p = g_data;
+    const char *msg = "ESHINE-BLK-persist";
+
+    while (*msg)
+        *p++ = *msg++;
+    virtio_blk_do(1);
+    puts_uart("blk wrote\n");
+}
+
+static void cmd_dread(void)
+{
+    g_data[0] = 0;
+    virtio_blk_do(0);
+    puts_uart("blk read: ");
+    puts_uart(g_data);
+    puts_uart("\n");
+}
+
+static void cmd_fault(void)
+{
+    puts_uart("triggering unmapped read...\n");
+    (void)*(volatile u64 *)0x30000000UL;
+    puts_uart("unreachable\n");
+}
+
+static const struct {
+    const char *name;
+    void (*fn)(void);
+} guest_cmds[] = {
+    { "exit",     cmd_exit },
+    { "yield",    cmd_yield },
+    { "smctest",  cmd_smctest },
+    { "cntptest", cmd_cntptest },
+    { "vgictest", cmd_vgictest },
+    { "selftest", cmd_selftest },
+    { "host",     cmd_host },
+    { "xvm",      cmd_xvm },
+    { "spin",     cmd_spin },
+    { "dwrite",   cmd_dwrite },
+    { "dread",    cmd_dread },
+    { "fault",    cmd_fault },
+};
+
 void guest_main(void)
 {
     unsigned int idx = 0;
@@ -299,18 +434,11 @@ void guest_main(void)
     virtio_blk_init();
     {
         unsigned long md = 0, want = 0x5678UL;
-        char hex[17];
-        int i;
 
         __asm__ volatile("msr mdscr_el1, %0" :: "r"(want));
         __asm__ volatile("mrs %0, mdscr_el1" : "=r"(md));
-        for (i = 15; i >= 0; i--) {
-            hex[i] = "0123456789abcdef"[md & 0xFUL];
-            md >>= 4;
-        }
-        hex[16] = '\0';
         puts_uart("dbg: mdscr probe 0x");
-        puts_uart(hex);
+        put_hex64(md);
         puts_uart("\n");
     }
     puts_uart(BANNER);
@@ -323,42 +451,20 @@ void guest_main(void)
         char c = uart_getc();
 
         if (c == '\r' || c == '\n') {
+            unsigned int i;
+            int handled = 0;
+
             uart_putc('\n');
             linebuf[idx] = '\0';
-            if (streq(linebuf, "exit")) {
-                hvc_exit();
-            } else if (streq(linebuf, "yield")) {
-                puts_uart("yielding...\n");
-                hvc_yield();
-                puts_uart("resumed\n");
-            } else if (streq(linebuf, "smctest")) {
-                puts_uart(smc_check(0x84000000UL, 0, 0x10001UL) ?
-                          "smc version OK\n" : "smc version FAIL\n");
-                puts_uart(smc_check(0xc2000000UL, 0, ~0UL) ?
-                          "smc sip OK\n" : "smc sip FAIL\n");
-                puts_uart(smc_check(0xc3000000UL, 0, ~0UL) ?
-                          "smc oem OK\n" : "smc oem FAIL\n");
-                puts_uart(smc_check(0x8000ffffUL, 0, ~0UL) ?
-                          "smc unknown OK\n" : "smc unknown FAIL\n");
-                puts_uart(smc_check(0x84000000UL, 1, ~0UL) ?
-                          "smc imm OK\n" : "smc imm FAIL\n");
-            } else if (streq(linebuf, "cntptest")) {
-                cmd_cntptest();
-            } else if (streq(linebuf, "vgictest")) {
-                cmd_vgictest();
-            } else if (streq(linebuf, "selftest")) {
-                u64 sum = 0;
-                unsigned int i;
-
-                for (i = 0; i < 100; i++) {
-                    sum += i;
-                    __asm__ volatile("" : "+r"(sum));
-                    uart_putc('.');
+            for (i = 0; i < sizeof(guest_cmds) / sizeof(guest_cmds[0]); i++) {
+                if (streq(linebuf, guest_cmds[i].name)) {
+                    guest_cmds[i].fn();
+                    handled = 1;
+                    break;
                 }
-                if (sum == 4950)
-                    puts_uart("\nselftest OK\n");
-                else
-                    puts_uart("\nselftest FAIL\n");
+            }
+            if (handled) {
+                /* dispatched via guest_cmds[] */
             } else if (starts(linebuf, "sleep")) {
                 unsigned int secs = 2;
 
@@ -377,61 +483,6 @@ void guest_main(void)
                     wake_count = 0;
                     puts_uart("slept (vtimer irq)\n");
                 }
-            } else if (streq(linebuf, "host")) {
-                puts_uart("releasing console...\n");
-                hvc_host();
-            } else if (streq(linebuf, "xvm")) {
-                struct xvm_win *w = (struct xvm_win *)PLAT_XVM_SHM_IPA;
-
-                puts_uart("xvm: waiting for vm0...\n");
-                while (w->ack == w->seq)
-                    __asm__ volatile("" ::: "memory");
-                __asm__ volatile("dmb ishld" ::: "memory");
-                puts_uart("xvm: got '");
-                puts_uart(w->text);
-                puts_uart("' seq=0x");
-                {
-                    char hex[20];
-                    u64 v = w->seq;
-                    int k;
-
-                    for (k = 15; k >= 0; k--) {
-                        hex[k] = "0123456789abcdef"[v & 0xF];
-                        v >>= 4;
-                    }
-                    hex[16] = '\0';
-                    puts_uart(hex);
-                }
-                uart_putc('\n');
-                w->ack = w->seq;
-                puts_uart("xvm: acked\n");
-            } else if (streq(linebuf, "spin")) {
-                u64 cnt = 3000000000ULL;
-
-                puts_uart("spinning...\n");
-                while (cnt > 0) {
-                    cnt--;
-                    __asm__ volatile("" ::: "memory");
-                }
-                puts_uart("spun 3G iters (preempted ok)\n");
-            } else if (streq(linebuf, "dwrite")) {
-                char *p = g_data;
-                const char *msg = "ESHINE-BLK-persist";
-
-                while (*msg)
-                    *p++ = *msg++;
-                virtio_blk_do(1);
-                puts_uart("blk wrote\n");
-            } else if (streq(linebuf, "dread")) {
-                g_data[0] = 0;
-                virtio_blk_do(0);
-                puts_uart("blk read: ");
-                puts_uart(g_data);
-                puts_uart("\n");
-            } else if (streq(linebuf, "fault")) {
-                puts_uart("triggering unmapped read...\n");
-                (void)*(volatile u64 *)0x30000000UL;
-                puts_uart("unreachable\n");
             } else if (starts(linebuf, "echo ")) {
                 puts_uart(linebuf + 5);
                 puts_uart("\n");

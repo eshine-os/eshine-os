@@ -116,6 +116,8 @@ static const char *fdt_prop_str(const unsigned char *node, const char *pname)
     while (p < fdt_dt_end) {
         unsigned int tok = fdt_be32(p);
         p += 4;
+        if (tok == FDT_TOK_NOP)
+            continue;
         if (tok != FDT_TOK_PROP)
             return 0;
         {
