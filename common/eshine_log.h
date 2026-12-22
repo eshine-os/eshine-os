@@ -60,10 +60,27 @@ int                log_level_set(const char *module_name, eshine_log_level_t lvl
 typedef void (*log_module_cb_t)(const char *name, unsigned int level, void *u);
 void log_list_modules(log_module_cb_t cb, void *u);
 
+extern unsigned char eshine_log_global_level;
+
+/*
+ * Explicit module mute (ES_LOG_NONE) always wins over the global level.
+ * Otherwise allow emission when either the module or global threshold covers
+ * the message level.
+ */
+static inline int eshine_log_enabled(const eshine_log_module_t *mod,
+                                     eshine_log_level_t lvl)
+{
+    unsigned char lv = (unsigned char)lvl;
+
+    if (!mod || lv == ES_LOG_NONE || mod->level == ES_LOG_NONE)
+        return 0;
+    return mod->level >= lv || eshine_log_global_level >= lv;
+}
+
 /* Keep disabled log arguments unevaluated. */
 #define ES_LOG_EMIT(lvl, fmt, ...) \
     do { \
-        if (__eshine_log_mod.level >= (lvl)) \
+        if (eshine_log_enabled(ES_LOG_THIS_MODULE, (lvl))) \
             eshine_log_emit(ES_LOG_THIS_MODULE, (lvl), \
                             __FILE__, __LINE__, __func__, \
                             (fmt), ##__VA_ARGS__); \

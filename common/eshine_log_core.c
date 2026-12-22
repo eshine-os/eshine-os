@@ -67,10 +67,10 @@ void log_list_modules(log_module_cb_t cb, void *u)
             cb(m->name, m->level, u);
 }
 
-static unsigned char g_global_level = ES_LOG_LEVEL_DEFAULT;
+unsigned char eshine_log_global_level = ES_LOG_LEVEL_DEFAULT;
 
-void log_set_global_level(eshine_log_level_t lvl) { g_global_level = (unsigned char)lvl; }
-eshine_log_level_t log_get_global_level(void) { return (eshine_log_level_t)g_global_level; }
+void log_set_global_level(eshine_log_level_t lvl) { eshine_log_global_level = (unsigned char)lvl; }
+eshine_log_level_t log_get_global_level(void) { return (eshine_log_level_t)eshine_log_global_level; }
 
 const char *eshine_log_level_str(eshine_log_level_t lvl)
 {
@@ -294,7 +294,7 @@ void eshine_log_vemit(eshine_log_module_t *mod, eshine_log_level_t lvl,
 
     if (!mod)
         mod = &eshine_log_default_mod;
-    if (mod->level < (unsigned char)lvl && g_global_level < (unsigned char)lvl)
+    if (!eshine_log_enabled(mod, lvl))
         return;
     (void)file; (void)line; (void)func;
 

@@ -27,7 +27,37 @@ typedef uint8_t u8;
 #define ES_RING_SIZE (32 * 1024)
 
 static unsigned long long host_clock_us;
+static unsigned int host_emit_count;
 unsigned long long log_clock_us(void) { return host_clock_us; }
+void log_emit_str(const char *s, unsigned int len)
+{
+    (void)s;
+    (void)len;
+    host_emit_count++;
+}
+
+static void log_filter(void)
+{
+    eshine_log_module_t __eshine_log_mod = { .name = "utest", .level = ES_LOG_INF };
+    unsigned int side_effect = 0;
+
+    host_emit_count = 0;
+    log_set_global_level(ES_LOG_INF);
+    ES_LOG_EMIT(ES_LOG_DBG, "skip %u", ++side_effect);
+    CHECK(side_effect == 0 && host_emit_count == 0);
+
+    log_set_global_level(ES_LOG_DBG);
+    ES_LOG_EMIT(ES_LOG_DBG, "boost %u", ++side_effect);
+    CHECK(side_effect == 1 && host_emit_count == 1);
+
+    __eshine_log_mod.level = ES_LOG_NONE;
+    ES_LOG_EMIT(ES_LOG_ERR, "muted %u", ++side_effect);
+    CHECK(side_effect == 1 && host_emit_count == 1);
+    eshine_log_emit(&__eshine_log_mod, ES_LOG_ERR, __FILE__, __LINE__, __func__, "muted");
+    CHECK(host_emit_count == 1);
+
+    log_set_global_level(ES_LOG_INF);
+}
 
 static void log_ring(void)
 {
@@ -108,6 +138,7 @@ static void cpio(void)
 int main(void)
 {
     RUN(log_ring);
+    RUN(log_filter);
     RUN(stage2);
     RUN(frt);
     RUN(hrtimer);
