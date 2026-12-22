@@ -6,20 +6,11 @@ import argparse
 import os
 import sys
 
-
-def field(v):
-    return "%08X" % v
+from cpio_newc import pack_entry, trailer
 
 
 def entry(name, data, ino):
-    vals = [ino, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0,
-            len(name) + 1, 0]
-    out = b"070701" + "".join(field(v) for v in vals).encode()
-    out += name.encode() + b"\0"
-    out += b"\0" * ((4 - len(out) % 4) % 4)
-    out += data
-    out += b"\0" * ((4 - len(data) % 4) % 4)
-    return out
+    return pack_entry(name, data, mode=0o100644, ino=ino)
 
 
 def load_allowlist(path):
@@ -69,7 +60,7 @@ def main(src, dst, allowlist=None):
                     data = f.read()
                 blob += entry(rel, data, ino)
                 ino += 1
-    blob += entry("TRAILER!!!", b"", 0)
+    blob += trailer(mode=0o100644, ino=0)
     with open(dst, "wb") as f:
         f.write(blob)
     print("gen_ramfs: %d bytes -> %s" % (len(blob), dst))

@@ -4,38 +4,14 @@
 """Build a fixed-size newc initramfs without root privileges."""
 import argparse
 import os
-import stat
 import sys
 
-
-def _pad4(n):
-    return (-n) % 4
+from cpio_newc import pack_entry, trailer
 
 
 def _entry(name, mode, size, rmaj, rmin, data):
-    """Include the terminating NUL in the name length."""
-    hdr_name = name.encode()
-    head = ("070701" + "".join(
-        "%08X" % v
-        for v in (
-            0,           # ino
-            mode,
-            0,           # uid:root
-            0,           # gid:root
-            1,           # nlink
-            0,           # Fixed mtime for reproducible archives
-            size,
-            0, 0,        # devmajor, devminor
-            rmaj, rmin,
-            len(hdr_name) + 1,
-            0,           # Unused checksum in newc
-        )
-    )).encode()
-    out = head + hdr_name + b"\x00"
-    out += b"\x00" * _pad4(len(out))
-    out += data
-    out += b"\x00" * _pad4(len(out))
-    return out
+    del size
+    return pack_entry(name, data, mode=mode, ino=0, rmaj=rmaj, rmin=rmin)
 
 
 def _walk(root):
@@ -82,7 +58,7 @@ def main():
         name, major, minor = spec.split(":")
         blob += _entry(name, 0o020600, 0, int(major), int(minor), b"")
 
-    blob += _entry("TRAILER!!!", 0, 0, 0, 0, b"")
+    blob += trailer(mode=0, ino=0)
 
     if len(blob) > args.size:
         sys.exit("FAIL: cpio %d 字节 > 槽 %d" % (len(blob), args.size))

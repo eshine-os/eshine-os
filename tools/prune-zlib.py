@@ -15,6 +15,7 @@ import io
 import os
 import sys
 import tarfile
+import tempfile
 
 CORE_FILES = (
     "zlib-1.3.1/LICENSE",
@@ -76,10 +77,18 @@ def prune(src_path, dst_path):
                 ti.gname = ""
                 out_tf.addfile(ti, io.BytesIO(data))
 
-    tmp = dst_path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(buf.getvalue())
-    os.replace(tmp, dst_path)
+    dst_dir = os.path.dirname(os.path.abspath(dst_path))
+    fd, tmp = tempfile.mkstemp(dir=dst_dir, prefix=".prune-zlib.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(buf.getvalue())
+        os.replace(tmp, dst_path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 if __name__ == "__main__":
