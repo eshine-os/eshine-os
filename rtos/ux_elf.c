@@ -35,38 +35,10 @@ static int ux_read_n(long fd, u8 *dst, u32 n)
         u32 want = n > 64 ? 64 : n;
         long r = ux_sys3(ES_NR_fdread, fd, (long)dst, (long)want);
 
-        if (r <= 0)
+        if (r <= 0 || (u64)r > want)
             return -1;
         dst += r;
         n -= (u32)r;
-    }
-    return 0;
-}
-
-static int ux_copy_seg(long fd, u64 foff, u64 vaddr, u32 filesz)
-{
-    while (filesz) {
-        u32 n = filesz > 64 ? 64 : filesz;
-        long r;
-        u32 tries;
-
-        for (tries = 0; tries < 4; tries++) {
-            if (tries) {
-                if (ux_sys3(ES_NR_lseek, fd, (long)(u32)foff, 0) < 0)
-                    return -1;
-            }
-            r = ux_sys3(ES_NR_fdread, fd, (long)(unsigned long)vaddr, (long)n);
-            if (r > 0) {
-                vaddr += (u32)r;
-                foff += (u32)r;
-                filesz -= (u32)r;
-                break;
-            }
-            if (r == 0)
-                return -1;
-        }
-        if (tries == 4)
-            return -1;
     }
     return 0;
 }
@@ -218,8 +190,7 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         }
         if (ph->filesz) {
             if (ux_sys3(ES_NR_lseek, fd, (long)(u32)ph->offset, 0) < 0 ||
-                ux_copy_seg(fd, ph->offset, ph->vaddr,
-                            (u32)ph->filesz) < 0) {
+                ux_read_n(fd, (u8 *)ph->vaddr, (u32)ph->filesz) < 0) {
                 ux_puts("run: seg copy failed\n");
                 goto fail;
             }
