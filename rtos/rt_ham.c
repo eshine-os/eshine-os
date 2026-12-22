@@ -207,33 +207,38 @@ long k_ham_beat(const char *uname)
         return -2;
     }
     e->last_beat = (u32)rt_ticks;
-    if (e->state) {
-        e->state = 0;
-        rt_puts("ham: ");
-        rt_puts(e->name);
-        rt_puts(" recovered\n");
-        LOG_WRN("ham %s recovered\n", e->name);
-    }
+    bool recovered = e->state != 0;
+
+    e->state = 0;
     rt_spin_unlock(&ham_lk, d);
+    if (recovered) {
+        rt_puts("ham: ");
+        rt_puts(nm);
+        rt_puts(" recovered\n");
+        LOG_WRN("ham %s recovered\n", nm);
+    }
     return 0;
 }
 
 void k_ham_ls(void)
 {
+    struct ham_ent snapshot[HAM_MAX];
     u64 d = rt_spin_lock(&ham_lk);
     u32 i;
 
+    for (i = 0; i < HAM_MAX; i++)
+        snapshot[i] = ham_tab[i];
+    rt_spin_unlock(&ham_lk, d);
     rt_puts("ham entities:\n");
     for (i = 0; i < HAM_MAX; i++) {
-        if (!ham_tab[i].used)
+        if (!snapshot[i].used)
             continue;
         rt_puts("  ");
-        rt_puts(ham_tab[i].name);
+        rt_puts(snapshot[i].name);
         rt_puts(": ");
-        rt_puts(ham_st(ham_tab[i].state));
-        rt_puts_u64(" period=", ham_tab[i].period, "\n");
+        rt_puts(ham_st(snapshot[i].state));
+        rt_puts_u64(" period=", snapshot[i].period, "\n");
     }
-    rt_spin_unlock(&ham_lk, d);
 }
 
 static void ham_task(void *arg)
@@ -249,12 +254,14 @@ static void ham_task(void *arg)
             if (!e->used || e->state)
                 continue;
             if ((u32)rt_ticks - e->last_beat > e->period * 2u) {
+                struct ham_ent missed = *e;
+
                 e->state = 1;
                 rt_spin_unlock(&ham_lk, d);
                 rt_puts("ham: ");
-                rt_puts(e->name);
+                rt_puts(missed.name);
                 rt_puts(" MISSED\n");
-                LOG_WRN("ham %s missed\n", e->name);
+                LOG_WRN("ham %s missed\n", missed.name);
                 d = rt_spin_lock(&ham_lk);
             }
         }
