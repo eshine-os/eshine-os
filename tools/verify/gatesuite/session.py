@@ -56,7 +56,7 @@ class QemuSession:
         self.proc: subprocess.Popen | None = None
         self.sock: socket.socket | None = None
         self.log = None
-        self.buf = b""
+        self.buf = bytearray()
         self.epoch = 0
         self.gate_deadline: float | None = None
         self._resources = ExitStack()
@@ -77,9 +77,9 @@ class QemuSession:
         _LIVE.add(self)
 
     def _connect(self, timeout_s: float) -> None:
-        deadline = time.time() + timeout_s
+        deadline = time.monotonic() + timeout_s
         last_error: Exception | None = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             if os.path.exists(self.sock_path):
                 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
@@ -103,7 +103,7 @@ class QemuSession:
         for attempt in range(1, retries + 1):
             self.close()
             self._resources = ExitStack()
-            self.buf = b""
+            self.buf = bytearray()
             self.epoch = 0
             self.gate_deadline = None
             with ExitStack() as attempt_cleanup:
@@ -131,8 +131,8 @@ class QemuSession:
 
     def _wait_banner(self, banner: bytes,
                      timeout_s: float) -> tuple[bool, bool]:
-        deadline = time.time() + timeout_s
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
             if banner in self.buf:
                 return True, True
             try:
@@ -159,13 +159,13 @@ class QemuSession:
                    start: int | None = 0, drain: bool = True) -> int:
         needle = needle.encode() if isinstance(needle, str) else needle
         start = 0 if start is None else start
-        deadline = time.time() + timeout_s
+        deadline = time.monotonic() + timeout_s
         if self.gate_deadline is not None:
             deadline = min(deadline, self.gate_deadline)
-        while needle not in self.buf[start:]:
-            if time.time() > deadline:
+        while self.buf.find(needle, start) < 0:
+            if time.monotonic() > deadline:
                 if (self.gate_deadline is not None
-                        and time.time() > self.gate_deadline):
+                        and time.monotonic() > self.gate_deadline):
                     raise TimeoutError(
                         "gate deadline exceeded while waiting for %r"
                         % needle)
@@ -180,9 +180,9 @@ class QemuSession:
         if drain:
             time.sleep(0.12)
             self.sock.settimeout(0.05)
-            cap = time.time() + 0.25
+            cap = time.monotonic() + 0.25
             try:
-                while time.time() < cap:
+                while time.monotonic() < cap:
                     self.recv(timeout=0.05)
             except (socket.timeout, BlockingIOError):
                 pass
@@ -209,7 +209,7 @@ class QemuSession:
             time.sleep(0.05)
 
     def tail(self, n: int = 4000) -> bytes:
-        return self.buf[-n:]
+        return bytes(self.buf[-n:])
 
     def flooded(self, start: int = 0) -> bool:
         """Detect a stream of spaces on the console."""

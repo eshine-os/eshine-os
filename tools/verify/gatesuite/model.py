@@ -138,20 +138,20 @@ class ScenarioContext(GateContext):
         super().__init__(session, gate, fixture_name)
         self.selected = selected
         self.results = results_out
-        self._t0 = time.time()
+        self._t0 = time.monotonic()
 
     def check(self, gate_id: str, name: str, fn: Callable[[], None]):
         """Run an assertion for gate_id when selected; record PASS."""
         if gate_id not in self.selected:
             return
-        t0 = time.time()
+        t0 = time.monotonic()
         try:
             fn()
         except BaseException as e:
             raise ScenarioFailure(gate_id, name, e) from e
         result = GateResult(
             gate_id=gate_id, name=name, fixture=self.fixture_name,
-            status=PASS, duration_s=time.time() - t0,
+            status=PASS, duration_s=time.monotonic() - t0,
             scenario=self.gate.scenario)
         self.results.append(result)
         self._stream(result)

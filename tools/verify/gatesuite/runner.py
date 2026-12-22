@@ -81,7 +81,7 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
         sock, log = _session_paths(env, "g-%s" % gate.id, attempt)
         session = QemuSession(fixture.qemu_args(env, sock), sock, log,
                               name="gate-%s" % gate.id)
-        t0 = time.time()
+        t0 = time.monotonic()
         try:
             try:
                 session.start(env.banner, retries=opts.boot_retries)
@@ -96,18 +96,18 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             except Exception as e:
                 raise FixtureError("fixture %s: %s"
                                    % (gate.fixture, str(e)[:1500])) from e
-            session.gate_deadline = time.time() + min(gate.timeout_s,
+            session.gate_deadline = time.monotonic() + min(gate.timeout_s,
                                                       opts.gate_cap_s)
             ctx = GateContext(session, gate, gate.fixture, env)
             gate.fn(ctx)
-            duration = time.time() - t0
+            duration = time.monotonic() - t0
             status = PASS if attempt == 1 else FLAKY
             session.close()
             return GateResult(gate.id, gate.name, gate.fixture, status,
                               duration, log_path=log, attempts=attempt)
         except (FloodError, FixtureError) as e:
             last = e
-            duration = time.time() - t0
+            duration = time.monotonic() - t0
             if opts.forensics:
                 print("  gate %s attempt %d fixture: %s"
                       % (gate.id, attempt, e))
@@ -115,7 +115,7 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             continue
         except Exception as e:
             last = e
-            duration = time.time() - t0
+            duration = time.monotonic() - t0
             tail = session.tail(4000).decode(errors="replace")
             if opts.forensics:
                 print("  gate %s attempt %d failed: %s\n--- output tail ---\n%s"
@@ -151,7 +151,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
         session = QemuSession(fixture.qemu_args(env, sock), sock, log,
                               name="scenario-" + key)
         results: list[GateResult] = []
-        t0 = time.time()
+        t0 = time.monotonic()
         try:
             session.start(env.banner, retries=opts.boot_retries)
             try:
@@ -161,7 +161,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
             except Exception as e:
                 raise FixtureError("fixture %s: %s"
                                    % (sc.fixture, str(e)[:1500])) from e
-            session.gate_deadline = time.time() + opts.scenario_cap_s
+            session.gate_deadline = time.monotonic() + opts.scenario_cap_s
             ctx = ScenarioContext(session, rep, sc.fixture, selected, results)
             sc.fn(ctx)
             for r in results:
@@ -185,7 +185,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 continue
             results.append(GateResult(
                 f.gate_id, f.name, sc.fixture, FAIL,
-                time.time() - t0, detail=str(f.cause)[:2000],
+                time.monotonic() - t0, detail=str(f.cause)[:2000],
                 log_path=log, scenario=key))
             done = {r.gate_id for r in results}
             for g in gates:
@@ -204,7 +204,7 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 if g.id not in done:
                     results.append(GateResult(
                         g.id, g.name, sc.fixture, BLOCKED,
-                        time.time() - t0,
+                        time.monotonic() - t0,
                         detail="fixture: %s" % str(e)[:1500],
                         log_path=log, scenario=key))
             return results
@@ -261,18 +261,18 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                         print("  batch %s gate %s attempt %d fixture: %s"
                               % (key, gate.id, attempt, e))
                     continue
-            t0 = time.time()
-            session.gate_deadline = time.time() + min(gate.timeout_s,
+            t0 = time.monotonic()
+            session.gate_deadline = time.monotonic() + min(gate.timeout_s,
                                                       opts.gate_cap_s)
             ctx = GateContext(session, gate, gate.fixture, env)
             try:
                 gate.fn(ctx)
-                duration = time.time() - t0
+                duration = time.monotonic() - t0
                 status = PASS if attempt == 1 else FLAKY
                 last = None
                 break
             except Exception as e:
-                duration = time.time() - t0
+                duration = time.monotonic() - t0
                 last = e
                 if opts.forensics:
                     print("  batch %s gate %s attempt %d failed: %s"
@@ -296,15 +296,15 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
 
 def _run_static(gate: Gate, env: artifacts.Env,
                 opts: RunOptions) -> GateResult:
-    t0 = time.time()
+    t0 = time.monotonic()
     try:
         ctx = GateContext(None, gate, "static", env)
         gate.fn(ctx)
         return GateResult(gate.id, gate.name, "static", PASS,
-                          time.time() - t0)
+                          time.monotonic() - t0)
     except Exception as e:
         return GateResult(gate.id, gate.name, "static", FAIL,
-                          time.time() - t0, detail=str(e)[:2000])
+                          time.monotonic() - t0, detail=str(e)[:2000])
 
 
 def build_groups(gates, order_map: dict[str, int] | None = None):
@@ -341,7 +341,7 @@ def run(selection, env: artifacts.Env | None = None,
     env = env or artifacts.load_env()
     opts = opts or RunOptions()
     started = datetime.datetime.now(datetime.timezone.utc)
-    t0 = time.time()
+    t0 = time.monotonic()
     report = RunReport(suite=selection.suite, partial=selection.partial,
                        started_utc=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
                        env={"version": env.version, "work": env.work,
@@ -392,6 +392,6 @@ def run(selection, env: artifacts.Env | None = None,
             print_result(r)
 
     report.results.sort(key=lambda r: order_map.get(r.gate_id, 999999))
-    report.duration_s = time.time() - t0
+    report.duration_s = time.monotonic() - t0
     print_summary(report, allow_skip=not opts.strict_artifacts)
     return report

@@ -58,3 +58,14 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(Path(self.s.sock_path).exists())
         self.assertTrue(self.logs[0].closed)
         self.kill.assert_not_called()
+
+    def test_deadline_and_buffer(self):
+        self.s.sock = Mock()
+        self.s.sock.recv.return_value = b"ready"
+        self.s.recv()
+        self.assertEqual(self.s.read_until(b"ready", 1, drain=False), 0)
+        self.assertIsInstance(self.s.tail(), bytes)
+        self.s.gate_deadline = 5
+        with patch.object(session.time, "monotonic", return_value=6):
+            with self.assertRaisesRegex(TimeoutError, "gate deadline"):
+                self.s.read_until(b"other", 10)
