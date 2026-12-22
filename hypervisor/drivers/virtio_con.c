@@ -526,7 +526,7 @@ bool virtio_con_push_rx(struct eshine_vm *vm, u32 port,
     virtio_spin_unlock(&con_lock[vm->vmid], flags);
 
     if (pending && vm->vmid == 2)
-        sched_poke_cpu1();
+        sched_poke_cpu(1);
     return pushed == len;
 }
 

@@ -313,28 +313,9 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
     frt_unlock(id, flags);
 }
 
-void sched_poke_cpu1(void)
-{
-    __asm__ volatile("sev");
-}
-
-void sched_poke_cpu2(void)
-{
-    __asm__ volatile("sev");
-}
-
-void sched_poke_cpu3(void)
-{
-    __asm__ volatile("sev");
-}
-
 /* SEV wakes all CPUs. Only the target should consume the request. */
 void sched_poke_cpu(u32 cpu)
 {
-    if (cpu == 1UL)
-        sched_poke_cpu1();
-    else if (cpu == 2UL)
-        sched_poke_cpu2();
-    else if (cpu == 3UL)
-        sched_poke_cpu3();
+    if (cpu > 0 && cpu < PLAT_HOST_CPUS)
+        __asm__ volatile("sev");
 }

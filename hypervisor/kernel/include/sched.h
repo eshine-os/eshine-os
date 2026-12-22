@@ -51,9 +51,6 @@ extern volatile unsigned long sched_vtimer_recall[4];
 extern unsigned long sched_vtimer_last[4];
 
 /* SEV can arrive before WFE. Recheck the condition after each wake. */
-void sched_poke_cpu1(void);
-void sched_poke_cpu2(void);
-void sched_poke_cpu3(void);
 void sched_poke_cpu(u32 cpu);
 extern volatile unsigned long sched_cpu_up[4];
 

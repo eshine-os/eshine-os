@@ -687,7 +687,7 @@ void shell_run(void)
                     trail_add(9, rpr, (ctl << 32) | (pmr << 16) | v->wait_reason);
                 }
                 if (vm->vmid == 2)
-                    sched_poke_cpu1();
+                    sched_poke_cpu(1);
                 continue;
             }
             if (c == '\r' || c == '\n') {
