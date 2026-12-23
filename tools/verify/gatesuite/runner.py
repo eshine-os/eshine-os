@@ -71,17 +71,31 @@ class _Attempts:
     opts: RunOptions
     fixtures: int = 0
     assertions: int = 0
+    first_failure: str = ""
 
     @property
     def number(self) -> int:
         return self.fixtures + self.assertions + 1
 
-    def retry(self, error: Exception) -> bool:
+    def retry(self, error: Exception, log: str) -> bool:
         if isinstance(error, (FixtureError, FloodError)):
             self.fixtures += 1
-            return self.fixtures < self.opts.boot_retries
-        self.assertions += 1
-        return self.assertions < self.opts.retries
+            retry = self.fixtures < self.opts.boot_retries
+        else:
+            self.assertions += 1
+            retry = self.assertions < self.opts.retries
+        if retry and not self.first_failure:
+            self.first_failure = ("attempt 1 log=%s %s: %s"
+                                  % (os.path.basename(log),
+                                     type(error).__name__, error))[:2000]
+        return retry
+
+    def detail(self, last: BaseException | None = None) -> str:
+        if last is None:
+            return self.first_failure
+        if not self.first_failure:
+            return str(last)[:2000]
+        return "%s\n%s" % (str(last)[:999], self.first_failure[:1000])
 
 
 def _prepare(session, fixture, env, name):
@@ -126,7 +140,8 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             status = PASS if attempt == 1 else FLAKY
             session.close()
             return GateResult(gate.id, gate.name, gate.fixture, status,
-                              duration, log_path=log, attempts=attempt)
+                              duration, detail=budget.first_failure,
+                              log_path=log, attempts=attempt)
         except (FloodError, FixtureError) as e:
             last = e
             duration = time.monotonic() - t0
@@ -134,7 +149,7 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
                 print("  gate %s attempt %d fixture: %s"
                       % (gate.id, attempt, e))
             session.close()
-            if not budget.retry(e):
+            if not budget.retry(e, log):
                 break
         except Exception as e:
             last = e
@@ -143,15 +158,15 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             if opts.forensics:
                 print("  gate %s attempt %d failed: %s\n--- output tail ---\n%s"
                       % (gate.id, attempt, e, tail))
-            if budget.retry(e):
+            if budget.retry(e, log):
                 session.close()
                 continue
             session.close(keep=opts.keep_on_fail)
             return GateResult(gate.id, gate.name, gate.fixture, FAIL,
-                              duration, detail=str(e)[:2000], log_path=log,
+                              duration, detail=budget.detail(e), log_path=log,
                               attempts=attempt)
     return GateResult(gate.id, gate.name, gate.fixture, BLOCKED,
-                      duration, detail=str(last)[:2000], log_path=log,
+                      duration, detail=budget.detail(last), log_path=log,
                       attempts=attempt)
 
 
@@ -183,24 +198,25 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 r.attempts = attempt
                 if attempt > 1 and r.status == PASS:
                     r.status = FLAKY
+                    r.detail = budget.first_failure
             return results
         except (FloodError, FixtureError) as e:
             last = e
             if opts.forensics:
                 print("  scenario %s attempt %d fixture: %s"
                       % (key, attempt, e))
-            if not budget.retry(e):
+            if not budget.retry(e, log):
                 break
         except ScenarioFailure as f:
             last = f
-            if budget.retry(f):
+            if budget.retry(f, log):
                 if opts.forensics:
                     print("  scenario %s attempt %d gate %s failed: %s"
                           % (key, attempt, f.gate_id, f.cause))
                 continue
             results.append(GateResult(
                 f.gate_id, f.name, sc.fixture, FAIL,
-                time.monotonic() - t0, detail=str(f.cause)[:2000],
+                time.monotonic() - t0, detail=budget.detail(f.cause),
                 log_path=log, scenario=key, attempts=attempt))
             done = {r.gate_id for r in results}
             for g in gates:
@@ -221,13 +237,13 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                     results.append(GateResult(
                         g.id, g.name, sc.fixture, BLOCKED,
                         time.monotonic() - t0,
-                        detail="fixture: %s" % str(e)[:1500],
+                        detail="fixture: %s" % budget.detail(e),
                         log_path=log, scenario=key, attempts=attempt))
             return results
         finally:
             session.close(keep=keep)
     return [GateResult(g.id, g.name, sc.fixture, BLOCKED,
-                       detail="fixture: %s" % str(last)[:1500],
+                       detail="fixture: %s" % budget.detail(last),
                        scenario=key, attempts=attempt, log_path=log)
             for g in gates]
 
@@ -248,10 +264,10 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                 for g in gates]
     out: list[GateResult] = []
     session: QemuSession | None = None
+    log = ""  # Shared gates use the log of the session that booted them.
     for gate in gates:
         last: Exception | None = None
         duration = 0.0
-        log = ""
         status = FAIL
         budget = _Attempts(opts)
         while True:
@@ -269,7 +285,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                     if opts.forensics:
                         print("  batch %s gate %s attempt %d fixture: %s"
                               % (key, gate.id, attempt, e))
-                    if not budget.retry(e):
+                    if not budget.retry(e, log):
                         break
                     continue
             t0 = time.monotonic()
@@ -288,7 +304,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                 if opts.forensics:
                     print("  batch %s gate %s attempt %d failed: %s"
                           % (key, gate.id, attempt, e))
-                if not budget.retry(e):
+                if not budget.retry(e, log):
                     session.close(keep=opts.keep_on_fail and
                                   not isinstance(e, (FixtureError, FloodError)))
                     session = None
@@ -300,8 +316,7 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                       else FAIL)
         out.append(GateResult(gate.id, gate.name, gate.fixture or "?", status,
                               duration,
-                              detail=("" if last is None
-                                      else str(last)[:2000]),
+                              detail=budget.detail(last),
                               log_path=log,
                               attempts=attempt))
     if session is not None:

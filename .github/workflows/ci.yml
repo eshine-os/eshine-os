@@ -125,6 +125,7 @@ jobs:
       - name: build toolchain image
         run: docker build -t eshine-build:ci -f docker/Dockerfile.build .
       - name: prepare + green suite (shard ${{ matrix.shard }}/3)
+        id: gates
         env:
           CI_SKIP_FETCH: 1
           CI_SHARD: ${{ matrix.shard }}/3
@@ -138,8 +139,9 @@ jobs:
             -e CI_SKIP_FETCH -e CI_SHARD \
             -w "$PWD" eshine-build:ci \
             bash scripts/ci-gates.sh all
+          jq -er '.counts.FLAKY | numbers | "flaky=\(.)"' .work/logs/gates-summary.json >> "$GITHUB_OUTPUT"
       - name: upload gate evidence
-        if: failure()
+        if: failure() || (success() && steps.gates.outputs.flaky != '0')
         uses: actions/upload-artifact@v4
         with:
           name: gate-logs-shard-${{ matrix.shard }}
