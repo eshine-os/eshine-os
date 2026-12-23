@@ -122,7 +122,15 @@ void ux_puts(const char *s)
 
     while (s[n])
         n++;
-    ux_sys3(ES_NR_write, 1, (long)s, (long)n);
+    /* Console writes can complete only part of a long help message. */
+    while (n) {
+        long written = ux_sys3(ES_NR_write, 1, (long)s, (long)n);
+
+        if (written <= 0)
+            break;
+        s += written;
+        n -= written;
+    }
 }
 
 void ux_put_dec(u64 v)
@@ -200,10 +208,10 @@ static void init_drain(void)
     }
 }
 
-static void cmd_run_args(char *const *argv, int argc)
+static long cmd_run_args(char *const *argv, int argc)
 {
     long st = 0;
-    long pid;
+    long pid, waited;
 
     init_drain();
     pid = ux_spawn_exec(argv[0], argc, argv);
@@ -212,12 +220,19 @@ static void cmd_run_args(char *const *argv, int argc)
         ux_puts("run: fork failed err=");
         ux_put_dec((u64)(long)-pid);
         ux_puts("\n");
-        return;
+        return pid;
     }
-    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    waited = ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (waited < 0) {
+        ux_puts("run: wait failed err=");
+        ux_put_dec((u64)-waited);
+        ux_puts("\n");
+        return waited;
+    }
     ux_puts("run: exited code=");
     ux_put_dec((u64)st);
     ux_puts("\n");
+    return st;
 }
 
 static void init_run(char *proc, int wait, int track)
@@ -374,64 +389,83 @@ next:
     ux_puts("init: inittab processed\n");
 }
 
-static void cmd_run(const char *args)
+static void cmd_run(char *args)
 {
     char *argv[UX_ARGC_MAX];
-    int argc = ux_split((char *)args, argv, UX_ARGC_MAX);
+    int argc = ux_split(args, argv, UX_ARGC_MAX);
 
     if (argc <= 0) {
         ux_puts("run: usage: run <path> [args...]\n");
         return;
     }
-    cmd_run_args((char *const *)argv, argc);
+    cmd_run_args(argv, argc);
 }
 
-static void cmd_bsh(const char *args)
+static void read_line(const char *prompt, char *line, u32 size)
 {
-    char line[80];
-    char *argv[5];
+    u32 idx = 0;
+    bool overflow = false;
 
-    if (args && args[0]) {
-        argv[0] = (char *)"/bin/busybox";
-        argv[1] = (char *)"sh";
-        argv[2] = (char *)"-c";
-        argv[3] = (char *)args;
-        argv[4] = NULL;
-        cmd_run_args(argv, 4);
-        return;
-    }
-    ux_puts("bsh: busybox ash line REPL (empty line = exit)\n");
+    ux_puts(prompt);
     for (;;) {
         char c;
-        unsigned int idx = 0;
 
-        ux_puts("ash> ");
-        for (;;) {
-            if (ux_sys3(ES_NR_read, 0, (long)&c, 1) != 1)
-                continue;
-            if (c == '\r' || c == '\n') {
-                ux_sys3(ES_NR_write, 1, (long)"\n", 1);
-                break;
-            }
-            if ((c == 0x7f || c == '\b') && idx > 0) {
-                idx--;
-                ux_sys3(ES_NR_write, 1, (long)"\b \b", 3);
+        if (ux_sys3(ES_NR_read, 0, (long)&c, 1) != 1)
+            continue;
+        if (c == '\r' || c == '\n') {
+            ux_puts("\n");
+            if (overflow) {
+                ux_puts("line too long, discarded\n");
+                ux_puts(prompt);
+                idx = 0;
+                overflow = false;
                 continue;
             }
-            if (idx < sizeof(line) - 1 && c >= 0x20 && c < 0x7f) {
-                line[idx++] = c;
-                ux_sys3(ES_NR_write, 1, (long)&c, 1);
-            }
+            line[idx] = '\0';
+            return;
         }
-        line[idx] = '\0';
+        if (overflow)
+            continue;
+        if ((c == 0x7f || c == '\b') && idx > 0) {
+            idx--;
+            ux_puts("\b \b");
+        } else if (c >= 0x20 && c < 0x7f) {
+            if (idx == size - 1) {
+                overflow = true;
+                continue;
+            }
+            line[idx++] = c;
+            ux_sys3(ES_NR_write, 1, (long)&c, 1);
+        }
+    }
+}
+
+static void ash_line(char *line)
+{
+    char *argv[] = { "/bin/busybox", "sh", "-c", line, NULL };
+    long status = cmd_run_args(argv, 4);
+
+    if (status == 126)
+        ux_puts("bsh: for external programs use RTOS run <path>, e.g. run /bin/hello\n");
+    else if (status == 127)
+        ux_puts("bsh: use the RTOS prompt for built-ins such as selftest\n");
+}
+
+static void cmd_bsh(char *args)
+{
+    char line[RT_BUF_MAX];
+
+    if (args && args[0]) {
+        ash_line(args);
+        return;
+    }
+    ux_puts("bsh: busybox ash line REPL (empty line = exit)\n"
+            "Each line starts a new shell. Use RTOS run <path> for external programs.\n");
+    for (;;) {
+        read_line("ash> ", line, sizeof(line));
         if (!line[0])
             break;
-        argv[0] = (char *)"/bin/busybox";
-        argv[1] = (char *)"sh";
-        argv[2] = (char *)"-c";
-        argv[3] = line;
-        argv[4] = NULL;
-        cmd_run_args(argv, 4);
+        ash_line(line);
     }
     ux_puts("bsh: exit REPL\n");
 }
@@ -497,9 +531,174 @@ static void cmd_gcore(const char *path)
 }
 
 
+static void cmd_svcdemo(void)
+{
+    ux_svc_govern(0);
+}
+
+/* Keep the old spellings for scripts, but list only the grouped names. */
+struct shell_demo {
+    const char *group;
+    const char *name;
+    const char *alias;
+    void (*run)(void);
+    u32 op;
+};
+
+#define USER_DEMO(group, name) { group, #name, #name "demo", cmd_##name##demo, 0 }
+#define RT_DEMO(group, name, op) { group, #name, #name "demo", NULL, op }
+
+static const struct shell_demo demos[] = {
+    USER_DEMO("Process", fork),
+    USER_DEMO("Process", exe),
+    USER_DEMO("Process", pgid),
+    USER_DEMO("Process", proc),
+    USER_DEMO("Process", uname),
+    USER_DEMO("Memory", mmap),
+    USER_DEMO("Memory", mmapflags),
+    USER_DEMO("Memory", shm),
+    USER_DEMO("Memory", mprt),
+    USER_DEMO("IPC", ipc),
+    USER_DEMO("IPC", pulse),
+    USER_DEMO("IPC", abort),
+    USER_DEMO("IPC", long),
+    { "IPC", "msgseg", "msgseg", cmd_msgsegdemo, 0 },
+    USER_DEMO("IPC", mq),
+    USER_DEMO("IPC", pipe),
+    RT_DEMO("Sync", sem, RT_U_SEMDEMO),
+    RT_DEMO("Sync", mutex, RT_U_MUTEXDEMO),
+    RT_DEMO("Sync", pi, RT_U_PIDEMO),
+    RT_DEMO("Sync", event, RT_U_EVENTDEMO),
+    RT_DEMO("Sync", queue, RT_U_QUEUEDEMO),
+    USER_DEMO("Sync", futex),
+    USER_DEMO("Sync", futexpi),
+    USER_DEMO("Sync", robust),
+    USER_DEMO("CPU", sched),
+    RT_DEMO("CPU", aps, RT_U_APS),
+    RT_DEMO("CPU", smp, RT_U_SMPDEMO),
+    RT_DEMO("CPU", ipi, RT_U_IPIDEMO),
+    RT_DEMO("CPU", irq, RT_U_IRQDEMO),
+    RT_DEMO("CPU", psci, RT_U_PSCIDEMO),
+    RT_DEMO("CPU", stk, RT_U_STKDEMO),
+    RT_DEMO("CPU", low, RT_U_LOWDEMO),
+    USER_DEMO("Time", clock),
+    USER_DEMO("Time", timer),
+    USER_DEMO("Time", hrtimer),
+    RT_DEMO("Time", tmo, RT_U_TMODEMO),
+    RT_DEMO("Time", swt, RT_U_SWTDEMO),
+    USER_DEMO("Signals", sig),
+    { "Signals", "sig2", "sigdemo2", cmd_sigdemo2, 0 },
+    USER_DEMO("Signals", sigq),
+    USER_DEMO("Signals", siginfo),
+    USER_DEMO("Files", fd),
+    USER_DEMO("Files", wr),
+    USER_DEMO("Files", ls),
+    USER_DEMO("Files", fblk),
+    USER_DEMO("Files", poll),
+    USER_DEMO("Files", cloexec),
+    USER_DEMO("Access", uid),
+    USER_DEMO("Access", cap),
+    { "Access", "cap2", "capdemo2", cmd_capdemo2, 0 },
+    USER_DEMO("Access", rlimit),
+    USER_DEMO("Access", rng),
+    USER_DEMO("System", svc),
+    USER_DEMO("System", slog),
+    RT_DEMO("System", log, RT_U_LOGDEMO),
+    RT_DEMO("System", dbg, RT_U_DBGDEMO),
+    USER_DEMO("System", crash),
+};
+
+static void list_demos(void)
+{
+    ux_puts("demo <name>  (e.g. demo fork, demo log 2)\n");
+    for (u32 i = 0; i < sizeof(demos) / sizeof(demos[0]); i++) {
+        const struct shell_demo *d = &demos[i];
+
+        if (!i || !ux_streq(d->group, demos[i - 1].group)) {
+            if (i)
+                ux_puts("\n");
+            ux_puts(d->group);
+            ux_puts(":");
+        }
+        ux_puts(" ");
+        ux_puts(d->name);
+    }
+    ux_puts("\n");
+}
+
+static bool run_demo(const char *line, bool grouped)
+{
+    for (u32 i = 0; i < sizeof(demos) / sizeof(demos[0]); i++) {
+        const struct shell_demo *d = &demos[i];
+
+        if (!ux_streq(line, grouped ? d->name : d->alias))
+            continue;
+        if (d->run)
+            d->run();
+        else
+            ux_sys3(ES_NR_demo, d->op, 0, 0);
+        return true;
+    }
+    if (ux_starts(line, grouped ? "log " : "logdemo ")) {
+        const char *p = line + (grouped ? 4 : 8);
+        u64 n = 0;
+
+        while (*p >= '0' && *p <= '9' && n < 64)
+            n = n * 10 + (u64)(*p++ - '0');
+        if (n && !*p)
+            ux_sys3(ES_NR_demo, RT_U_LOGDEMO, (long)n, 0);
+        else
+            ux_puts("usage: demo log [N]\n");
+        return true;
+    }
+    return false;
+}
+
+static void shell_help(const char *topic)
+{
+    if (!*topic) {
+        ux_puts("Tasks    ps  spawn <name>  sleep [1-9]  hb  yield\n"
+                "Checks   selftest  utest  health  smpstat  fpstat  stackcheck\n"
+                "Shell    echo <text>  run <path> [args...]  bsh [command]  host\n"
+                "Demos    demo <name>  (type demo to list)\n"
+                "Help     help demo | run | bsh | console | log | ham | debug\n");
+    } else if (ux_streq(topic, "demo")) {
+        list_demos();
+    } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {
+        ux_puts("run <path> [args...]  Launch a program, e.g. run /bin/hello\n"
+                "bsh [command]         Run one ash command or enter line mode.\n"
+                "Each line starts fresh. Empty line returns to RTOS for run and selftest.\n");
+    } else if (ux_streq(topic, "console")) {
+        ux_puts("Ctrl-] or host returns to the hypervisor.\n"
+                "Ctrl-^ then 0, 1 or 2 selects a running VM. Use h for host.\n"
+                "At the hypervisor use vmstat and vmconsole <id>.\n");
+    } else if (ux_streq(topic, "log")) {
+        ux_puts("logmods  logdump  loglevel [module] <level>  demo log [N]\n"
+                "logctrl [flush|stat|echo on|echo off]\n");
+    } else if (ux_streq(topic, "ham")) {
+        ux_puts("ham add <name> <period-ticks>  hambeat <name>  ham ls  hamprobe\n");
+    } else if (ux_streq(topic, "debug")) {
+        ux_puts("CPU      fp  fpdual  fpsmp  parts\n"
+                "Checks   secprobe  atrandom  initrespawn  calltrace\n"
+                "Crash    crashinfo  kdump  gcore <path>\n"
+                "Disruptive: overflow  pscioff  pscireset  exit\n");
+    } else {
+        ux_puts("unknown help topic (try help)\n");
+    }
+}
+
 static void shell_line(char *line)
 {
-    if (ux_streq(line, "exit")) {
+    if (ux_streq(line, "help") || ux_streq(line, "?")) {
+        shell_help("");
+    } else if (ux_starts(line, "help ")) {
+        shell_help(line + 5);
+    } else if (ux_streq(line, "demo")) {
+        list_demos();
+    } else if (ux_starts(line, "demo ")) {
+        if (!run_demo(line + 5, true))
+            ux_puts("unknown demo (type demo to list)\n");
+    } else if (ux_streq(line, "exit")) {
         ux_sys1(ES_NR_hvc, 3);
     } else if (ux_streq(line, "yield")) {
         ux_puts("yielding...\n");
@@ -511,36 +710,12 @@ static void shell_line(char *line)
         ux_sys2(ES_NR_demo, RT_U_PS, 0);
     } else if (ux_streq(line, "fp")) {
         ux_sys2(ES_NR_demo, RT_U_FP, 0);
-    } else if (ux_streq(line, "semdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_SEMDEMO, 0);
-    } else if (ux_streq(line, "mutexdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_MUTEXDEMO, 0);
-    } else if (ux_streq(line, "pidemo")) {
-        ux_sys2(ES_NR_demo, RT_U_PIDEMO, 0);
     } else if (ux_streq(line, "fpdual")) {
         ux_sys2(ES_NR_demo, RT_U_FPDUAL, 0);
-    } else if (ux_streq(line, "eventdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_EVENTDEMO, 0);
-    } else if (ux_streq(line, "queuedemo")) {
-        ux_sys2(ES_NR_demo, RT_U_QUEUEDEMO, 0);
-    } else if (ux_streq(line, "smpdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_SMPDEMO, 0);
     } else if (ux_streq(line, "smpstat")) {
         ux_sys2(ES_NR_demo, RT_U_SMPSTAT, 0);
-    } else if (ux_streq(line, "ipidemo")) {
-        ux_sys2(ES_NR_demo, RT_U_IPIDEMO, 0);
     } else if (ux_streq(line, "fpsmp")) {
         ux_sys2(ES_NR_demo, RT_U_FPSMP, 0);
-    } else if (ux_streq(line, "tmodemo")) {
-        ux_sys2(ES_NR_demo, RT_U_TMODEMO, 0);
-    } else if (ux_streq(line, "swtdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_SWTDEMO, 0);
-    } else if (ux_streq(line, "irqdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_IRQDEMO, 0);
-    } else if (ux_streq(line, "lowdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_LOWDEMO, 0);
-    } else if (ux_streq(line, "stkdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_STKDEMO, 0);
     } else if (ux_streq(line, "stackcheck")) {
         ux_sys2(ES_NR_demo, RT_U_STACKCHECK, 0);
     } else if (ux_streq(line, "overflow")) {
@@ -551,22 +726,10 @@ static void shell_line(char *line)
         ux_sys2(ES_NR_demo, RT_U_HB, 0);
     } else if (ux_streq(line, "utest")) {
         cmd_utest();
-    } else if (ux_streq(line, "forkdemo")) {
-        cmd_forkdemo();
-    } else if (ux_streq(line, "mmapdemo")) {
-        cmd_mmapdemo();
     } else if (ux_streq(line, "secprobe")) {
         cmd_secprobe();
-    } else if (ux_streq(line, "exedemo")) {
-        cmd_exedemo();
-    } else if (ux_streq(line, "ipcdemo")) {
-        cmd_ipcdemo();
-    } else if (ux_streq(line, "pulsedemo")) {
-        cmd_pulsedemo();
-    } else if (ux_streq(line, "abortdemo")) {
-        cmd_abortdemo();
-    } else if (ux_streq(line, "fddemo")) {
-        cmd_fddemo();
+    } else if (ux_streq(line, "run")) {
+        cmd_run(line + 3);
     } else if (ux_starts(line, "run ")) {
         cmd_run(line + 4);
     } else if (ux_streq(line, "bsh")) {
@@ -575,50 +738,10 @@ static void shell_line(char *line)
         cmd_bsh(line + 4);
     } else if (ux_streq(line, "atrandom")) {
         cmd_atrandom();
-    } else if (ux_streq(line, "rngdemo")) {
-        cmd_rngdemo();
-    } else if (ux_streq(line, "clockdemo")) {
-        cmd_clockdemo();
-    } else if (ux_streq(line, "hrtimerdemo")) {
-        cmd_hrtimerdemo();
-    } else if (ux_streq(line, "procdemo")) {
-        cmd_procdemo();
-    } else if (ux_streq(line, "slogdemo")) {
-        cmd_slogdemo();
     } else if (ux_streq(line, "initrespawn")) {
         cmd_initrespawn();
-    } else if (ux_streq(line, "capdemo")) {
-        cmd_capdemo();
-    } else if (ux_streq(line, "capdemo2")) {
-        cmd_capdemo2();
-    } else if (ux_streq(line, "rlimitdemo")) {
-        cmd_rlimitdemo();
-    } else if (ux_streq(line, "uiddemo")) {
-        cmd_uiddemo();
-    } else if (ux_streq(line, "scheddemo")) {
-        cmd_scheddemo();
-    } else if (ux_streq(line, "sigdemo2")) {
-        cmd_sigdemo2();
-    } else if (ux_streq(line, "siginfodemo")) {
-        cmd_siginfodemo();
-    } else if (ux_streq(line, "timerdemo")) {
-        cmd_timerdemo();
-    } else if (ux_streq(line, "robustdemo")) {
-        cmd_robustdemo();
-    } else if (ux_streq(line, "pgiddemo")) {
-        cmd_pgiddemo();
-    } else if (ux_streq(line, "cloexecdemo")) {
-        cmd_cloexecdemo();
-    } else if (ux_streq(line, "unamedemo")) {
-        cmd_unamedemo();
-    } else if (ux_streq(line, "polldemo")) {
-        cmd_polldemo();
     } else if (ux_streq(line, "calltrace")) {
         ux_sys2(ES_NR_demo, RT_U_CALLTRACE, 0);
-    } else if (ux_streq(line, "apsdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_APS, 0);
-    } else if (ux_streq(line, "mprtdemo")) {
-        cmd_mprtdemo();
     } else if (ux_streq(line, "parts")) {
         ux_sys2(ES_NR_demo, RT_U_PARTS, 0);
     } else if (ux_starts(line, "ham add ")) {
@@ -662,32 +785,14 @@ ham_usage:
                  ? "ham: no such entity\n" : "ham: beat\n");
     } else if (ux_streq(line, "ham ls")) {
         ux_sys2(ES_NR_demo, RT_U_HAM_LS, 0);
-    } else if (ux_streq(line, "pscidemo")) {
-        ux_sys2(ES_NR_demo, RT_U_PSCIDEMO, 0);
     } else if (ux_streq(line, "pscioff")) {
         ux_sys2(ES_NR_demo, RT_U_PSCIOFF, 0);
     } else if (ux_streq(line, "pscireset")) {
         ux_sys2(ES_NR_demo, RT_U_PSCIRESET, 0);
-    } else if (ux_streq(line, "dbgdemo")) {
-        ux_sys2(ES_NR_demo, RT_U_DBGDEMO, 0);
     } else if (ux_streq(line, "hamprobe")) {
         ux_svc_govern(1);
-    } else if (ux_streq(line, "svcdemo")) {
-        ux_svc_govern(0);
     } else if (ux_streq(line, "health")) {
         ux_sys2(ES_NR_demo, RT_U_HEALTH, 0);
-    } else if (ux_streq(line, "logdemo")) {
-        ux_sys3(ES_NR_demo, RT_U_LOGDEMO, 0, 0);
-    } else if (ux_starts(line, "logdemo ")) {
-        u64 n = 0;
-        u32 i = 8;
-
-        while (line[i] >= '0' && line[i] <= '9' && n < 64)
-            n = n * 10 + (u64)(line[i++] - '0');
-        if (n && (line[i] == '\0'))
-            ux_sys3(ES_NR_demo, RT_U_LOGDEMO, (long)n, 0);
-        else
-            ux_puts("usage: logdemo [N]\n");
     } else if (ux_starts(line, "loglevel")) {
         if (line[8] != ' ')
             ux_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
@@ -704,40 +809,14 @@ ham_usage:
             ux_sys3(ES_NR_demo, RT_U_LOGCTRL, (long)(line + 8), 0);
         else
             ux_puts("usage: logctrl [flush|stat|echo on|off]\n");
-    } else if (ux_streq(line, "crashdemo")) {
-        cmd_crashdemo();
     } else if (ux_streq(line, "kdump")) {
         ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 1);
     } else if (ux_streq(line, "crashinfo")) {
         ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 0);
     } else if (ux_starts(line, "gcore ")) {
         cmd_gcore(line + 6);
-    } else if (ux_streq(line, "futexdemo")) {
-        cmd_futexdemo();
-    } else if (ux_streq(line, "mmapflagsdemo")) {
-        cmd_mmapflagsdemo();
-    } else if (ux_streq(line, "futexpidemo")) {
-        cmd_futexpidemo();
-    } else if (ux_streq(line, "sigdemo")) {
-        cmd_sigdemo();
-    } else if (ux_streq(line, "shmdemo")) {
-        cmd_shmdemo();
-    } else if (ux_streq(line, "msgseg")) {
-        cmd_msgsegdemo();
-    } else if (ux_streq(line, "mqdemo")) {
-        cmd_mqdemo();
-    } else if (ux_streq(line, "pipedemo")) {
-        cmd_pipedemo();
-    } else if (ux_streq(line, "longdemo")) {
-        cmd_longdemo();
-    } else if (ux_streq(line, "sigqdemo")) {
-        cmd_sigqdemo();
-    } else if (ux_streq(line, "wrdemo")) {
-        cmd_wrdemo();
-    } else if (ux_streq(line, "lsdemo")) {
-        cmd_lsdemo();
-    } else if (ux_streq(line, "fblkdemo")) {
-        cmd_fblkdemo();
+    } else if (ux_streq(line, "spawn")) {
+        ux_puts("usage: spawn <name>\n");
     } else if (ux_starts(line, "spawn ")) {
         ux_sys3(ES_NR_demo, RT_U_SPAWN, (long)(line + 6), 0);
     } else if (ux_starts(line, "sleep")) {
@@ -761,13 +840,8 @@ ham_usage:
     } else if (ux_starts(line, "echo ")) {
         ux_puts(line + 5);
         ux_puts("\n");
-    } else if (line[0]) {
-        ux_puts("rtos: try echo <t> | selftest | utest | ps | spawn <n> | sleep [1-9]"
-                 " | forkdemo | mmapdemo | exedemo | ipcdemo | pulsedemo | abortdemo | fddemo"
-                 " | futexdemo | sigdemo | sigqdemo | siginfodemo | wrdemo | lsdemo | fblkdemo | shmdemo | msgseg | mqdemo | pipedemo | longdemo | run <p>"
-                 " | fp | fpdual | fpstat | hb | yield | semdemo | mutexdemo"
-                 " | pidemo | eventdemo | queuedemo | smpdemo | ipidemo | fpsmp | tmodemo | swtdemo | irqdemo | lowdemo"
-                 " | stkdemo | stackcheck | overflow | host | exit\n");
+    } else if (line[0] && !run_demo(line, false)) {
+        ux_puts("unknown command (try help)\n");
     }
 }
 
@@ -775,30 +849,13 @@ char rt_shell_ustack[16384] __attribute__((aligned(16)));
 
 void rt_shell_task(void *arg)
 {
-    unsigned int idx = 0;
-
     (void)arg;
     init_inittab();
     ux_svc_govern(0);
-    ux_puts("rtos> ");
+    ux_puts("Type help for commands or demo to list demos. Ctrl-] returns to host.\n");
     for (;;) {
-        char c;
-
-        if (ux_sys3(ES_NR_read, 0, (long)&c, 1) != 1)
-            continue;
-        if (c == '\r' || c == '\n') {
-            ux_sys3(ES_NR_write, 1, (long)"\n", 1);
-            linebuf[idx] = '\0';
-            shell_line(linebuf);
-            init_poll();
-            idx = 0;
-            ux_puts("rtos> ");
-        } else if ((c == 0x7f || c == '\b') && idx > 0) {
-            idx--;
-            ux_sys3(ES_NR_write, 1, (long)"\b \b", 3);
-        } else if (idx < RT_BUF_MAX - 1 && c >= 0x20 && c < 0x7f) {
-            linebuf[idx++] = c;
-            ux_sys3(ES_NR_write, 1, (long)&c, 1);
-        }
+        read_line("rtos> ", linebuf, sizeof(linebuf));
+        shell_line(linebuf);
+        init_poll();
     }
 }
