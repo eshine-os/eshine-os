@@ -982,6 +982,25 @@ void cmd_mprtdemo(void)
     ux_puts("mprtdemo: done\n");
 }
 
+void crashdemo_load(const volatile u64 *addr);
+
+/* Give the fault a single frame with a real return PC, independent of
+ * the shell's call depth. Restore the caller if the load ever succeeds.
+ */
+__asm__(
+    ".balign 4\n"
+    ".type crashdemo_load, %function\n"
+    "crashdemo_load:\n"
+    "mov     x9, x29\n"
+    "stp     xzr, x30, [sp, #-16]!\n"
+    "mov     x29, sp\n"
+    "ldr     xzr, [x0]\n"
+    "mov     x29, x9\n"
+    "add     sp, sp, #16\n"
+    "ret\n"
+    ".size crashdemo_load, .-crashdemo_load\n"
+);
+
 void cmd_crashdemo(void)
 {
     long pid, st = 0;
@@ -1003,11 +1022,7 @@ void cmd_crashdemo(void)
         if (tid < 0)
             ux_sys1(ES_NR_exit, 1);
         ux_puts("crash: child touching wild va\n");
-        __asm__ volatile(
-            "stp x29, x30, [sp, #-16]!\n"
-            "mov x29, sp\n"
-            ::: "memory");
-        (void)*bad;
+        crashdemo_load(bad);
         ux_puts("crash: child alive?!\n");
         ux_sys1(ES_NR_exit, 0);
     }
