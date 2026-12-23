@@ -138,9 +138,7 @@ verify-fast: $(TARGET) rtos.bin guest2.bin
 verify-heavy: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite heavy
 
-verify-GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-linux.dtb)
-
-all: $(TARGET) rtos.bin guest2.bin
+verify-all: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite all
 
 ci-smoke: $(TARGET) rtos.bin guest2.bin
