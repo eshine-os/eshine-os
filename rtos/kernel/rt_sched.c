@@ -410,11 +410,6 @@ void rt_sched(void)
     }
 }
 
-void rt_wake_rx(void)
-{
-    rt_task_wake_all(RT_RX_BIT);
-}
-
 u64 rt_x30_probe[3];
 #ifdef RT_TRACE_RETURN
 u64 rt_resume_ring[64][4];

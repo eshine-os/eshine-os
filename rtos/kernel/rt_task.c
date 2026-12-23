@@ -182,16 +182,6 @@ void rt_task_cancel_prepared(rt_task_t *task)
     rt_spin_unlock(&task_slot_lock, d);
 }
 
-rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
-                             void *arg, u32 prio, void *ustack_top)
-{
-    rt_task_t *t = rt_task_prepare_el0(name, entry, arg, prio, ustack_top);
-
-    if (t)
-        rt_ready_push(t);
-    return t;
-}
-
 void rt_task_exit(void)
 {
     rt_task_t *next;

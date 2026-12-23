@@ -168,15 +168,6 @@ static int conn_attach_locked(int chid)
     return -12;
 }
 
-int rt_msg_conn_attach(int chid)
-{
-    u64 d = rt_spin_lock(&msg_lock);
-    int coid = conn_attach_locked(chid);
-
-    rt_spin_unlock(&msg_lock, d);
-    return coid;
-}
-
 int rt_msg_conn_detach(int coid)
 {
     u64 d = rt_spin_lock(&msg_lock);

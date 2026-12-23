@@ -112,8 +112,6 @@ const char *rt_state_name(u32 s);
 rt_task_t *rt_task_prepare_el0(const char *name, void (*entry)(void *),
                                void *arg, u32 prio, void *ustack_top);
 void rt_task_cancel_prepared(rt_task_t *task);
-rt_task_t *rt_task_create_el0(const char *name, void (*entry)(void *),
-                              void *arg, u32 prio, void *ustack_top);
 void rt_syscall_dispatch(u64 *frame);
 void rt_el0_fault(u64 *frame);
 u64  rt_pid_of(rt_task_t *t);

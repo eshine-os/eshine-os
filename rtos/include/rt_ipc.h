@@ -77,7 +77,6 @@ struct rt_name {
 
 int  rt_msg_ch_create(u32 flags);
 int  rt_msg_ch_destroy(int chid);
-int  rt_msg_conn_attach(int chid);
 int  rt_msg_conn_detach(int coid);
 int  rt_msg_name_attach(const char *path, int chid);
 int  rt_msg_name_detach(const char *path);

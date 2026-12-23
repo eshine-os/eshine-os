@@ -558,7 +558,6 @@ void rt_futex_pi_robust_handle(struct rt_proc *p, rt_task_t *dying, u64 va);
 bool rt_rdy_orphan(rt_task_t *t);
 int  rt_higher_ready_than(rt_task_t *cur);
 int  rt_rdy_audit(int *c, int *p, unsigned long *v1, unsigned long *v2);
-void rt_wake_rx(void);
 void rt_tick_bookkeep(void);
 int  rt_need_switch(void);
 void rt_request_resched(void);
