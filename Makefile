@@ -155,17 +155,17 @@ guest2.elf: $(GOBJS) guest/vm1/linker.ld
 guest2.bin: guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
-RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS)
-RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
-	rtos/rt_mm0.o rtos/rt_syscall.o rtos/sys_proc.o rtos/sys_exec.o rtos/sys_demo.o rtos/sys_mm.o \
-	rtos/sys_ipc.o rtos/sys_fs.o rtos/sys_time.o \
-          rtos/rt_uart.o rtos/rt_shell.o rtos/ux_demos_core.o rtos/ux_demos_posix.o rtos/ux_elf.o rtos/ux_svc_gov.o \
-          rtos/rt_main.o rtos/rt_fp.o \
-          rtos/rt_sync.o rtos/rt_ipc.o rtos/rt_demo.o rtos/rt_timer.o \
-          rtos/rt_as.o rtos/rt_msg.o rtos/rt_fsrv.o rtos/rt_tty.o rtos/rt_ramfs.o rtos/ramfs.o \
-          rtos/rt_sig.o rtos/rt_shm.o rtos/rt_mq.o rtos/rt_pipe.o rtos/rt_blk.o \
-          rtos/rt_thr.o rtos/rt_rng.o rtos/rt_procfs.o rtos/rt_slog.o rtos/rt_part.o rtos/rt_crash.o rtos/rt_xvm.o \
-          rtos/rt_log_be.o rtos/rt_ham.o rtos/rt_sock.o rtos/rt_udp.o common/elog_core_rt.o
+RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
+RTOBJS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
+	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_mm.o \
+	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
+          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
+          rtos/kernel/rt_main.o rtos/arch/arm64/rt_fp.o \
+          rtos/kernel/rt_sync.o rtos/ipc/rt_ipc.o rtos/kernel/rt_demo.o rtos/kernel/rt_timer.o \
+          rtos/mm/rt_as.o rtos/ipc/rt_msg.o rtos/fs/rt_fsrv.o rtos/drivers/rt_tty.o rtos/fs/rt_ramfs.o rtos/fs/ramfs.o \
+          rtos/kernel/rt_sig.o rtos/ipc/rt_shm.o rtos/ipc/rt_mq.o rtos/ipc/rt_pipe.o rtos/drivers/rt_blk.o \
+          rtos/kernel/rt_thr.o rtos/drivers/rt_rng.o rtos/fs/rt_procfs.o rtos/diag/rt_slog.o rtos/kernel/rt_part.o rtos/diag/rt_crash.o rtos/ipc/rt_xvm.o \
+          rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o
 
 # Keep demo rebuilds explicit so a clean build can use the shipped binaries
 # without fetching user libraries.
@@ -182,11 +182,11 @@ RAMFS_INPUTS := $(filter-out $(RAMFS_DEMO_BINS),\
 rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS) $(RAMFS_ALLOWLIST)
 	python3 tools/gen_ramfs.py $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs rtos/ramfs.cpio
 
-rtos/start.o: rtos/start.S
+rtos/arch/arm64/start.o: rtos/arch/arm64/start.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
-rtos/vec.o: rtos/vec.S
+rtos/arch/arm64/vec.o: rtos/arch/arm64/vec.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
-rtos/ramfs.o: rtos/ramfs.S rtos/ramfs.cpio
+rtos/fs/ramfs.o: rtos/fs/ramfs.S rtos/ramfs.cpio
 	$(CC) $(ASFLAGS) -c -o $@ $<
 rtos/%.o: rtos/%.c rtos/rtos.h
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
@@ -199,7 +199,7 @@ $(GOBJS) $(RTOBJS): Makefile
 
 clean:
 	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
-	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
+	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
 
 ESHINE_WORK ?= $(CURDIR)/.work
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\

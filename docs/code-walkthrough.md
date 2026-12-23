@@ -297,9 +297,9 @@ void main(void)
 
 ## 8. VM0 RTOS：从 EL1 入口到 `rtos>`
 
-### 8.1 第一段（`rtos/start.S` → `rtos/rt_main.c:219` `guest_main`）
+### 8.1 第一段（`rtos/arch/arm64/start.S` → `rtos/kernel/rt_main.c:219` `guest_main`）
 
-1. `rtos/start.S` `_start`：清 BSS → `sp=__stack_top` → `VBAR_EL1=guest_vectors` → `guest_main`。
+1. `rtos/arch/arm64/start.S` `_start`：清 BSS → `sp=__stack_top` → `VBAR_EL1=guest_vectors` → `guest_main`。
 2. `guest_main`：
    - `TPIDR_EL1=0`；`rt_mm0_init()`（`rt_mm0.c:42`）：建内核页表——设备 2 MiB block 仅 EL1 + XN；RAM 块 0（内核）仅 EL1 + UXN；块 2–5（页池）仅 EL1 + PXN；块 7（DTB）只读；**块 1（`0x40200000` `.user`）与块 6（mmap 窗）留空，由各进程自己的页表填充**；块 9 共享窗仅 EL1 + UXN + PXN。TCR 为 4 KiB 粒度、39 位 VA，开 `SCTLR_EL1.M/C/I`。
    - `rt_syscall_init()`：初始化任务池与 100+ 条 Linux 兼容系统调用表（`rt_syscall.c:58`，x8 选号）。
@@ -311,7 +311,7 @@ void main(void)
    - PSCI `CPU_ON`（HVC #0）拉起第二个 vCPU → EL2 配置 vCPU1 并 `sched_poke_cpu(3)`；CPU3 从 `rtos_secondary_entry`（`vec.S:618`）进入 `rtos_secondary_main`：建 idle1、`rt_vtimer_cpu_init`、打印 `cpu1: online (rtos psci) gicr1_en=...`。
    - `gic_guest_enable()` 后进入 `rt_idle_loop()` → `rt_sched()`。
 
-### 8.2 调度与上下文切换（`rtos/rt_sched.c` 与 `rtos/vec.S`）
+### 8.2 调度与上下文切换（`rtos/kernel/rt_sched.c` 与 `rtos/arch/arm64/vec.S`）
 
 - 任务池静态分配（`rt_task.c`）；每个任务有内核栈和一个 **272 字节标准帧**：`[ELR, SPSR, x0, pad, x1..x30]`（`vec.S:3-6`），ELR 决定恢复点。
 - `rt_sched()`（`rt_sched.c:365`）**从选择到切换全程关 IRQ**：`rt_pick_ready()` 用 32 优先级位图取最高者；`next == cur` 直接返回；否则 `rt_switch_to()`（`vec.S:563`）压帧 → `RT_SWITCH_BOOKKEEP` 校验栈指针在任务栈区间、保存/恢复 `TPIDR_EL0`（TLS）、按 FP owner 惰性开关 `CPACR_EL1`、切换 `TTBR0_EL1`（`ASID<<48 | L0`，0 则回落 `rt_mm0_l0`）→ 弹帧 `eret`。
@@ -326,7 +326,7 @@ void main(void)
 - fd 为 `{coid, ocb}` 三元组，`open/read/write/close` 是发往服务器的三段消息（Send-Recv-Reply）；通道与命名在 `rt_msg.c`。
 - `rt_srv_boot()`（`rt_fsrv.c:1464`）启动 `ttysrv`（挂名 `/dev/tty`）、`pm`、ramfs 服务器。`srv_pm()`（`:725`）把 shell 的 fd 0/1/2 绑到 `/dev/tty`，随后打印 `srv: pm bound stdio, ramfs files=15`。
 - `sys_read/sys_write`（`sys_fs.c:6/52`）：控制台 fd 查 UART 环形队列（空则 `rt_block_rx()` 等 RX 中断）；其他 fd 经 `rt_fd_read_file/rt_fd_write_file` 发消息到对应服务器。
-- ramfs 是内核只读段内嵌 CPIO（`rtos/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
+- ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
 - `rt_shell_task()`（`rt_shell.c:3122`）：解析 `/etc/inittab`（运行 `/bin/initmark` 等，打印 `init: inittab processed`；respawn 项由 `init_poll()` + `cmd_initrespawn()` 监管）→ 显示 `rtos> `，逐字节 `read(0)` 并解析命令；`run <path>` 在 `rt_shell.c:2916` → `cmd_run()`（`:1289`）→ `cmd_run_args()`。
 
 ---
@@ -370,7 +370,7 @@ VM0 内部链路：
 
 ## 11. 走读检查点
 
-1. **ABI 契约**：`vcpu.h` 的 `_Static_assert` 偏移、`preempt_save_frame` 对 `tpidr_el1` 的补存、`rtos/vec.S` 的 272 字节帧布局——修改 `struct vcpu`、`struct rt_task` 或 vCPU 中断路径时必须同步检查汇编偏移。
+1. **ABI 契约**：`vcpu.h` 的 `_Static_assert` 偏移、`preempt_save_frame` 对 `tpidr_el1` 的补存、`rtos/arch/arm64/vec.S` 的 272 字节帧布局——修改 `struct vcpu`、`struct rt_task` 或 vCPU 中断路径时必须同步检查汇编偏移。
 2. **状态机默认拒绝**：`vm_life.c` 的 `allowed[][]` 与 `vm_transition()` 对非法迁移直接 panic；`stage2_window_toggle()` 对窗口状态做前置校验（只允许预期态翻转），失败返回 -1。
 3. **调度与计费**：`sched.c` 的 FRT 预算按 `CNTPCT` 周期记账并跨帧边界归因；`vm_sched.c` 的 `run_admitted()` 是唤醒谓词、预算准入、中断注入与 vGIC 装载交织最密的地方，修改时重点关注 `wait_state` 转换与 `sched_vtimer_last`/`generation` 的发布顺序。
 4. **系统寄存器陷阱放行面**：`exceptions.c` 对 `op0=2,op1=0,crn<=2` 与 `op0=3,op1=3,crn=9/14` 统一 RAZ/WI，覆盖调试与 PMU 寄存器；新增陷阱或扩展放行范围时需逐一核对读写方向。

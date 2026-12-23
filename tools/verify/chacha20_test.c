@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
-#include "../../rtos/rt_chacha20.h"
+#include "../../rtos/drivers/rt_chacha20.h"
 
 /* RFC 8439 section 2.3.2, key bytes 00 through 1f. */
 int main(void)

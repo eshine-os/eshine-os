@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-#include "sys_internal.h"
+#include "syscall/sys_internal.h"
 
 #define RT_CRASH_MAX    2u
 #define RT_CRASH_UWALK  4u

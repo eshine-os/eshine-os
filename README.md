@@ -116,7 +116,7 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
-VM0 runs on two vCPUs. It can save thread state in an [ELF core dump](rtos/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
+VM0 runs on two vCPUs. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 
 The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board boot and latency measurements remain open.
 
@@ -138,7 +138,7 @@ The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board bo
 - **Follow a virtual interrupt**
   <br>[vgic.c](hypervisor/drivers/irqchip/vgic.c)
 - **Start VM0, schedule tasks and isolate processes**
-  <br>[rt_main.c](rtos/rt_main.c) → [rt_sched.c](rtos/rt_sched.c) → [rt_as.c](rtos/rt_as.c)
+  <br>[rt_main.c](rtos/kernel/rt_main.c) → [rt_sched.c](rtos/kernel/rt_sched.c) → [rt_as.c](rtos/mm/rt_as.c)
 
 [Walk through the code](docs/code-walkthrough.md) from the first EL2 instruction to `run /bin/hello`.
 

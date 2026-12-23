@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
-#include "sys_internal.h"
+#include "syscall/sys_internal.h"
 
 int rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer,
                   u32 flags)

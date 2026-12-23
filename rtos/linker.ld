@@ -17,27 +17,27 @@ SECTIONS
     /* Separate executable and writable user pages at a page boundary. */
     .user 0x40200000 : {
         __user_start = .;
-        rtos/rt_shell.o(.text* .rodata*)
-        rtos/ux_demos_core.o(.text* .rodata*)
-        rtos/ux_demos_posix.o(.text* .rodata*)
-        rtos/ux_elf.o(.text* .rodata*)
-        rtos/ux_svc_gov.o(.text* .rodata*)
+        rtos/user/rt_shell.o(.text* .rodata*)
+        rtos/user/ux_demos_core.o(.text* .rodata*)
+        rtos/user/ux_demos_posix.o(.text* .rodata*)
+        rtos/user/ux_elf.o(.text* .rodata*)
+        rtos/user/ux_svc_gov.o(.text* .rodata*)
         . = ALIGN(4096);
     } :user
     .user.data : {
         __user_rw_start = .;
-        rtos/rt_shell.o(.data*)
-        rtos/ux_demos_core.o(.data*)
-        rtos/ux_demos_posix.o(.data*)
-        rtos/ux_elf.o(.data*)
-        rtos/ux_svc_gov.o(.data*)
+        rtos/user/rt_shell.o(.data*)
+        rtos/user/ux_demos_core.o(.data*)
+        rtos/user/ux_demos_posix.o(.data*)
+        rtos/user/ux_elf.o(.data*)
+        rtos/user/ux_svc_gov.o(.data*)
         . = ALIGN(8);
         __user_bss_start = .;
-        rtos/rt_shell.o(.bss* COMMON)
-        rtos/ux_demos_core.o(.bss* COMMON)
-        rtos/ux_demos_posix.o(.bss* COMMON)
-        rtos/ux_elf.o(.bss* COMMON)
-        rtos/ux_svc_gov.o(.bss* COMMON)
+        rtos/user/rt_shell.o(.bss* COMMON)
+        rtos/user/ux_demos_core.o(.bss* COMMON)
+        rtos/user/ux_demos_posix.o(.bss* COMMON)
+        rtos/user/ux_elf.o(.bss* COMMON)
+        rtos/user/ux_svc_gov.o(.bss* COMMON)
         . = ALIGN(4096);
         __user_bss_end = .;
         __user_end = .;
