@@ -1,0 +1,84 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Julian Chu
+# Exercise the committed source distribution without local toolchains or caches.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=${ESHINE_WORK:-$PWD/.work}
+mkdir -p "$work/tmp"
+tmp=$(mktemp -d "$(realpath "$work/tmp")/build-test-XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git archive HEAD | tar -x -C "$tmp"
+cd "$tmp"
+export ESHINE_WORK="$tmp/.work"
+unset ESHINE_MUSL_DIR MUSL_BUILD_DIR ESHINE_LINUX_DIR ESHINE_INITRAMFS
+build() { make -s -j4 "$@"; }
+reject() {
+    local reason=$1
+    shift
+    if "$@" >failure.log 2>&1; then
+        echo "unexpected success: $*" >&2
+        exit 1
+    fi
+    grep -F "$reason" failure.log || { cat failure.log >&2; exit 1; }
+}
+
+# Simulate a checkout where user sources are newer than bundled binaries.
+sha256sum tools/ramfs/bin/* > shipped.sha256
+touch userland/demos/*.c userland/linker.lds
+build DTC=
+sha256sum -c shipped.sha256
+cp eshine.elf original.elf
+cp rtos/ramfs.cpio original.cpio
+snapshot() {
+    find build -type f -printf '%p %T@\n' | sort
+    stat -c '%n %y' *.elf *.bin rtos/ramfs.cpio
+}
+snapshot > before
+build DTC=
+snapshot > after
+diff -u before after
+make -n verify-all > plan
+grep -F 'gate_suite.py --suite all' plan
+
+# Verify both the no-compiler fallback and actual source/binary correspondence.
+echo '// drift' >> tools/dtb/eshine-vm.dts
+reject 'eshine-vm.dts: FAILED' build DTC=
+sed -i '$d' tools/dtb/eshine-vm.dts
+build BOARD=rk3588
+cmp build/rk3588/eshine.elf eshine.elf
+build
+cmp original.elf eshine.elf
+for tree in eshine-vm eshine-linux; do
+    cmp "build/qemu_virt/$tree.dtb" "tools/dtb/$tree.dtb"
+done
+sha256sum -c tools/dtb/dtb.sha256
+
+# Test changes with identical timestamps and switching back from release mode.
+extra=tools/ramfs/etc/extra
+echo first > "$extra"
+build rtos/ramfs.cpio
+cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
+echo second > "$extra"
+touch -r rtos/ramfs.cpio "$extra"
+build rtos/ramfs.cpio
+cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
+build RAMFS_ALLOWLIST=tools/ramfs-release.allowlist rtos/ramfs.cpio
+cmp original.cpio rtos/ramfs.cpio
+build rtos/ramfs.cpio
+cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
+rm "$extra"
+build rtos/ramfs.cpio
+cmp original.cpio rtos/ramfs.cpio
+echo 'raise RuntimeError("encoder changed")' >> tools/image/cpio_newc.py
+reject 'RuntimeError: encoder changed' build rtos/ramfs.cpio
+sed -i '$d' tools/image/cpio_newc.py
+
+# A valid base slot must not satisfy the UDP-specific check.
+reject 'missing bin/udpdemo' bash scripts/build/build-initramfs.sh
+mkdir -p fixture/bin fixture/etc
+for f in init bin/busybox bin/hello etc/motd; do echo test > "fixture/$f"; done
+python3 tools/image/mkinitcpio.py fixture --size 8388608 > slot.cpio
+python3 tools/image/check_initramfs.py slot.cpio
+reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
+echo 'build regression: PASS'

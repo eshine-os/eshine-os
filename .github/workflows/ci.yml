@@ -50,6 +50,11 @@ jobs:
         run: bash scripts/checks/syntax.sh
       - name: gate registry & ledger tests
         run: python3 -m unittest discover -s tools/verify/tests -v
+      - name: source archive and incremental builds
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler cpio
+          bash tests/build/regression.sh
       - name: REUSE license compliance
         uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5 (runs reuse 6.x)
       - name: SBOM & REUSE integrity

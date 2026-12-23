@@ -36,5 +36,6 @@ stages:
           - python3 tools/sbom-check.py
           - bash scripts/checks/check-host-independence.sh
           - bash scripts/checks/syntax.sh
+          - bash tests/build/regression.sh
           - python3 -m unittest discover -s tools/verify/tests -v
           - CI_SUITE=green CI_RETRIES=3 bash scripts/ci/ci-gates.sh all
