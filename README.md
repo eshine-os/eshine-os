@@ -134,9 +134,9 @@ The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board bo
 - **Boot EL2 and set page permissions**
   <br>[start.S](hypervisor/arch/arm64/start.S) → [el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c)
 - **Trace a revoked mapping to a guest fault**
-  <br>[vm.c](hypervisor/kernel/vm.c) → [stage2.c](hypervisor/arch/arm64/mm/stage2.c) → [exceptions.c](hypervisor/kernel/exceptions.c)
+  <br>[vm.c](hypervisor/kernel/vm/vm.c) → [stage2.c](hypervisor/arch/arm64/mm/stage2.c) → [exceptions.c](hypervisor/kernel/exceptions.c)
 - **Follow a virtual interrupt**
-  <br>[vgic.c](hypervisor/drivers/vgic.c)
+  <br>[vgic.c](hypervisor/drivers/irqchip/vgic.c)
 - **Start VM0, schedule tasks and isolate processes**
   <br>[rt_main.c](rtos/rt_main.c) → [rt_sched.c](rtos/rt_sched.c) → [rt_as.c](rtos/rt_as.c)
 

@@ -9,10 +9,10 @@ DTC ?= $(shell command -v dtc 2>/dev/null)
 
 ifeq ($(BOARD),qemu_virt)
 BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_QEMU_VIRT=1
-UART_SRC := hypervisor/drivers/pl011.c
+UART_SRC := hypervisor/drivers/serial/pl011.c
 else ifeq ($(BOARD),rk3588)
 BOARD_CFLAGS := -DPLAT_BOARD_SELECTED=1 -DPLAT_BOARD_RK3588=1
-UART_SRC := hypervisor/drivers/uart8250.c
+UART_SRC := hypervisor/drivers/serial/uart8250.c
 else
 $(error unsupported BOARD=$(BOARD); supported: qemu_virt rk3588)
 endif
@@ -36,9 +36,11 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 EL2_DIR := build/$(BOARD)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
-DRIVERS := $(filter-out hypervisor/drivers/pl011.c hypervisor/drivers/uart8250.c,\
-                       $(wildcard hypervisor/drivers/*.c)) $(UART_SRC)
-CSRCS := $(wildcard hypervisor/kernel/*.c) $(DRIVERS) \
+# Sort by basename to keep link order independent of subsystem paths.
+by_name = $(foreach f,$(sort $(notdir $(1))),$(filter %/$(f),$(1)))
+DRIVERS := $(filter-out hypervisor/drivers/serial/pl011.c hypervisor/drivers/serial/uart8250.c,\
+             $(call by_name,$(wildcard hypervisor/drivers/*.c hypervisor/drivers/*/*.c))) $(UART_SRC)
+CSRCS := $(call by_name,$(wildcard hypervisor/kernel/*.c hypervisor/kernel/*/*.c)) $(DRIVERS) \
          $(wildcard hypervisor/arch/arm64/mm/*.c)
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
 OBJS := $(addprefix $(EL2_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o)
