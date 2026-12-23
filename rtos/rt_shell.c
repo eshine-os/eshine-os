@@ -5,9 +5,10 @@
 
 /* The linker places this translation unit in the EL0 image. */
 
-#define RT_BUF_MAX 96
+#define EDIT_CAP 96
+#include "console_edit.h"
 
-static char linebuf[RT_BUF_MAX];
+static struct console_edit editor;
 
 int ux_streq(const char *a, const char *b)
 {
@@ -404,45 +405,6 @@ static void cmd_run(char *args)
     cmd_run_args(argv, argc);
 }
 
-static void read_line(const char *prompt, char *line, u32 size)
-{
-    u32 idx = 0;
-    bool overflow = false;
-
-    ux_puts(prompt);
-    for (;;) {
-        char c;
-
-        if (ux_sys3(ES_NR_read, 0, (long)&c, 1) != 1)
-            continue;
-        if (c == '\r' || c == '\n') {
-            ux_puts("\n");
-            if (overflow) {
-                ux_puts("line too long, discarded\n");
-                ux_puts(prompt);
-                idx = 0;
-                overflow = false;
-                continue;
-            }
-            line[idx] = '\0';
-            return;
-        }
-        if (overflow)
-            continue;
-        if ((c == 0x7f || c == '\b') && idx > 0) {
-            idx--;
-            ux_puts("\b \b");
-        } else if (c >= 0x20 && c < 0x7f) {
-            if (idx == size - 1) {
-                overflow = true;
-                continue;
-            }
-            line[idx++] = c;
-            ux_sys3(ES_NR_write, 1, (long)&c, 1);
-        }
-    }
-}
-
 static void ash_line(char *line)
 {
     char *argv[] = { "/bin/busybox", "sh", "-c", line, NULL };
@@ -615,6 +577,36 @@ static const struct shell_demo demos[] = {
     USER_DEMO("System", crash),
 };
 
+static const char *rt_candidate(const char *line, unsigned word, unsigned i)
+{
+    static const char *const commands[] = {
+        "help", "demo", "echo ", "run ", "bsh", "host", "exit", "yield",
+        "ps", "spawn ", "sleep ", "hb", "selftest", "utest", "health",
+        "smpstat", "fpstat", "stackcheck", "fp", "fpdual", "fpsmp", "parts",
+        "secprobe", "atrandom", "initrespawn", "calltrace", "crashinfo",
+        "kdump", "gcore ", "overflow", "pscioff", "pscireset", "ham ",
+        "hambeat ", "hamprobe", "loglevel", "logmods", "logdump", "logctrl",
+        NULL
+    };
+    static const char *const topics[] = {
+        "demo", "run", "bsh", "console", "log", "ham", "debug", NULL
+    };
+    static const char *const ham[] = { "add ", "ls", NULL };
+    static const char *const logctl[] = { "flush", "stat", "echo on", "echo off", NULL };
+
+    if (!word)
+        return commands[i];
+    if (word == 5 && ux_starts(line, "demo "))
+        return i < sizeof(demos) / sizeof(demos[0]) ? demos[i].name : NULL;
+    if (word == 5 && ux_starts(line, "help "))
+        return topics[i];
+    if (word == 4 && ux_starts(line, "ham "))
+        return ham[i];
+    if (word == 8 && ux_starts(line, "logctrl "))
+        return logctl[i];
+    return NULL;
+}
+
 static void list_demos(void)
 {
     ux_puts("demo <name>  (e.g. demo fork, demo log 2)\n");
@@ -669,6 +661,7 @@ static void shell_help(const char *topic)
                 "Shell    echo <text>  run <path> [args...]  bsh [command]  host\n"
                 "Demos    demo <name>  (type demo to list)\n"
                 "Help     help demo | run | bsh | console | log | ham | debug\n"
+                "Keys     Up/Down recall history, Tab completes commands and topics.\n"
                 "Console  Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
                 "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
     } else if (ux_streq(topic, "demo")) {
@@ -863,8 +856,17 @@ void rt_shell_task(void *arg)
     ux_svc_govern(0);
     ux_puts("Type help for commands or demo to list demos. Ctrl-] returns to host.\n");
     for (;;) {
-        read_line("rtos> ", linebuf, sizeof(linebuf));
-        shell_line(linebuf);
+        char c;
+
+        ux_puts("rtos> ");
+        for (;;) {
+            if (ux_sys3(ES_NR_read, 0, (long)&c, 1) != 1 || (u8)c >= 0x80)
+                continue;
+            if (edit_key(&editor, c, "rtos> ", ux_puts, rt_candidate))
+                break;
+        }
+        shell_line(editor.line);
+        edit_reset(&editor);
         init_poll();
     }
 }

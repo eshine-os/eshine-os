@@ -23,7 +23,10 @@
 #define SHELL_BUF_MAX 64
 #define SHELL_PROMPT "hypervisor> "
 
-static char linebuf[SHELL_BUF_MAX];
+#define EDIT_CAP SHELL_BUF_MAX
+#include "console_edit.h"
+
+static struct console_edit editor;
 
 enum command_group {
     CMD_VM, CMD_CONFIG, CMD_INSPECT, CMD_RECOVERY, CMD_LOGS, CMD_SYSTEM,
@@ -146,6 +149,18 @@ static const struct shell_command *find_command(const char *name)
     return NULL;
 }
 
+static const char *host_candidate(const char *line, unsigned word, unsigned i)
+{
+    while (word && *line == ' ') {
+        line++;
+        word--;
+    }
+    if (word && (word != 5 || strncmp(line, "help ", 5)))
+        return NULL;
+    return i < sizeof(command_help) / sizeof(command_help[0]) ?
+           command_help[i].name : NULL;
+}
+
 static void cmd_help(const char *args)
 {
     if (!*args) {
@@ -161,7 +176,7 @@ static void cmd_help(const char *args)
             console_puts(entry->name);
         }
         console_puts("\n"
-            "  Details: help <command>  (e.g. help vmconsole)\n"
+            "  Details: help <command>    Up/Down: history    Tab: complete\n"
             "  Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
             "           Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
         return;
@@ -795,9 +810,6 @@ static void dispatch(char *line)
 
 void shell_run(void)
 {
-    u32 idx = 0;
-    enum { TEXT, ESCAPE, CONTROL_SEQUENCE } input_state = TEXT;
-
     console_puts("Commands: help (list)  vmstat (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
@@ -823,10 +835,12 @@ void shell_run(void)
             if (vmkey_pending) {
                 vmkey_pending = 0;
                 if (c >= '0' && c < (char)('0' + ESHINE_MAX_VMS)) {
+                    edit_reset(&editor);
                     console_to_vm((u32)(c - '0'));
                     continue;
                 }
                 if (c == 'h') {
+                    edit_reset(&editor);
                     console_to_host();
                     console_puts(SHELL_PROMPT);
                     continue;
@@ -859,29 +873,14 @@ void shell_run(void)
                     sched_poke_cpu(1);
                 continue;
             }
-            if (c == '\r' || c == '\n') {
-                input_state = TEXT;
-                console_putc('\n');
-                linebuf[idx] = '\0';
-                dispatch(linebuf);
-                idx = 0;
+            /* Keep Tab as a separator after a complete host command. */
+            if (c == '\t' && editor.escape == ED_TEXT && find_command(editor.line))
+                c = ' ';
+            if (edit_key(&editor, c, SHELL_PROMPT, console_puts, host_candidate)) {
+                dispatch(editor.line);
+                edit_reset(&editor);
                 if (!sched_console_owner)
                     console_puts(SHELL_PROMPT);
-            } else if (c == 0x1b) {
-                input_state = ESCAPE;
-            } else if (input_state == ESCAPE) {
-                input_state = (c == '[' || c == 'O') ? CONTROL_SEQUENCE : TEXT;
-            } else if (input_state == CONTROL_SEQUENCE) {
-                if (c >= 0x40 && c <= 0x7e)
-                    input_state = TEXT;
-            } else if (c == 0x7f || c == '\b') {
-                if (idx) {
-                    idx--;
-                    console_puts("\b \b");
-                }
-            } else if (idx < SHELL_BUF_MAX - 1 && (c == '\t' || (u8)c >= ' ')) {
-                linebuf[idx++] = c;
-                console_putc(c);
             }
             continue;
         }
