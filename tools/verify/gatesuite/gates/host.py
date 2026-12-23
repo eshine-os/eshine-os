@@ -21,7 +21,7 @@ def _line(s, text: str) -> int:
     return p
 
 
-@gate("01.host.boot", "banner, shell prompt, help overview, echo, tick, and vmstat validation",
+@gate("01.host.boot", "banner, shell prompt, help/keys, line editing, Ctrl-C dump interrupt, echo, tick, and vmstat",
       fixture="host", suites=("smoke", "green"))
 def gate_host_boot(ctx):
     s = ctx.s
@@ -41,7 +41,8 @@ def gate_host_boot(ctx):
     assert len(overview) <= 10, "help overview exceeds ten lines"
     for heading in (b"VM:", b"Inspect:", b"Logs:", b"System:"):
         assert any(line.lstrip().startswith(heading) for line in overview), heading
-    for entry in (b"vms2", b"xvmacl", b"vmstat", b"vwdg", b"rebootlog", b"help <command>"):
+    for entry in (b"vms2", b"xvmacl", b"vmstat", b"vwdg", b"rebootlog",
+                  b"help <command>", b"help keys", b"Console: Ctrl-^"):
         assert entry in s.buf[start:end], entry
 
     p = ctx.mark()
@@ -53,6 +54,66 @@ def gate_host_boot(ctx):
     p = ctx.mark()
     s.send("help nonexistent\n")
     s.expect("No help for that command.", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("help keys\n")
+    s.expect("Ctrl+C", 30.0, start=p)
+    s.expect("Interruptible dumps: vmtrail, gdump, logdump.", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("help ke\t\n")
+    s.expect("Interruptible dumps: vmtrail, gdump, logdump.", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("echo bad world\x01" + "\x1b[C" * 5 + "\x1b[3~" * 4
+                 + "good \x05 drop\x17\x7f\n")
+    s.expect("\ngood world\r\n", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("junk\x15echo keep-tail\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x0b\x0c\n")
+    s.expect("\x1b[2J\x1b[H", 30.0, start=p)
+    cls_end = s.buf.index(b"\x1b[2J\x1b[H", p) + len(b"\x1b[2J\x1b[H")
+    s.expect("\nkeep\r\n", 30.0, start=cls_end)
+    s.expect("hypervisor> ", 30.0, start=cls_end)
+    assert b"tail" not in s.buf[cls_end:], s.buf[cls_end:]
+
+    for line, want in (("echo hist-a\n", "\nhist-a\r\n"),
+                       ("echo hist-b\n", "\nhist-b\r\n")):
+        p = ctx.mark()
+        s.send(line)
+        s.expect(want, 30.0, start=p)
+        s.expect("hypervisor> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send("echo nope\x03")
+    s.expect("^C", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send("\x1b[A\n")
+    s.expect("\nhist-b\r\n", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send_guest("echo draft-ok\x1b[A\x1b[B\n")
+    s.expect("\ndraft-ok\r\n", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("a" * 70 + "\n")
+    s.expect("line too long, discarded", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("logdump\n\x03")
+    s.expect("logdump: --- ring start ---", 30.0, start=p)
+    s.expect("^C", 30.0, start=p)
+    s.expect("hypervisor> ", 30.0, start=p)
+    assert b"logdump: --- ring end ---" not in s.buf[p:], s.buf[p:]
+    p = ctx.mark()
+    s.send("echo int-alive\n")
+    s.expect("\nint-alive\r\n", 30.0, start=p)
     s.expect("hypervisor> ", 30.0, start=p)
 
     serial.token_echo(s, "ESHINEOK%d" % os.getpid())

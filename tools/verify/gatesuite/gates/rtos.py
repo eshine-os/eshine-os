@@ -53,7 +53,7 @@ def gate_rtos_boot(ctx):
     s.expect("console -> host (escape)\r\nhypervisor> ", 30.0, start=p_esc)
 
 
-@gate("07.rtos.core_tasks", "selftest, ps task table + blk wait-source, spawn gate16, sleep+heartbeat",
+@gate("07.rtos.core_tasks", "selftest, ps, spawn, sleep, help/demos, line editing, and Ctrl-C sleep interrupt",
       fixture="vm0", weight=4)
 def gate_rtos_core_tasks(ctx):
     s = ctx.s
@@ -78,6 +78,80 @@ def gate_rtos_core_tasks(ctx):
     if b"rtos: alive" not in s.buf[p:end]:
         raise AssertionError("no heartbeat during shell sleep: %r"
                              % s.buf[p:end][-200:])
+
+    p = _send(ctx, "help")
+    s.expect("Help     help demo", 30.0, start=p)
+    s.expect("Keys     Up/Down", 30.0, start=p)
+    s.expect("Console  Ctrl-^", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "help keys")
+    s.expect("Ctrl+C stops sleep", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "help bogus")
+    s.expect("unknown help topic (try help)", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "demo")
+    s.expect("demo <name>", 30.0, start=p)
+    s.expect("Process", 30.0, start=p)
+    s.expect("System", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("demo unam\t\n")
+    s.expect("uname: eshine-os 27.04 aarch64 ok", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send("help ke\t\n")
+    s.expect("Ctrl+C stops sleep", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("echo bad rtos\x01" + "\x1b[C" * 5 + "\x1b[3~" * 4
+                 + "good \x05 drop\x17\x7f\n")
+    s.expect("\ngood rtos", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("junk\x15echo keep-drop\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x0b\x0c\n")
+    s.expect("\x1b[2J\x1b[H", 30.0, start=p)
+    cls_end = s.buf.index(b"\x1b[2J\x1b[H", p) + len(b"\x1b[2J\x1b[H")
+    s.expect("\nkeep", 30.0, start=cls_end)
+    s.expect("rtos> ", 30.0, start=cls_end)
+    assert b"drop" not in s.buf[cls_end:], s.buf[cls_end:]
+
+    for line, want in (("echo rthist1", "\nrthist1"),
+                       ("echo rthist2", "\nrthist2")):
+        p = _send(ctx, line)
+        s.expect(want, 30.0, start=p)
+        s.expect("rtos> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send("echo cancel\x03")
+    s.expect("^C", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send("\x1b[A\n")
+    s.expect("\nrthist2", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send_guest("echo rtdraft\x1b[A\x1b[B\n")
+    s.expect("\nrtdraft", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = ctx.mark()
+    s.send_guest("a" * 100 + "\n")
+    s.expect("line too long, discarded", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+
+    p = _send(ctx, "sleep 9")
+    s.expect("sleeping...", 30.0, start=p)
+    s.send(b"\x03")
+    s.expect("^C", 30.0, start=p)
+    s.expect("rtos> ", 30.0, start=p)
+    assert b"slept (rtos sleep)" not in s.buf[p:], s.buf[p:]
 
 
 @gate("08.rtos.yield_resume", "HVC#2 yield -> PAUSED -> vmrun resume -> HVC#4 host handback + vmstat",

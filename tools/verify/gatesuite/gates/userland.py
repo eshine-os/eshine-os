@@ -307,7 +307,7 @@ def gate_user_busybox_init(ctx):
     s.expect(" 0: ", 60.0, start=p)
 
 
-@gate("40.user.bsh", "bsh: one-shot and interactive ash, environment, history and completion",
+@gate("40.user.bsh", "bsh: one-shot, built-in hint, interactive ash, history, completion, and Ctrl-C",
       fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=400.0)
 def gate_user_bsh(ctx):
     s = ctx.s
@@ -316,6 +316,10 @@ def gate_user_bsh(ctx):
     s.expect("rtos> ", 60.0, start=p)
     p = _line(ctx, "bsh V=eshine-sub; echo $V")
     s.expect("eshine-sub", 90.0, start=p)
+    s.expect("rtos> ", 60.0, start=p)
+    p = _line(ctx, "bsh selftest")
+    s.expect("run: exited code=127", 90.0, start=p)
+    s.expect("bsh: use the RTOS prompt for built-ins such as selftest", 30.0, start=p)
     s.expect("rtos> ", 60.0, start=p)
     p = _line(ctx, "bsh")
     s.expect("ash> ", 30.0, start=p)
@@ -339,6 +343,15 @@ def gate_user_bsh(ctx):
     s.expect("bin", 90.0, start=p)
     s.expect("etc", 30.0, start=p)
     s.expect("ash> ", 30.0, start=p)
+    p = _line(ctx, "sleep 9")
+    s.expect("sleep 9", 30.0, start=p)
+    after_echo = s.buf.index(b"sleep 9", p) + len(b"sleep 9")
+    s.expect("\n", 30.0, start=after_echo)
+    s.send(b"\x03")
+    s.expect("^C", 30.0, start=p)
+    end = s.buf.index(b"^C", p) + 2
+    s.expect("ash> ", 30.0, start=end)
+    repl("echo $?", b"\n130")
     p = _line(ctx, "exit")
     s.expect("run: exited code=0", 30.0, start=p)
     s.expect("rtos> ", 30.0, start=p)

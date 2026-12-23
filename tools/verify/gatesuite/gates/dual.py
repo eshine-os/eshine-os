@@ -41,6 +41,11 @@ def gate_dual_basic(ctx):
     s.expect("vm0.v0: mdscr=0x", 60.0, start=p)
 
     _attach(ctx, 1, "\nvm1> ")
+    p = ctx.mark()
+    s.send("help\n")
+    s.expect("Commands: echo <text>", 30.0, start=p)
+    s.expect("Console: Ctrl-^", 30.0, start=p)
+    s.expect("vm1> ", 30.0, start=p)
     serial.token_echo(s, "GOKB%d" % os.getpid())
     _release_host(ctx)
 
