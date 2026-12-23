@@ -34,7 +34,7 @@ ASFLAGS := -mgeneral-regs-only -march=armv8-a
 LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
-EL2_DIR := build/$(BOARD)
+BOARD_DIR := build/$(BOARD)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
 # Sort by basename to keep link order independent of subsystem paths.
 by_name = $(foreach f,$(sort $(notdir $(1))),$(filter %/$(f),$(1)))
@@ -43,54 +43,56 @@ DRIVERS := $(filter-out hypervisor/drivers/serial/pl011.c hypervisor/drivers/ser
 CSRCS := $(call by_name,$(wildcard hypervisor/kernel/*.c hypervisor/kernel/*/*.c)) $(DRIVERS) \
          $(wildcard hypervisor/arch/arm64/mm/*.c)
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
-OBJS := $(addprefix $(EL2_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o)
+OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o)
 
 TARGET := eshine.elf
 
-GOBJS := guest/vm1/start.o guest/vm1/vec.o guest/vm1/main1.o
+GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
 
 all: $(TARGET) rtos.bin guest2.bin
 
 ifeq ($(BOARD),rk3588)
 ifneq ($(DTC),)
-all: $(EL2_DIR)/eshine-rk3588.dtb check-rk3588-vm
+all: $(BOARD_DIR)/eshine-rk3588.dtb check-rk3588-vm
 .PHONY: check-rk3588-vm
 check-rk3588-vm: tools/dtb/eshine-rk3588-vm.dts tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
-	@mkdir -p $(EL2_DIR)
-	$(DTC) -I dts -O dtb -o $(EL2_DIR)/eshine-rk3588-vm.dtb $<
-	cmp $(EL2_DIR)/eshine-rk3588-vm.dtb tools/dtb/eshine-vm.dtb
+	@mkdir -p $(BOARD_DIR)
+	$(DTC) -I dts -O dtb -o $(BOARD_DIR)/eshine-rk3588-vm.dtb $<
+	cmp $(BOARD_DIR)/eshine-rk3588-vm.dtb tools/dtb/eshine-vm.dtb
 endif
-$(EL2_DIR)/eshine-rk3588.dtb: tools/dtb/eshine-rk3588.dts
+$(BOARD_DIR)/eshine-rk3588.dtb: tools/dtb/eshine-rk3588.dts
 	@mkdir -p $(@D)
 	$(DTC) -I dts -O dtb -o $@ $<
 endif
 
 # Build separate objects because EL2 and the RTOS use different flags.
-$(EL2_DIR)/common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.h
+$(BOARD_DIR)/common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.h
 	@mkdir -p $(@D)
 	$(CC) $(EL2_CFLAGS) -c -o $@ $<
-common/elog_core_rt.o: common/eshine_log_core.c common/eshine_log.h
+$(BOARD_DIR)/common/elog_core_rt.o: common/eshine_log_core.c common/eshine_log.h
+	@mkdir -p $(@D)
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
 
 # Keep the public entry point valid even when switching back to an older ELF.
 .PHONY: FORCE
 FORCE:
-$(TARGET): $(EL2_DIR)/$(TARGET) FORCE
+$(TARGET) guest2.elf rtos.elf: %: $(BOARD_DIR)/% FORCE
 	@cmp -s $< $@ || { cp $< $@.$$$$ && mv -f $@.$$$$ $@; }
 
-$(EL2_DIR)/$(TARGET): $(OBJS) linker.ld
+$(BOARD_DIR)/$(TARGET): $(OBJS) linker.ld
 	$(CC) $(EL2_CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
 
-$(EL2_DIR)/%.o: %.c
+$(BOARD_DIR)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(EL2_CFLAGS) -c -o $@ $<
 
-$(EL2_DIR)/%.o: %.S
+$(BOARD_DIR)/%.o: %.S
 	@mkdir -p $(@D)
 	$(CC) $(ASFLAGS) $(BOARD_CFLAGS) -Ihypervisor -Iguest/include -MMD -MP -c -o $@ $<
 
-%.o: %.S
-	$(CC) $(ASFLAGS) -c -o $@ $<
+$(BOARD_DIR)/guest/%.o: guest/%.S
+	@mkdir -p $(@D)
+	$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
 
 # Recompile when the version embedded in the image changes.
 $(OBJS): VERSION Makefile
@@ -104,7 +106,7 @@ tools/dtb/eshine-%.dtb: tools/dtb/eshine-%.dts
 	    echo "WARNING: dtc missing; using committed $@ (may be stale)" >&2; \
 	    touch $@; \
 	fi
-$(EL2_DIR)/hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
+$(BOARD_DIR)/hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
 
 # Repack the RTOS image after fetching BusyBox.
 run: $(TARGET) rtos.bin guest2.bin
@@ -146,17 +148,18 @@ container-build:
 container-verify:
 	scripts/container.sh verify --suite smoke
 
-guest/vm1/main1.o: guest/vm1/main.c guest/include/hvc.h guest/include/mmio.h guest/include/miniuart.h guest/include/gic.h guest/include/timer.h guest/include/virtio.h guest/include/fdt.h guest/include/xvm.h
+$(BOARD_DIR)/guest/vm1/main1.o: guest/vm1/main.c guest/include/hvc.h guest/include/mmio.h guest/include/miniuart.h guest/include/gic.h guest/include/timer.h guest/include/virtio.h guest/include/fdt.h guest/include/xvm.h
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
 
-guest2.elf: $(GOBJS) guest/vm1/linker.ld
+$(BOARD_DIR)/guest2.elf: $(GOBJS) guest/vm1/linker.ld
 	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T guest/vm1/linker.ld -o $@ $(GOBJS)
 
 guest2.bin: guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
 RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
-RTOBJS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
+RT_INPUTS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
 	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_mm.o \
 	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
           rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
@@ -166,6 +169,7 @@ RTOBJS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o r
           rtos/kernel/rt_sig.o rtos/ipc/rt_shm.o rtos/ipc/rt_mq.o rtos/ipc/rt_pipe.o rtos/drivers/rt_blk.o \
           rtos/kernel/rt_thr.o rtos/drivers/rt_rng.o rtos/fs/rt_procfs.o rtos/diag/rt_slog.o rtos/kernel/rt_part.o rtos/diag/rt_crash.o rtos/ipc/rt_xvm.o \
           rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o
+RTOBJS := $(addprefix $(BOARD_DIR)/,$(RT_INPUTS))
 
 # Keep demo rebuilds explicit so a clean build can use the shipped binaries
 # without fetching user libraries.
@@ -182,23 +186,25 @@ RAMFS_INPUTS := $(filter-out $(RAMFS_DEMO_BINS),\
 rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS) $(RAMFS_ALLOWLIST)
 	python3 tools/gen_ramfs.py $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs rtos/ramfs.cpio
 
-rtos/arch/arm64/start.o: rtos/arch/arm64/start.S
-	$(CC) $(ASFLAGS) -c -o $@ $<
-rtos/arch/arm64/vec.o: rtos/arch/arm64/vec.S
-	$(CC) $(ASFLAGS) -c -o $@ $<
-rtos/fs/ramfs.o: rtos/fs/ramfs.S rtos/ramfs.cpio
-	$(CC) $(ASFLAGS) -c -o $@ $<
-rtos/%.o: rtos/%.c rtos/rtos.h
+$(BOARD_DIR)/rtos/fs/ramfs.o: rtos/ramfs.cpio
+$(BOARD_DIR)/rtos/%.o: rtos/%.S
+	@mkdir -p $(@D)
+	$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
+$(BOARD_DIR)/rtos/%.o: rtos/%.c rtos/rtos.h
+	@mkdir -p $(@D)
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
-rtos.elf: $(RTOBJS) rtos/linker.ld
-	$(CC) $(RT_CFLAGS) -nostdlib -Wl,--build-id=none,--no-warn-rwx-segments -T rtos/linker.ld -o $@ $(RTOBJS)
+
+# Resolve the exact EL0 object selectors relative to this board's tree.
+$(BOARD_DIR)/rtos.elf: $(RTOBJS) rtos/linker.ld
+	cd $(BOARD_DIR) && $(CC) -nostdlib -Wl,--build-id=none,--no-warn-rwx-segments \
+		-T $(abspath rtos/linker.ld) -o rtos.elf $(RT_INPUTS)
 rtos.bin: rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
+	rm -f $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
 	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
 
 ESHINE_WORK ?= $(CURDIR)/.work
