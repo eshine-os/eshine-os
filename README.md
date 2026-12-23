@@ -107,7 +107,7 @@ After the lightweight build, run `python3 tools/verify/gate_suite.py --gates 24,
 
 ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third-party certification has not started.
 
-![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v5.png)
+![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
 | Component | Role on QEMU `virt` |
 |---|---|
