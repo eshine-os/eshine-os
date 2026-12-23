@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 
-#include "include/rt_mmu_defs.h"
+#include "include/rt_exec.h"
 
 #define AS_BLK_USER      1UL
 #define AS_BLK_POOL_LO   2UL
@@ -12,8 +12,8 @@
 #define AS_BLK_XSPACE    8UL
 #define AS_POOL_BASE     (RT_RAM_BASE + 0x00400000UL)
 #define AS_POOL_PAGES    2048UL
-#define AS_MMAP_BASE     (RT_RAM_BASE + 0x00C00000UL)
-#define AS_MMAP_END      (RT_RAM_BASE + 0x00E00000UL)
+#define AS_MMAP_BASE     RT_EXEC_BASE
+#define AS_MMAP_END      RT_EXEC_END
 
 #define AS_L2_SLOTS      24UL
 
@@ -968,16 +968,14 @@ int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot)
     return 0;
 }
 
-struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code)
+struct rt_proc *rt_proc_zombie_find(struct rt_proc *parent, int pid)
 {
     u32 i;
 
     for (i = 0; i < RT_PROC_MAX; i++) {
         if (proc_state(&procs[i]) == RT_PROC_ZOMBIE &&
-            procs[i].pid == pid) {
-            *exit_code = procs[i].exit_code;
+            procs[i].parent == parent->pid && (pid == -1 || procs[i].pid == pid))
             return &procs[i];
-        }
     }
     return NULL;
 }
@@ -1007,11 +1005,13 @@ long rt_proc_child_alive(struct rt_proc *p, int pid)
 {
     u32 state;
 
-    (void)p;
+    if (pid == -1)
+        return rt_proc_child_count(p) != 0;
     if (pid <= 0 || (u32)pid > RT_PROC_MAX)
         return 0;
     state = proc_state(&procs[pid - 1]);
-    return state == RT_PROC_RUN || state == RT_PROC_EXITING;
+    return (state == RT_PROC_RUN || state == RT_PROC_EXITING) &&
+           procs[pid - 1].parent == p->pid;
 }
 
 struct rt_proc *rt_proc_lookup(int pid)
@@ -1027,12 +1027,10 @@ struct rt_proc *rt_proc_lookup(int pid)
  * Drop shared references before reclaiming private pages. The segment owns
  * its backing pages.
  */
-void rt_proc_exit(struct rt_proc *p, int code)
+static void as_drop_image(struct rt_proc *p)
 {
     u32 pi;
 
-    p->exit_code = code;
-    rt_mpart_exit_all(p);
     p->l1[AS_BLK_USER] = 0;
     p->l1[AS_BLK_MMAP] = 0;
     p->l1[AS_BLK_XSPACE] = 0;
@@ -1048,8 +1046,70 @@ void rt_proc_exit(struct rt_proc *p, int code)
                 as_pool_free_if_owned(p->l2[slot][pi]);
             p->l2[slot][pi] = 0;
         }
-        p->l2[slot] = NULL;
     }
+    if (p->l2[UBLK_XSPACE])
+        as_zero(p->l2[UBLK_XSPACE], AS_PAGE);
+    p->nvma = 0;
+}
+
+/* A single-threaded caller stages all pages before retiring its old image.
+ * Keep the PID, ASID, partition and kernel mappings across the replacement. */
+int rt_as_exec_install(struct rt_proc *p, const struct rt_exec_image *image)
+{
+    u32 old = p->mpart_pages;
+    u32 extra = image->npages > old ? image->npages - old : 0;
+    u64 *table = p->l2[UBLK_MMAP];
+
+    if (rt_mpart_charge(p, extra) < 0)
+        return -ES_ENOMEM;
+    if (!table) {
+        table = as_l2_alloc(p->pid);
+        if (!table) {
+            rt_mpart_uncharge(p, extra);
+            return -ES_ENOMEM;
+        }
+    }
+
+    /* Nothing below can fail. Walk old user pointers before breaking the
+     * translations, and flush remote TLBs before recycling any old page. */
+    rt_robust_exit_walk(p, rt_cur);
+    as_drop_image(p);
+    if (old > image->npages)
+        rt_mpart_uncharge(p, old - image->npages);
+    p->l2[UBLK_MMAP] = table;
+    p->mmap_next = AS_MMAP_BASE;
+    for (u32 i = 0; i < image->count; i++) {
+        u64 start = image->ranges[i].start, end = image->ranges[i].end;
+        u64 perms = as_page_perms(image->ranges[i].prot);
+
+        p->vma[p->nvma++] = (struct rt_vma){
+            .start = start, .end = end, .kind = RT_VMA_ANON,
+            .flags = ES_MAP_PRIVATE | ES_MAP_ANONYMOUS,
+        };
+        for (u64 va = start; va < end; va += AS_PAGE) {
+            u32 idx = rt_exec_index(va);
+
+            table[idx] = AS_PAGE_DESC(image->pages[idx]) | perms;
+        }
+        if (end > p->mmap_next)
+            p->mmap_next = end;
+    }
+    p->brk = p->mmap_next;
+    p->l1[AS_BLK_MMAP] = AS_TABLE_DESC((u64)table);
+    if (p->l2[UBLK_XSPACE])
+        p->l1[AS_BLK_XSPACE] = AS_TABLE_DESC((u64)p->l2[UBLK_XSPACE]);
+    as_tlb_flush();
+    for (u32 i = 0; i < image->count; i++)
+        if (image->ranges[i].prot & AS_PROT_EXEC)
+            as_sync_icache(image->ranges[i].start, image->ranges[i].end);
+    return 0;
+}
+
+void rt_proc_exit(struct rt_proc *p, int code)
+{
+    p->exit_code = code;
+    rt_mpart_exit_all(p);
+    as_drop_image(p);
     as_l2_free(p);
     as_free_asid(p->asid);
     p->asid = 0;

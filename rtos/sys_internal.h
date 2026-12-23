@@ -67,6 +67,7 @@ long sys_conn_detach(u64 *frame);
 long sys_connect(u64 *frame);
 long sys_demo(u64 *frame);
 long sys_dup3(u64 *frame);
+long sys_execve(u64 *frame);
 long sys_exec_setup(u64 *frame);
 long sys_exit(u64 *frame);
 long sys_fcntl(u64 *frame);

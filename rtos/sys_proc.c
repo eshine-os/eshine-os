@@ -104,22 +104,30 @@ long sys_wait4(u64 *frame)
     void *ust = (void *)FR(1);
     bool nohang = FR(2) & 1u;
 
-    if (!parent || pid <= 0)
+    if (!parent || (pid != -1 && (pid <= 0 || pid > RT_PROC_MAX)))
         return -ES_EINVAL;
     for (;;) {
         u64 d = rt_spin_lock(&proc_wait_lock);
-        int code;
-        struct rt_proc *z = rt_proc_zombie_find((int)pid, &code);
+        struct rt_proc *z = rt_proc_zombie_find(parent, (int)pid);
 
         if (z) {
-            u64 status = (u32)code;
-            u32 slot = (u32)z->pid - 1;
+            int child = z->pid;
+            u32 slot = (u32)child - 1;
+            u64 status = (u32)z->exit_code;
+            u32 bytes = sizeof(status);
+
+            /* Native fork returns a raw word. The clone/waitpid ABI uses
+             * an int even if the destination is the last word of a page. */
+            if (z->clone_child || pid == -1) {
+                status = (status & 255u) << 8;
+                bytes = sizeof(u32);
+            }
 
             if (ust) {
                 u64 generation = reap_generation[slot];
 
                 rt_spin_unlock(&proc_wait_lock, d);
-                if (sys_copy_to_user_checked(ust, &status, sizeof(status)))
+                if (sys_copy_to_user_checked(ust, &status, bytes))
                     return -ES_EFAULT;
                 d = rt_spin_lock(&proc_wait_lock);
                 if (generation != reap_generation[slot]) {
@@ -130,7 +138,7 @@ long sys_wait4(u64 *frame)
             reap_generation[slot]++;
             rt_proc_reap(z);
             rt_spin_unlock(&proc_wait_lock, d);
-            return pid;
+            return child;
         }
         if (rt_proc_child_alive(parent, (int)pid) <= 0) {
             rt_spin_unlock(&proc_wait_lock, d);
@@ -173,6 +181,7 @@ long sys_fork(u64 *frame)
         return -ES_EAGAIN;
     }
     cp->parent = pp->pid;
+    cp->clone_child = FR(8) == ES_NR_clone;
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
     {
@@ -181,11 +190,13 @@ long sys_fork(u64 *frame)
 
         for (i = 0; i < 272 / 8; i++)
             dst[i] = frame[i];
-        dst[2] = RT_FORK_MAGIC;
+        /* Only the native fork ABI uses a child sentinel. */
+        dst[2] = cp->clone_child ? 0 : RT_FORK_MAGIC;
     }
     rt_fp_fork_copy(ct, rt_cur);
     ct->usp = rt_cur->usp;
-    ct->tpidr_el0 = rt_cur->tpidr_el0;
+    /* EL0 may have installed TLS since the last scheduler save. */
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(ct->tpidr_el0));
     ct->proc = cp;
     ct->ttbr = rt_proc_ttbr(cp);
     ct->tid = (u64)cp->pid;

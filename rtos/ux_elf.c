@@ -2,21 +2,10 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
 #include "ux_internal.h"
+#include "include/rt_elf.h"
 
 /* The linker places this translation unit in the EL0 image. */
 
-struct ux_ehdr {
-    u8 e_ident[16];
-    u16 type, machine;
-    u32 version;
-    u64 entry, phoff, shoff;
-    u32 flags;
-    u16 ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
-};
-struct ux_phdr {
-    u32 type, flags;
-    u64 offset, vaddr, paddr, filesz, memsz, align;
-};
 struct ux_shdr {
     u32 name, type;
     u64 flags, addr, offset, size;
@@ -24,10 +13,7 @@ struct ux_shdr {
     u64 addralign, entsize;
 };
 
-static struct ux_phdr ux_phs[8];
-
-#define UX_STACK_HINT 0x40D00000UL
-#define UX_STACK_LEN  0x20000UL
+static struct rt_elf_phdr ux_phs[RT_ELF_PHMAX];
 
 static int ux_read_n(long fd, u8 *dst, u32 n)
 {
@@ -65,7 +51,7 @@ static void __attribute__((noinline)) ux_write_block(u64 sp, int argc,
     blk[17 + argc] = 0; blk[18 + argc] = 0;
 }
 
-static int ux_legacy_split(long fd, const struct ux_ehdr *eh,
+static int ux_legacy_split(long fd, const struct rt_elf_ehdr *eh,
                            u64 base, u64 end, u64 *split)
 {
     u64 exec_end = base;
@@ -113,11 +99,11 @@ static void ux_random_entry(const u64 *stack)
 
 void ux_exec(const char *path, int argc, char *const *argv, long probe)
 {
-    struct ux_ehdr eh;
+    struct rt_elf_ehdr eh;
     struct load_range {
         u64 base, end, split;
         long prot;
-    } ranges[8];
+    } ranges[RT_ELF_PHMAX];
     u32 loads = 0;
     bool entry_ok = false;
     u64 stk, top, sp, randp, argvp[UX_ARGC_MAX];
@@ -137,8 +123,8 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         ux_puts("run: bad elf\n");
         goto fail;
     }
-    if (eh.phnum < 1 || eh.phnum > 8 || eh.phentsize != sizeof(struct ux_phdr) ||
-        eh.phoff > 0xffffffffUL - eh.phnum * sizeof(struct ux_phdr)) {
+    if (eh.phnum < 1 || eh.phnum > RT_ELF_PHMAX || eh.phentsize != sizeof(struct rt_elf_phdr) ||
+        eh.phoff > 0xffffffffUL - eh.phnum * sizeof(struct rt_elf_phdr)) {
         ux_puts("run: bad phdrs\n");
         goto fail;
     }
@@ -153,7 +139,7 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         }
     }
     for (i = 0; i < eh.phnum; i++) {
-        struct ux_phdr *ph = &ux_phs[i];
+        struct rt_elf_phdr *ph = &ux_phs[i];
         u64 base, end, split;
         long prot = UX_PROT_READ;
 
@@ -167,7 +153,7 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
             goto fail;
         base = ph->vaddr & ~4095UL;
         end = (ph->vaddr + ph->memsz + 4095) & ~4095UL;
-        if (base < UX_STACK_HINT + UX_STACK_LEN && end > UX_STACK_HINT)
+        if (base < RT_ELF_STACK + RT_ELF_STACK_LEN && end > RT_ELF_STACK)
             goto fail;
         for (u32 j = 0; j < loads; j++)
             if (base < ranges[j].end && end > ranges[j].base)
@@ -193,7 +179,7 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
     /* No mappings are created until the entire load plan is valid. */
     u32 next = 0;
     for (i = 0; i < eh.phnum; i++) {
-        const struct ux_phdr *ph = &ux_phs[i];
+        const struct rt_elf_phdr *ph = &ux_phs[i];
 
         if (ph->type != 1 || !ph->memsz)
             continue;
@@ -234,9 +220,9 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         }
     }
     ux_sys1(ES_NR_fdclose, fd);
-    stk = (u64)ux_sys3(ES_NR_mmap, (long)UX_STACK_HINT, (long)UX_STACK_LEN,
+    stk = (u64)ux_sys3(ES_NR_mmap, (long)RT_ELF_STACK, (long)RT_ELF_STACK_LEN,
                     UX_PROT_READ | UX_PROT_WRITE);
-    if (stk != UX_STACK_HINT) {
+    if (stk != RT_ELF_STACK) {
         ux_puts("run: stack mmap miss\n");
         goto fail;
     }
@@ -244,10 +230,10 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
         u8 *pg = (u8 *)(unsigned long)stk;
         u64 k;
 
-        for (k = 0; k < UX_STACK_LEN; k += 4096)
+        for (k = 0; k < RT_ELF_STACK_LEN; k += 4096)
             pg[k] = 0;
     }
-    top = stk + UX_STACK_LEN;
+    top = stk + RT_ELF_STACK_LEN;
     {
         int a;
 

@@ -60,6 +60,7 @@ static const rt_sysfn_t table[ES_NR_MAX] = {
     [ES_NR_MPROTECT] = sys_mprotect,
     [ES_NR_wait4] = sys_wait4,
     [ES_NR_fork] = sys_fork,
+    [ES_NR_execve] = sys_execve,
     [ES_NR_exec_setup] = sys_exec_setup,
     [ES_NR_ch_create] = sys_ch_create,
     [ES_NR_ch_destroy] = sys_ch_destroy,

@@ -64,6 +64,7 @@ struct rt_proc {
     int pid;
     int parent;
     int exit_code;
+    bool clone_child; /* parent expects a 32-bit encoded wait status */
     u32 asid;
     u64 *l0, *l1;
     u64 *l2[UBLK_COUNT];

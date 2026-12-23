@@ -3,6 +3,8 @@
 #ifndef RT_ERRNO_H
 #define RT_ERRNO_H
 
+#define ES_E2BIG             7
+#define ES_ENOEXEC           8
 #define ES_ENOSYS            38
 #define ES_ERESTARTSYS       (-512)
 #define ES_EINVAL            22

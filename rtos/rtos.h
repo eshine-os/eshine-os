@@ -216,6 +216,7 @@ _Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
 #define ES_NR_rt_sigqueueinfo 138
 #define ES_NR_gettid         178
 #define ES_NR_clone          220
+#define ES_NR_execve         221
 
 #define ES_NR_dup3           24
 #define ES_NR_fcntl          25
@@ -423,6 +424,7 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
                     u64 tls, u64 ctid);
 void rt_thr_exit(void);
 void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t);
+bool rt_thr_single_leader(struct rt_proc *p);
 void rt_thr_group_kill(struct rt_proc *p);
 void rt_fp_trap_cur(void);
 struct rt_proc *rt_proc_of(rt_task_t *t);
@@ -457,7 +459,7 @@ void rt_as_page_free(u64 pa);
 int  rt_as_map_user(struct rt_proc *p, u64 va, u64 pa);
 long rt_as_attach_shm(struct rt_proc *p, u32 id, const u64 *pages, u32 count);
 int  rt_as_detach_shm(struct rt_proc *p, u32 id);
-struct rt_proc *rt_proc_zombie_find(int pid, int *exit_code);
+struct rt_proc *rt_proc_zombie_find(struct rt_proc *parent, int pid);
 void rt_proc_reap(struct rt_proc *p);
 static inline bool rt_task_is_live(const rt_task_t *t)
 {

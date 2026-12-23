@@ -445,9 +445,7 @@ static void ash_line(char *line)
     char *argv[] = { "/bin/busybox", "sh", "-c", line, NULL };
     long status = cmd_run_args(argv, 4);
 
-    if (status == 126)
-        ux_puts("bsh: for external programs use RTOS run <path>, e.g. run /bin/hello\n");
-    else if (status == 127)
+    if (status == 127 && ux_streq(line, "selftest"))
         ux_puts("bsh: use the RTOS prompt for built-ins such as selftest\n");
 }
 
@@ -460,7 +458,7 @@ static void cmd_bsh(char *args)
         return;
     }
     ux_puts("bsh: busybox ash line REPL (empty line = exit)\n"
-            "Each line starts a new shell. Use RTOS run <path> for external programs.\n");
+            "Each line starts a new shell. Try /bin/hello or echo hello.\n");
     for (;;) {
         read_line("ash> ", line, sizeof(line));
         if (!line[0])
@@ -669,7 +667,7 @@ static void shell_help(const char *topic)
     } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {
         ux_puts("run <path> [args...]  Launch a program, e.g. run /bin/hello\n"
                 "bsh [command]         Run one ash command or enter line mode.\n"
-                "Each line starts fresh. Empty line returns to RTOS for run and selftest.\n");
+                "At the ash prompt try /bin/hello. Empty line returns to RTOS.\n");
     } else if (ux_streq(topic, "console")) {
         ux_puts("Ctrl-] or host returns to the hypervisor.\n"
                 "Ctrl-^ then 0, 1 or 2 selects a running VM. Use h for host.\n"

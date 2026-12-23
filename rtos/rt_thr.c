@@ -5,6 +5,21 @@
 static unsigned long thread_publish_lock;
 static u64 thr_tid_ctr;
 
+/* Only a live member can publish another thread. Once the calling
+ * leader is alone, the address space stays private throughout exec. */
+bool rt_thr_single_leader(struct rt_proc *p)
+{
+    unsigned int idx;
+    u64 d = rt_spin_lock(&thread_publish_lock);
+    bool alone = p->state == RT_PROC_RUN && p->leader == rt_cur;
+
+    for (rt_task_t *t = rt_ps_first(&idx); alone && t; t = rt_ps_next(&idx))
+        if (t != rt_cur && rt_task_is_live(t) && t->proc == p)
+            alone = false;
+    rt_spin_unlock(&thread_publish_lock, d);
+    return alone;
+}
+
 long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
                     u64 tls, u64 ctid)
 {
