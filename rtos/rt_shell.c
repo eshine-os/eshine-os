@@ -662,6 +662,7 @@ static void shell_help(const char *topic)
                 "Demos    demo <name>  (type demo to list)\n"
                 "Help     help demo | run | bsh | console | log | ham | debug\n"
                 "Keys     Up/Down recall history, Tab completes commands and topics.\n"
+                "         Left/Right, Home/End move. Backspace/Delete remove left/right.\n"
                 "Console  Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
                 "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
     } else if (ux_streq(topic, "demo")) {

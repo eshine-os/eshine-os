@@ -8,7 +8,8 @@
 
 struct console_edit {
     char line[EDIT_CAP], draft[EDIT_CAP], history[EDIT_HISTORY][EDIT_CAP];
-    unsigned len, next, count, back;
+    unsigned len, pos, draft_pos, next, count, back;
+    char parameter;
     enum { ED_TEXT, ED_ESC, ED_CSI, ED_SKIP } escape;
     bool overflow;
 };
@@ -30,10 +31,110 @@ static unsigned edit_copy(char *dst, const char *src)
 
 static void edit_reset(struct console_edit *e)
 {
-    e->len = e->back = 0;
+    e->len = e->pos = e->back = 0;
     e->line[0] = 0;
     e->escape = ED_TEXT;
     e->overflow = false;
+}
+
+/* Positions are byte offsets. Avoid splitting UTF-8 host input. */
+static bool edit_continuation(char c)
+{
+    return ((unsigned char)c & 0xc0) == 0x80;
+}
+
+static unsigned edit_next(const struct console_edit *e, unsigned pos)
+{
+    if (pos < e->len) {
+        pos++;
+        while (pos < e->len && edit_continuation(e->line[pos]))
+            pos++;
+    }
+    return pos;
+}
+
+static unsigned edit_prev(const struct console_edit *e)
+{
+    unsigned pos = e->pos;
+
+    if (pos) {
+        pos--;
+        while (pos && edit_continuation(e->line[pos]))
+            pos--;
+    }
+    return pos;
+}
+
+static void edit_move(struct console_edit *e, unsigned pos, edit_output *out)
+{
+    if (pos == e->pos)
+        return;
+    if (pos > e->pos) {
+        char saved = e->line[pos];
+
+        e->line[pos] = 0;
+        out(e->line + e->pos);
+        e->line[pos] = saved;
+    } else {
+        /* One CSI sequence even for a long jump back to Home. */
+        char seq[16];
+        unsigned i = sizeof(seq), n = 0;
+
+        for (unsigned j = pos; j < e->pos; j++)
+            if (!edit_continuation(e->line[j]))
+                n++;
+        seq[--i] = 0;
+        seq[--i] = 'D';
+        do {
+            seq[--i] = '0' + n % 10;
+            n /= 10;
+        } while (n);
+        seq[--i] = '[';
+        seq[--i] = '\033';
+        out(seq + i);
+    }
+    e->pos = pos;
+}
+
+static void edit_tail(struct console_edit *e, unsigned target, edit_output *out)
+{
+    out(e->line + e->pos);
+    e->pos = e->len;
+    edit_move(e, target, out);
+}
+
+static void edit_insert(struct console_edit *e, const char *text, unsigned n,
+                        edit_output *out)
+{
+    if (n >= EDIT_CAP - e->len) {
+        e->overflow = true;
+        return;
+    }
+    for (unsigned i = e->len + 1; i > e->pos; i--)
+        e->line[i - 1 + n] = e->line[i - 1];
+    for (unsigned i = 0; i < n; i++)
+        e->line[e->pos + i] = text[i];
+    e->len += n;
+    edit_tail(e, e->pos + n, out);
+}
+
+static void edit_delete(struct console_edit *e, bool backward, edit_output *out)
+{
+    if (backward) {
+        if (!e->pos)
+            return;
+        edit_move(e, edit_prev(e), out);
+    }
+    if (e->pos == e->len)
+        return;
+    unsigned end = edit_next(e, e->pos);
+    unsigned dst = e->pos;
+
+    for (unsigned i = end; i <= e->len; i++)
+        e->line[dst++] = e->line[i];
+    e->len -= end - e->pos;
+    out("\033[K");
+    edit_tail(e, e->pos, out);
 }
 
 static void edit_recall(struct console_edit *e, bool older, const char *prompt,
@@ -42,8 +143,10 @@ static void edit_recall(struct console_edit *e, bool older, const char *prompt,
     if (older) {
         if (e->back == e->count)
             return;
-        if (!e->back)
+        if (!e->back) {
             edit_copy(e->draft, e->line);
+            e->draft_pos = e->pos;
+        }
         e->back++;
     } else {
         if (!e->back)
@@ -55,20 +158,23 @@ static void edit_recall(struct console_edit *e, bool older, const char *prompt,
     e->len = edit_copy(e->line, e->back ? e->history[slot] : e->draft);
     out("\r");
     out(prompt);
-    out(e->line);
     out("\033[K");
+    e->pos = 0;
+    edit_tail(e, e->back ? e->len : e->draft_pos, out);
 }
 
 static void edit_complete(struct console_edit *e, const char *prompt,
                           edit_output *out, edit_candidate *candidate)
 {
-    unsigned word = e->len;
+    unsigned word = e->pos, end = e->pos;
     const char *first = NULL;
     unsigned common = 0, matches = 0;
 
     while (word && e->line[word - 1] != ' ')
         word--;
-    unsigned typed = e->len - word;
+    while (end < e->len && e->line[end] != ' ')
+        end++;
+    unsigned typed = end - word;
     for (unsigned pass = 0; pass < 2; pass++) {
         for (unsigned i = 0; ; i++) {
             const char *name = candidate(e->line, word, i);
@@ -93,25 +199,68 @@ static void edit_complete(struct console_edit *e, const char *prompt,
                 common = n;
             }
         }
+        /* Some completions include a separator for the next argument. */
+        if (!pass && common > typed && first[common - 1] == ' ' &&
+            e->line[end] == ' ')
+            common--;
         if (pass) {
             out("\n");
             out(prompt);
-            out(e->line);
-        } else if (common > typed && word + common < EDIT_CAP) {
-            unsigned old = e->len;
+            unsigned pos = e->pos;
 
-            while (e->len < word + common) {
-                e->line[e->len] = first[e->len - word];
-                e->len++;
-            }
-            e->line[e->len] = 0;
-            out(e->line + old);
+            e->pos = 0;
+            edit_tail(e, pos, out);
+        } else if (common > typed && common - typed < EDIT_CAP - e->len) {
+            edit_move(e, end, out);
+            edit_insert(e, first + typed, common - typed, out);
             return;
         } else if (matches < 2) {
             return;
         } else {
             out("\n");
         }
+    }
+}
+
+static void edit_sequence(struct console_edit *e, char c, const char *prompt,
+                          edit_output *out)
+{
+    if (c < 0x40 || c > 0x7e) {
+        if (!e->parameter && c >= '1' && c <= '8')
+            e->parameter = c;
+        else
+            e->escape = ED_SKIP;
+        return;
+    }
+    bool skip = e->escape == ED_SKIP;
+
+    e->escape = ED_TEXT;
+    if (skip)
+        return;
+    if (e->parameter) {
+        if (c != '~')
+            return;
+        c = e->parameter;
+    }
+    switch (c) {
+    case 'A': case 'B':
+        edit_recall(e, c == 'A', prompt, out);
+        break;
+    case 'C':
+        edit_move(e, edit_next(e, e->pos), out);
+        break;
+    case 'D':
+        edit_move(e, edit_prev(e), out);
+        break;
+    case 'H': case '1': case '7':
+        edit_move(e, 0, out);
+        break;
+    case 'F': case '4': case '8':
+        edit_move(e, e->len, out);
+        break;
+    case '3':
+        edit_delete(e, false, out);
+        break;
     }
 }
 
@@ -140,26 +289,16 @@ static bool edit_key(struct console_edit *e, char c, const char *prompt,
     if (c == 0x1b) {
         e->escape = ED_ESC;
     } else if (e->escape == ED_ESC) {
+        e->parameter = 0;
         e->escape = (c == '[' || c == 'O') ? ED_CSI : ED_TEXT;
     } else if (e->escape != ED_TEXT) {
-        if (e->escape == ED_CSI && (c == 'A' || c == 'B'))
-            edit_recall(e, c == 'A', prompt, out);
-        e->escape = c >= 0x40 && c <= 0x7e ? ED_TEXT : ED_SKIP;
+        edit_sequence(e, c, prompt, out);
     } else if (c == '\t') {
         edit_complete(e, prompt, out, candidate);
     } else if (c == 0x7f || c == '\b') {
-        if (e->len) {
-            e->line[--e->len] = 0;
-            out("\b \b");
-        }
+        edit_delete(e, true, out);
     } else if ((unsigned char)c >= ' ') {
-        if (e->len == EDIT_CAP - 1) {
-            e->overflow = true;
-        } else {
-            e->line[e->len++] = c;
-            e->line[e->len] = 0;
-            out(e->line + e->len - 1);
-        }
+        edit_insert(e, &c, 1, out);
     }
     return false;
 }

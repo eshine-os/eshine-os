@@ -176,7 +176,7 @@ static void cmd_help(const char *args)
             console_puts(entry->name);
         }
         console_puts("\n"
-            "  Details: help <command>    Up/Down: history    Tab: complete\n"
+            "  help <command>  Up/Down: history  Tab: complete  Left/Right Home End Delete\n"
             "  Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
             "           Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
         return;
@@ -874,7 +874,8 @@ void shell_run(void)
                 continue;
             }
             /* Keep Tab as a separator after a complete host command. */
-            if (c == '\t' && editor.escape == ED_TEXT && find_command(editor.line))
+            if (c == '\t' && editor.escape == ED_TEXT &&
+                editor.pos == editor.len && find_command(editor.line))
                 c = ' ';
             if (edit_key(&editor, c, SHELL_PROMPT, console_puts, host_candidate)) {
                 dispatch(editor.line);
