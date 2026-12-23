@@ -10,6 +10,10 @@ VER=1.36.1
 DIR="$ESHINE_LINUX_DIR"
 SLOT=$((8 * 1024 * 1024))
 
+if [ ! -s "$REPO/tools/ramfs/bin/udpdemo" ]; then
+    echo "missing bin/udpdemo; run make udp-demo first" >&2
+    exit 1
+fi
 mkdir -p "$DIR"
 cd "$DIR"
 if [ ! -d "busybox-${VER}" ]; then
@@ -50,9 +54,7 @@ fi
 mkdir -p "$ROOT/etc"
 cp "$REPO/tools/ramfs/etc/motd" "$ROOT/etc/motd"
 cp "$REPO/tools/ramfs/bin/hello" "$ROOT/bin/hello"
-if [ -f "$REPO/tools/ramfs/bin/udpdemo" ]; then
-    cp "$REPO/tools/ramfs/bin/udpdemo" "$ROOT/bin/udpdemo"
-fi
+cp "$REPO/tools/ramfs/bin/udpdemo" "$ROOT/bin/udpdemo"
 cat > "$ROOT/init" <<'EOF_INIT'
 #!/bin/sh
 mount -t proc proc /proc
@@ -71,11 +73,6 @@ python3 "$REPO/tools/mkinitcpio.py" "$ROOT" --size "$SLOT" \
         --dev console:5:1 --dev null:1:3 --dev dev/null:1:3 \
         --dev dev/mem:1:1 > "$INITRAMFS_TMP"
 
-size=$(stat -c%s "$INITRAMFS_TMP")
-echo "== 产物: $DIR/initramfs.cpio ($size 字节;硬门 <= ${SLOT}) =="
-if [ "$size" -ne "$SLOT" ]; then
-    echo "FAIL: 定长槽契约破坏(须恰好 ${SLOT})"
-    exit 1
-fi
+python3 "$REPO/tools/image/check_initramfs.py" "$INITRAMFS_TMP" --udp
 mv -f -- "$INITRAMFS_TMP" "$DIR/initramfs.cpio"
 trap - EXIT

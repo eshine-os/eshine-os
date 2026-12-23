@@ -49,16 +49,18 @@ TARGET := eshine.elf
 
 GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
 
+GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-linux.dtb)
+
 all: $(TARGET) rtos.bin guest2.bin
 
 ifeq ($(BOARD),rk3588)
 ifneq ($(DTC),)
 all: $(BOARD_DIR)/eshine-rk3588.dtb check-rk3588-vm
 .PHONY: check-rk3588-vm
-check-rk3588-vm: tools/dtb/eshine-rk3588-vm.dts tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
+check-rk3588-vm: tools/dtb/eshine-rk3588-vm.dts $(GUEST_DTBS)
 	@mkdir -p $(BOARD_DIR)
 	$(DTC) -I dts -O dtb -o $(BOARD_DIR)/eshine-rk3588-vm.dtb $<
-	cmp $(BOARD_DIR)/eshine-rk3588-vm.dtb tools/dtb/eshine-vm.dtb
+	cmp $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-vm.dtb
 endif
 $(BOARD_DIR)/eshine-rk3588.dtb: tools/dtb/eshine-rk3588.dts
 	@mkdir -p $(@D)
@@ -98,15 +100,21 @@ $(BOARD_DIR)/guest/%.o: guest/%.S
 $(OBJS): VERSION Makefile
 
 # Dependency generation misses blobs included by the assembler.
-tools/dtb/eshine-%.dtb: tools/dtb/eshine-%.dts
-	@if command -v $(DTC) >/dev/null 2>&1; then \
-	    $(DTC) -q -I dts -O dtb -o $@ $<; \
-	else \
-	    test -f $@ || { echo "ERROR: dtc missing and $@ absent" >&2; exit 1; }; \
-	    echo "WARNING: dtc missing; using committed $@ (may be stale)" >&2; \
-	    touch $@; \
-	fi
-$(BOARD_DIR)/hypervisor/kernel/dtb.o: tools/dtb/eshine-vm.dtb tools/dtb/eshine-linux.dtb
+# Recheck the pair even when checkout timestamps are identical. Preserve
+# the output timestamp if the embedded bytes have not changed.
+ifeq ($(strip $(DTC)),)
+.PHONY: check-prebuilt-dtb
+check-prebuilt-dtb:
+	sha256sum --check tools/dtb/dtb.sha256
+$(GUEST_DTBS): check-prebuilt-dtb
+endif
+$(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE
+	@mkdir -p $(@D)
+	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+	$(if $(strip $(DTC)),$(DTC) -q -I dts -O dtb -o "$$tmp" $<,cp tools/dtb/$(@F) "$$tmp"); \
+	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
+$(BOARD_DIR)/hypervisor/kernel/dtb.o: private EL2_CFLAGS += -Wa,-I$(BOARD_DIR)
+$(BOARD_DIR)/hypervisor/kernel/dtb.o: $(GUEST_DTBS)
 
 # Repack the RTOS image after fetching BusyBox.
 run: $(TARGET) rtos.bin guest2.bin
@@ -130,7 +138,9 @@ verify-fast: $(TARGET) rtos.bin guest2.bin
 verify-heavy: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite heavy
 
-verify-all: $(TARGET) rtos.bin guest2.bin
+verify-GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-linux.dtb)
+
+all: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite all
 
 ci-smoke: $(TARGET) rtos.bin guest2.bin
@@ -176,15 +186,15 @@ RTOBJS := $(addprefix $(BOARD_DIR)/,$(RT_INPUTS))
 RAMFS_ALLOWLIST ?=
 RAMFS_DEMO_BINS := tools/ramfs/bin/jsontest tools/ramfs/bin/ztest \
                    tools/ramfs/bin/cyclictest tools/ramfs/bin/coreparse
-# Shipped demos stay in RAMFS_INPUTS so editing a source rebuilds the binary
-# and repacks the archive; a pristine checkout keeps the tracked binaries.
 RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
                       tools/ramfs/bin/initmark tools/ramfs/bin/pt \
                       tools/ramfs/bin/sockdemo
-RAMFS_INPUTS := $(filter-out $(RAMFS_DEMO_BINS),\
-                  $(shell find tools/ramfs -type f 2>/dev/null))
-rtos/ramfs.cpio: tools/gen_ramfs.py $(RAMFS_INPUTS) $(RAMFS_ALLOWLIST)
-	python3 tools/gen_ramfs.py $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs rtos/ramfs.cpio
+# Compare deterministic output to cover removals and allowlist switches.
+# Only explicitly requested demo builds may update the shipped binaries.
+rtos/ramfs.cpio: tools/image/gen_ramfs.py tools/image/cpio_newc.py $(RAMFS_ALLOWLIST) FORCE
+	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+	python3 $< $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs "$$tmp"; \
+	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 
 $(BOARD_DIR)/rtos/fs/ramfs.o: rtos/ramfs.cpio
 $(BOARD_DIR)/rtos/%.o: rtos/%.S
@@ -204,7 +214,7 @@ rtos.bin: rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
+	rm -f $(GUEST_DTBS) $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
 	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
 
 ESHINE_WORK ?= $(CURDIR)/.work
@@ -229,7 +239,8 @@ vpath ramfs-%.c userland/demos userland/benchmarks
 
 .PHONY: demos
 demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
-	@rm -f rtos/ramfs.cpio    # force repack with the freshly built demos
+$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): FORCE
+rtos/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
 
 tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
@@ -245,7 +256,7 @@ $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: ramfs-%.c
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
 
-tools/ramfs/bin/udpdemo: userland/demos/ramfs-udpdemo.c userland/linker.lds
+tools/ramfs/bin/udpdemo: userland/demos/ramfs-udpdemo.c userland/linker.lds $(MUSLDIR)/inst/lib/musl-gcc.specs $(MUSLDIR)/inst/lib/libc.a Makefile
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
 	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -Wall -Wextra -o $@ $< -lc
 

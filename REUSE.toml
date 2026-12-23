@@ -16,7 +16,7 @@ SPDX-FileCopyrightText = "2026 Julian Chu"
 SPDX-License-Identifier = "BSD-2-Clause"
 
 [[annotations]]
-path = ["tools/dtb/eshine-vm.dtb", "tools/dtb/eshine-linux.dtb"]
+path = ["tools/dtb/dtb.sha256", "tools/dtb/eshine-vm.dtb", "tools/dtb/eshine-linux.dtb"]
 SPDX-FileCopyrightText = "2026 Julian Chu"
 SPDX-License-Identifier = "GPL-2.0-only"
 

@@ -9,6 +9,8 @@ from collections.abc import Mapping
 import dataclasses
 import os
 import shutil
+import subprocess
+import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
@@ -105,15 +107,21 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
         for p in (env.elf, env.rtos_bin, env.guest2):
             if not os.path.exists(p):
                 out.append("missing %s (run make)" % p)
-    if tag == "linux":
+    if tag in ("linux", "linux-udp"):
         if not os.path.exists(env.linux_img):
             out.append("missing Linux Image %s (scripts/build-linux.sh)"
                        % env.linux_img)
         if not os.path.exists(env.initramfs):
             out.append("missing initramfs %s (scripts/build-initramfs.sh)"
                        % env.initramfs)
-        elif os.path.getsize(env.initramfs) != 8 * 1024 * 1024:
-            out.append("initramfs must be exactly 8MiB (fixed-slot contract)")
+        else:
+            cmd = [sys.executable, os.path.join(REPO, "tools/image/check_initramfs.py"),
+                   env.initramfs]
+            if tag == "linux-udp":
+                cmd.append("--udp")
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode:
+                out.append(result.stderr.strip() or "invalid initramfs")
     if tag == "busybox":
         if not os.path.exists(env.busybox):
             out.append("missing musl busybox %s (tools/build-busybox.sh)"

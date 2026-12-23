@@ -3,6 +3,8 @@
 # Build artifacts
 *.o
 *.elf
+/build/*/eshine-vm.dtb
+/build/*/eshine-linux.dtb
 /build/rk3588/eshine-rk3588.dtb
 /build/rk3588/eshine-rk3588-vm.dtb
 *.bin

@@ -215,9 +215,16 @@ check() {
         fi
     done
     if [ -f "$ESHINE_INITRAMFS" ]; then
-        size=$(stat -c%s "$ESHINE_INITRAMFS")
-        [ "$size" = 8388608 ] || {
-            echo "MISSING/BAD: initramfs must be 8 MiB, got $size" >&2; rc=1; }
+        python3 "$REPO/tools/image/check_initramfs.py" "$ESHINE_INITRAMFS" \
+            --udp --fresh || rc=1
+        for f in "$REPO/scripts/build/build-initramfs.sh" "$REPO/tools/image/mkinitcpio.py" \
+                 "$REPO/tools/image/cpio_newc.py" "$REPO/userland/demos/ramfs-udpdemo.c" \
+                 "$REPO/userland/linker.lds"; do
+            if [ "$f" -nt "$ESHINE_INITRAMFS" ]; then
+                echo "STALE: initramfs predates $f" >&2
+                rc=1
+            fi
+        done
     fi
     if [ "$WITH_YOCTO" = 1 ] && [ ! -d "$ESHINE_POKY_DIR/bitbake" ]; then
         echo "MISSING: $ESHINE_POKY_DIR/bitbake (yocto)" >&2; rc=1

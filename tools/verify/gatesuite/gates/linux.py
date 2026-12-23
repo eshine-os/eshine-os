@@ -222,7 +222,7 @@ def gate_vm2_multi_world(ctx):
 
 
 @gate("54.net.vm0_vm2_udp", "vmnet private link, VM2 eth0/MAC probe, VM0<->VM2 AF_INET UDP twice across close",
-      fixture="host", artifacts=("elf", "linux"), isolated=True,
+      fixture="host", artifacts=("elf", "linux-udp"), isolated=True,
       weight=21, timeout_s=240.0)
 def gate_net_vm0_vm2_udp(ctx):
     s = ctx.s
