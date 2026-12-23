@@ -3,51 +3,60 @@
 
 # eshine-os
 
-**[Quick start](#quick-start) · [Same ELF](#qemu-demos) · [Stage-2 isolation](#revoke-vm1-access-and-observe-the-fault) · [Architecture](#system-architecture) · [中文快速体验](https://www.eshine-os.org/zh/#quickstart) · [Community](#contributing-and-licensing)**
+eshine-os runs its own SMP RTOS alongside Linux 6.6 on QEMU `virt`. Its ARM64 Type-1 hypervisor uses Stage-2 page tables at EL2 to isolate guest memory.
+
+[Quick start](#quick-start) · [Stage-2](#stage-2-fault-isolation) · [Design](#system-architecture) · [中文](https://www.eshine-os.org/zh/)
 
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 [![Green suite and commit](https://www.eshine-os.org/ci/badge)](https://www.eshine-os.org/#verification)
 
-eshine-os is an ARM64 Type-1 hypervisor and a 2-vCPU SMP RTOS. On QEMU `virt`, the RTOS runs alongside upstream Linux 6.6. EL2 isolates guest memory with Stage-2 page tables.
-
-> 底层之光，守护生命 · The light beneath, guarding life.
-
 <a id="qemu-demos"></a>
+
 ## One ELF on RTOS and Linux
 
-VM0 and VM2 run the [same static musl executable](tools/ramfs/bin/hello). Both greetings start with `musl: hello from /bin/hello`. See the [RTOS](tools/verify/gatesuite/gates/userland.py) and [Linux](tools/verify/gatesuite/gates/linux.py) checks. [Replay the serial log excerpts](https://www.eshine-os.org/#demos) from QEMU 10.2.1.
+VM0 and VM2 run the [same static musl binary](tools/ramfs/bin/hello). Both print `musl: hello from /bin/hello`.
 
-![VM0 and VM2 run the same /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v5.gif)
+[![VM0 and VM2 run /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v5.gif)](https://www.eshine-os.org/#demos)
+
+[Watch demo](https://www.eshine-os.org/#demos) · [RTOS test](tools/verify/gatesuite/gates/userland.py) · [Linux test](tools/verify/gatesuite/gates/linux.py)
 
 ## Quick start
 
 ### 1. Boot without downloading Linux
 
-Use [master](https://github.com/eshine-os/eshine-os/tree/master) · [27.04-dev](VERSION). Clone once. Choose Docker or native Linux, then run the first command in that column.
+Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) ([27.04-dev](VERSION)).
+
+`git clone https://github.com/eshine-os/eshine-os.git`
+
+Run Docker in an interactive terminal.
 
 ```bash
-git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
+cd eshine-os
+scripts/container.sh build
+scripts/container.sh run-lite
 ```
 
-- **Docker** — Run `scripts/container.sh build` once in an interactive terminal. For Podman, export `ESHINE_CONTAINER_ENGINE=podman` first.
-- **Native Linux** — Install Git, Make, Python 3, AArch64 GCC and binutils, `dtc` and `qemu-system-aarch64`. CI uses QEMU 10.2.1. Smoke tests also pass on 8.2.2. See the [build image](docker/Dockerfile.build) for Ubuntu packages.
+On a fresh checkout, `Linux Image absent` and `initramfs absent` are expected. Only VM2 needs those files.
 
-| Task | Docker | Native Linux |
-|---|---|---|
-| Boot to `hypervisor>` | `scripts/container.sh run-lite` | `make run-lite` |
-| Smoke tests | `scripts/container.sh make verify-fast` | `make verify-fast` |
-| Boot with Linux (optional) | `scripts/container.sh run` | `make run` |
+<details>
+<summary>Podman or native Linux</summary>
+
+For Podman, export `ESHINE_CONTAINER_ENGINE=podman` before running the container commands.
+
+For native Linux, install Git, Make, Python 3, AArch64 GCC and binutils, `dtc` and `qemu-system-aarch64`. See the [Ubuntu packages](docker/Dockerfile.build). CI uses QEMU 10.2.1.
+
+After cloning, run `cd eshine-os` and `make run-lite`.
+
+</details>
 
 ### 2. Run the RTOS example
 
-| Prompt | Command | What to look for |
-|---|---|---|
-| `hypervisor>` | `vmcreate 0` | `vm0: CREATED` |
-| `hypervisor>` | `vmrun 0` | Wait for `init: inittab processed` |
-| `hypervisor>` | `vmconsole 0` | `rtos>` |
-| `rtos>` | `run /bin/hello` | `run: exited code=0` |
+1. At `hypervisor>`, enter `vmcreate 0`, then `vmrun 0`.
+2. Wait for `init: inittab processed`. Enter `vmconsole 0`. Press Enter if the prompt is hidden.
+3. At `rtos>`, enter `run /bin/hello`. Boot also prints the greeting. Look for `run: exited code=0` after your command.
+4. Press **Ctrl+]** to return to EL2. Run `vmstat` and check for `[0] VM_RUNNING`.
 
-Boot also prints the greeting. Check the exit code after your command. Press **Ctrl+]** to return to EL2 and run `vmstat`. Look for `[0] VM_RUNNING`.
+Leave VM0 running for the [Stage-2 test](#stage-2-fault-isolation), or exit QEMU with **Ctrl+A**, then **x**.
 
 <details><summary>Console shortcuts and interactive shell</summary>
 
@@ -58,17 +67,13 @@ Boot also prints the greeting. Check the exit code after your command. Press **C
 
 </details>
 
-For the [isolation test](#revoke-vm1-access-and-observe-the-fault), leave VM0 running. To exit QEMU, press **Ctrl+A**, then **x**.
-
 ### 3. Check your setup
 
-Run the smoke tests from step 1 in the repository root. Expect **4/4 passing** for the host, EL2 MMU and VM0 boot. No Linux guest image is required.
+In a host terminal at the repository root, run `scripts/container.sh make verify-fast` or `make verify-fast` on native Linux. Expect **4/4 passing**.
 
 <details><summary>Troubleshooting boot and smoke tests</summary>
 
 - If <code>run-lite</code> or <code>scripts/container.sh</code> is missing, check your branch. These examples use master. The first release, v26.10, predates both.
-- <code>Linux Image absent</code> and <code>initramfs absent</code> are expected on a fresh lightweight boot. Only VM2 needs these files.
-- If boot output covers a prompt, press Enter. Wait for <code>init: inittab processed</code> before switching to VM0.
 - If Ubuntu QEMU cannot find <code>efi-virtio.rom</code>, install <code>ipxe-qemu</code>.
 - If a long checkout path causes <code>AF_UNIX path too long</code>, run <code>ESHINE_RUN_DIR=.work/run make verify-fast</code> from the repository root on native Linux.
 
@@ -76,23 +81,18 @@ Run the smoke tests from step 1 in the repository root. Expect **4/4 passing** f
 
 ### 4. Optional — run the same binary on Linux
 
-Start a new session with **Boot with Linux** from step 1. The first run downloads sources and builds Linux 6.6, musl, BusyBox and the initramfs. Later runs reuse `.work/`.
+Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build-initramfs.sh) copies VM0's `/bin/hello` into VM2.
 
-Repeat step 2 through **Ctrl+]** and leave VM0 running. The [initramfs builder](scripts/build-initramfs.sh) copies the RTOS filesystem's [hello binary](tools/ramfs/bin/hello) into Linux.
-
-| Prompt | Command | What to look for |
-|---|---|---|
-| `hypervisor>` | `vmcreate 2` | `vm2: CREATED` |
-| `hypervisor>` | `vmrun 2` | Wait for `Run /init as init process` |
-| `hypervisor>` | `vmconsole 2` | `~ #` |
-| `~ #` | `/bin/hello` | `musl: hello from /bin/hello` |
-
-Press **Ctrl+]**, then run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNING`. Exit with **Ctrl+A**, then **x**.
+1. Repeat step 2 and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
+2. Wait for `Run /init as init process`. Enter `vmconsole 2` and press Enter to reveal `~ #`.
+3. Run `/bin/hello` and compare the greeting with VM0's.
+4. Press **Ctrl+]** and run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNING`.
 
 <a id="revoke-vm1-access-and-observe-the-fault"></a>
+
 ## Stage-2 fault isolation
 
-![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v4.gif)
+[![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v4.gif)](https://www.eshine-os.org/#panel-security)
 
 1. Leave VM0 running after step 2. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
 2. Enter `vmconsole 1`. Press Enter if the prompt is hidden. At `vm1>`, run `xvm` and wait for `xvm: acked`. Enter `host` to return to EL2.
@@ -101,7 +101,14 @@ Press **Ctrl+]**, then run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNIN
 
 [Gate 24](tools/verify/gatesuite/gates/dual.py) checks the fault address and syndrome. [Gate 60](tools/verify/gatesuite/gates/fault_recover.py) separately checks that both guests run after EL2 recreates VM1 on watchdog timeout.
 
-After the lightweight build, run `python3 tools/verify/gate_suite.py --gates 24,60 --strict-artifacts` from the repository root. Expect **2/2 passing**.
+After the lightweight build, run both checks from the repository root. Expect **2/2 passing**.
+
+```bash
+python3 \
+  tools/verify/gate_suite.py \
+  --gates 24,60 \
+  --strict-artifacts
+```
 
 ## System architecture
 
@@ -109,41 +116,40 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
-| Component | Role on QEMU `virt` |
-|---|---|
-| EL2 hypervisor | Enforces per-VM CPU budgets and Stage-2 mappings on four cores. Virtualizes GICv3 interrupts and per-vCPU timers. |
-| VM0 · RTOS | Runs on two vCPUs with Stage-1 process isolation, high-resolution timers, priority inheritance for futexes and queued real-time signals. |
-| VM1 · Test guest | Exercises fault isolation in the slot reserved for a future cockpit guest. |
-| VM2 · Linux | Runs upstream Linux 6.6 with a BusyBox initramfs. Supports a persistent virtio-blk partition and separate virtio-net interfaces for private UDP traffic with VM0 and external traffic. |
+VM0 runs on two vCPUs. It can save thread state in an [ELF core dump](rtos/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 
-VM0 records thread state in an [ELF core dump](rtos/rt_crash.c) and can retain a panic summary across restarts.
+The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board boot and latency measurements remain open.
 
 ## Verification
 
-See [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) for results by commit. The [gate suite](tools/verify/) separates the 69 regular checks from two heavy release checks. Use `python3 tools/verify/gate_suite.py --list` to inspect the current list.
+[GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports results by commit. Run `python3 tools/verify/gate_suite.py --list` to inspect the [69 regular checks and two heavy release checks](tools/verify/).
 
 - [Gate 19](tools/verify/gatesuite/gates/rtos.py) tests `W^X` in the RTOS. EL0 cannot write executable pages or execute writable pages. EL2 also enforces `W^X`.
 - [Gate 63](tools/verify/gatesuite/gates/ham_policy.py) checks that VM0 restarts a failing service once and stops after the second failure.
 - [Gate 64](tools/verify/gatesuite/gates/vm2_io.py) checks that VM2 reads back disk data after a cold boot.
 - Gate 65 checks for private network traffic during an external gateway ping. On 2026-12-19, Linux on QEMU 8.2.2 reported a paging fault during SMP startup before the ping ran.
 
-**Hardware.** The [RK3588 bring-up guide](docs/rk3588.md) covers the board build, boot bundle and loader requirements. On-board boot and latency measurements remain open.
-
 ## 5-minute code reading map
 
-| Follow the execution path | Start here |
-|---|---|
-| Boot EL2 and set page permissions | [start.S](hypervisor/arch/arm64/start.S) → [el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c) |
-| Trace a revoked mapping to a guest fault | [vm.c](hypervisor/kernel/vm.c) → [stage2.c](hypervisor/arch/arm64/mm/stage2.c) → [exceptions.c](hypervisor/kernel/exceptions.c) |
-| Follow a virtual interrupt | [vgic.c](hypervisor/drivers/vgic.c) |
-| Start VM0, schedule tasks and isolate processes | [rt_main.c](rtos/rt_main.c) → [rt_sched.c](rtos/rt_sched.c) → [rt_as.c](rtos/rt_as.c) |
+- **Boot EL2 and set page permissions**
+  <br>[start.S](hypervisor/arch/arm64/start.S) → [el2_mmu.c](hypervisor/arch/arm64/mm/el2_mmu.c)
+- **Trace a revoked mapping to a guest fault**
+  <br>[vm.c](hypervisor/kernel/vm.c) → [stage2.c](hypervisor/arch/arm64/mm/stage2.c) → [exceptions.c](hypervisor/kernel/exceptions.c)
+- **Follow a virtual interrupt**
+  <br>[vgic.c](hypervisor/drivers/vgic.c)
+- **Start VM0, schedule tasks and isolate processes**
+  <br>[rt_main.c](rtos/rt_main.c) → [rt_sched.c](rtos/rt_sched.c) → [rt_as.c](rtos/rt_as.c)
 
 [Walk through the code](docs/code-walkthrough.md) from the first EL2 instruction to `run /bin/hello`.
 
 ## Contributing and licensing
 
-Julian Chu started eshine-os. The project uses cross-model code review and replayable QEMU tests. Join [Discussion #8](https://github.com/eshine-os/eshine-os/discussions/8), find a [first issue](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [report a bug](https://github.com/eshine-os/eshine-os/issues) in English or Chinese. Before opening a pull request, run `make verify-fast` and [sign off your commits](CONTRIBUTING.md).
+[Discussion #8](https://github.com/eshine-os/eshine-os/discussions/8) · [First issues](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Issues](https://github.com/eshine-os/eshine-os/issues)
+
+English and Chinese are welcome. Before opening a pull request, run `make verify-fast` and [sign off your commits](CONTRIBUTING.md).
 
 The hypervisor and RTOS use `GPL-2.0-only`. The shared ABI (`common/` and `guest/*.h`) uses `GPL-2.0-only OR BSD-2-Clause`. Project tools, scripts and examples use `BSD-2-Clause`. See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and the [third-party ledger](3rd/LEDGER.md).
 
 [Mainline version](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [Gitee](https://gitee.com/eshine-os/eshine-os). Original project code in `v26.10` and `26.11-*` retains its Apache-2.0 license.
+
+底层之光，守护生命 · The light beneath, guarding life.
