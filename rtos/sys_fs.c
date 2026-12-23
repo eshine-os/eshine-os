@@ -377,8 +377,23 @@ out:
 
 long sys_ioctl(u64 *frame)
 {
-    (void)frame;
-    return -25;
+    /* TCGETS: the console already delivers raw, unbuffered input.
+     * Report its fixed mode only for console descriptors (arm64 UAPI). */
+    struct {
+        u32 iflag, oflag, cflag, lflag;
+        u8 line, cc[19];
+    } term = { .cc = { [0] = 3, [2] = 127, [4] = 4, [6] = 1 } };
+    struct rt_open_file *file;
+    bool console;
+
+    if (FR(1) != 0x5401)
+        return -25;
+    file = rt_fd_get_stdio(rt_cur->proc, (int)FR(0), &console);
+    if (file)
+        rt_fd_put(file);
+    if (!console)
+        return -25;
+    return rt_copy_to_user((void *)FR(2), &term, sizeof(term)) ? -ES_EFAULT : 0;
 }
 
 long sys_lseek(u64 *frame)
@@ -429,12 +444,13 @@ struct es_stat {
     u64 dev, ino;
     u32 mode, nlink;
     u64 reserved[3];
-    u64 size, blksize, pad, blocks;
-    u64 tail[8];
+    u64 size;
+    u32 blksize, pad;
+    u64 blocks, tail[7];
 };
 
-_Static_assert(sizeof(struct es_stat) == 144, "stat size");
-_Static_assert(__builtin_offsetof(struct es_stat, blocks) == 72, "stat blocks");
+_Static_assert(sizeof(struct es_stat) == 128, "stat size");
+_Static_assert(__builtin_offsetof(struct es_stat, blocks) == 64, "stat blocks");
 
 long sys_newfstatat(u64 *frame)
 {

@@ -307,7 +307,7 @@ def gate_user_busybox_init(ctx):
     s.expect(" 0: ", 60.0, start=p)
 
 
-@gate("40.user.bsh", "bsh: busybox ash subshell + line REPL (musl fork contract + tpidr inheritance)",
+@gate("40.user.bsh", "bsh: one-shot and interactive ash, environment, history and completion",
       fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=400.0)
 def gate_user_bsh(ctx):
     s = ctx.s
@@ -318,25 +318,34 @@ def gate_user_bsh(ctx):
     s.expect("eshine-sub", 90.0, start=p)
     s.expect("rtos> ", 60.0, start=p)
     p = _line(ctx, "bsh")
-    s.expect("line REPL (empty line = exit)", 30.0, start=p)
+    s.expect("ash> ", 30.0, start=p)
 
-    def repl(line: str, needle: bytes, timeout_s: float = 90.0):
-        pr = ctx.mark()
-        s.send(line + "\n")
-        s.expect(needle, timeout_s, start=pr)
-        s.expect("ash> ", 30.0, start=pr)
+    def repl(line: str, needle: bytes):
+        pr = _line(ctx, line)
+        s.expect(needle, 90.0, start=pr)
+        # Line editing redraws the prompt before the command runs.
+        end = s.buf.index(needle, pr) + len(needle)
+        s.expect("ash> ", 30.0, start=end)
 
+    repl("export W=repl-world", b"\n")
+    repl("", b"\n")
+    repl("echo $W", b"\nrepl-world")
     repl("echo repl66-ok", b"\nrepl66-ok")
-    repl("W=repl-world; echo $W", b"\nrepl-world")
-    p = ctx.mark()
-    s.send("ls /\n")
+    repl("\x1b[A\x1b[A\x1b[B", b"\nrepl66-ok")
+    repl("ec\t tab-ok", b"\ntab-ok")
+    repl("echo /bi\t", b"\n/bin/")
+    repl("/bin/hel\t", b"musl: hello from /bin/hello")
+    p = _line(ctx, "ls /")
     s.expect("bin", 90.0, start=p)
     s.expect("etc", 30.0, start=p)
     s.expect("ash> ", 30.0, start=p)
-    p = ctx.mark()
-    s.send("\n")
-    s.expect("bsh: exit REPL", 30.0, start=p)
+    p = _line(ctx, "exit")
+    s.expect("run: exited code=0", 30.0, start=p)
     s.expect("rtos> ", 30.0, start=p)
+    p = _line(ctx, "bsh")
+    s.expect("ash> ", 30.0, start=p)
+    p = ctx.mark()
+    s.send(b"\x04")
     s.expect("rtos> ", 30.0, start=p)
 
 

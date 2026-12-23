@@ -126,12 +126,22 @@ static int rf_under(const char *b, const char *pre, u32 dl)
     return b[dl] == '/' || b[dl] == '\0';
 }
 
-static int rf_prefix_any(const char *pre, u32 dl)
+/* opendir may include a trailing slash. Match only actual descendants
+ * so that a regular file followed by '/' cannot become a directory. */
+static int rf_directory(char *pre)
 {
-    u32 i;
+    u32 i, dl = 0;
+
+    while (dl < RT_FD_DATA && pre[dl])
+        dl++;
+    if (!dl || dl == RT_FD_DATA)
+        return 0;
+    while (dl > 1 && pre[dl - 1] == '/')
+        pre[--dl] = '\0';
 
     for (i = 0; i < rf_nnode; i++)
-        if (rf_nodes[i].path[0] && rf_under(rf_nodes[i].path, pre, dl))
+        if (rf_under(rf_nodes[i].path, pre, dl) &&
+            (dl == 1 || rf_nodes[i].path[dl] == '/'))
             return 1;
     return 0;
 }
@@ -208,11 +218,9 @@ void rt_srv_ramfs(void *arg)
                 break;
             }
             {
-                u32 dl = 0, k2;
+                u32 k2;
 
-                while (req.data[dl] && dl < RT_FD_DATA)
-                    dl++;
-                if (dl && rf_prefix_any(req.data, dl)) {
+                if (rf_directory(req.data)) {
                     for (k2 = 0; k2 < RF_DIR_MAX; k2++)
                         if (!rf_dirs[k2].used) {
                             u32 m;
@@ -515,11 +523,7 @@ void rt_srv_ramfs(void *arg)
                 break;
             }
             {
-                u32 dl = 0;
-
-                while (req.data[dl] && dl < RT_FD_DATA)
-                    dl++;
-                if (dl && rf_prefix_any(req.data, dl))
+                if (rf_directory(req.data))
                     r = (long)0x41EDu << 32;
                 else
                     r = -2;

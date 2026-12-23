@@ -43,7 +43,7 @@ make ARCH=arm64 CROSS_COMPILE="$CROSS" allnoconfig >/dev/null
 APPLETS="STATIC ECHO CAT LS DATE UNAME MD5SUM SLEEP TRUE FALSE PWD \
  WC HEAD TAIL TOUCH MKDIR RM CP MV LN STAT HEXDUMP DU DF \
  READLINK BASENAME DIRNAME ID WHOAMI TEST CLEAR SYNC \
- ASH FEATURE_EDITING FEATURE_EDITING_FANCY_PROMPT FEATURE_SH_STANDALONE \
+ ASH FEATURE_EDITING FEATURE_TAB_COMPLETION FEATURE_EDITING_FANCY_PROMPT FEATURE_SH_STANDALONE \
  MOUNT UMOUNT \
  IFCONFIG PING FEATURE_FANCY_PING"
 # Enable fancy ping for the -c and -W options.
@@ -51,6 +51,8 @@ sed -i "s/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/" .config
 for a in $APPLETS; do
     sed -i "s/^# CONFIG_$a is not set/CONFIG_$a=y/" .config
 done
+# Keep history in memory for the lifetime of one interactive shell.
+sed -i "s/^CONFIG_FEATURE_EDITING_HISTORY=.*/CONFIG_FEATURE_EDITING_HISTORY=32/" .config
 # Use NOEXEC so ash can dispatch applets without execve. Edit the source
 # annotations because BusyBox regenerates applets.h.
 flip_src() {

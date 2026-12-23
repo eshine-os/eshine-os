@@ -208,13 +208,10 @@ static void init_drain(void)
     }
 }
 
-static long cmd_run_args(char *const *argv, int argc)
+static long wait_program(long pid)
 {
     long st = 0;
-    long pid, waited;
-
-    init_drain();
-    pid = ux_spawn_exec(argv[0], argc, argv);
+    long waited;
 
     if (pid < 0) {
         ux_puts("run: fork failed err=");
@@ -233,6 +230,12 @@ static long cmd_run_args(char *const *argv, int argc)
     ux_put_dec((u64)st);
     ux_puts("\n");
     return st;
+}
+
+static long cmd_run_args(char *const *argv, int argc)
+{
+    init_drain();
+    return wait_program(ux_spawn_exec(argv[0], argc, argv));
 }
 
 static void init_run(char *proc, int wait, int track)
@@ -451,21 +454,27 @@ static void ash_line(char *line)
 
 static void cmd_bsh(char *args)
 {
-    char line[RT_BUF_MAX];
+    char *argv[] = { "/bin/busybox", "sh", "-i", NULL };
+    char *envp[] = { "PS1=ash> ", "PATH=/bin", "HOME=/", NULL };
+    long pid;
 
     if (args && args[0]) {
         ash_line(args);
         return;
     }
-    ux_puts("bsh: busybox ash line REPL (empty line = exit)\n"
-            "Each line starts a new shell. Try /bin/hello or echo hello.\n");
-    for (;;) {
-        read_line("ash> ", line, sizeof(line));
-        if (!line[0])
-            break;
-        ash_line(line);
+    init_drain();
+    ux_puts("bsh: Up/Down history, Tab completion, exit or Ctrl-D to return\n");
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        long err = ux_sys3(ES_NR_execve, (long)argv[0], (long)argv, (long)envp);
+
+        ux_puts("bsh: exec failed err=");
+        ux_put_dec((u64)-err);
+        ux_puts("\n");
+        ux_sys1(ES_NR_exit, 126);
+        return;
     }
-    ux_puts("bsh: exit REPL\n");
+    wait_program(pid);
 }
 
 void ux_fd_dump(const char *path, const char *tag)
@@ -666,8 +675,8 @@ static void shell_help(const char *topic)
         list_demos();
     } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {
         ux_puts("run <path> [args...]  Launch a program, e.g. run /bin/hello\n"
-                "bsh [command]         Run one ash command or enter line mode.\n"
-                "At the ash prompt try /bin/hello. Empty line returns to RTOS.\n");
+                "bsh [command]         Run one command or start interactive ash.\n"
+                "Up/Down recall commands, Tab completes names. exit or Ctrl-D returns to RTOS.\n");
     } else if (ux_streq(topic, "console")) {
         ux_puts("Ctrl-] or host returns to the hypervisor.\n"
                 "Ctrl-^ then 0, 1 or 2 selects a running VM. Use h for host.\n"
