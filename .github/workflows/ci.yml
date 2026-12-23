@@ -47,14 +47,7 @@ jobs:
       - name: host independence
         run: scripts/check-host-independence.sh
       - name: shell & python syntax
-        run: |
-          bash -n scripts/*.sh tools/*.sh
-          python3 -m py_compile \
-            tools/verify/*.py \
-            tools/verify/gatesuite/*.py \
-            tools/verify/gatesuite/gates/*.py \
-            tools/verify/tests/*.py \
-            tools/*.py scripts/*.py
+        run: bash scripts/checks/syntax.sh
       - name: gate registry & ledger tests
         run: python3 -m unittest discover -s tools/verify/tests -v
       - name: REUSE license compliance
@@ -80,7 +73,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
           restore-keys: eshine-work-${{ runner.os }}-
       - name: build toolchain image
         if: steps.work-cache.outputs.cache-hit != 'true'
@@ -103,7 +96,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
 
   green:
     needs: artifacts
@@ -121,7 +114,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
           restore-keys: eshine-work-${{ runner.os }}-
       - name: build toolchain image
         run: docker build -t eshine-build:ci -f docker/Dockerfile.build .
