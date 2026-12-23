@@ -16,7 +16,7 @@ eshine-os is an open-source ARM64 Type-1 hypervisor with its own 2-vCPU SMP RTOS
 
 [One ELF, two operating systems](https://www.eshine-os.org/#panel-boot) · [Fault isolation](#revoke-vm1-access-and-observe-the-fault)
 
-![VM0 and VM2 run the same /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v4.gif)
+![VM0 and VM2 run the same /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v5.gif)
 
 Both demos show selected lines from QEMU 10.2.1 serial logs. Enter `run /bin/hello` in the RTOS and `/bin/hello` in Linux. Both print `musl: hello from /bin/hello`. The [RTOS](tools/verify/gatesuite/gates/userland.py) and [Linux](tools/verify/gatesuite/gates/linux.py) checks exercise both paths.
 
@@ -101,7 +101,7 @@ Press **Ctrl+]**, then run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNIN
 
 ## Revoke VM1 access and observe the fault
 
-![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v3.gif)
+![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v4.gif)
 
 After VM1 acknowledges the first `xvm` exchange, enter `host` to return to EL2 and run `xvmacl 1 off`. Run `vmconsole 1` and enter `xvm` again. The access to the revoked page triggers a Stage-2 fault. Check `vmstat` for `[1] VM_DEAD` and `[0] VM_RUNNING`. See [24.dual.stage2_acl](tools/verify/gatesuite/gates/dual.py) for the fault address and syndrome checks.
 
