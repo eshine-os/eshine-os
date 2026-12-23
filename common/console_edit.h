@@ -118,16 +118,13 @@ static void edit_insert(struct console_edit *e, const char *text, unsigned n,
     edit_tail(e, e->pos + n, out);
 }
 
-static void edit_delete(struct console_edit *e, bool backward, edit_output *out)
+/* Remove [start, end) and leave the cursor at start. */
+static void edit_erase(struct console_edit *e, unsigned start, unsigned end,
+                       edit_output *out)
 {
-    if (backward) {
-        if (!e->pos)
-            return;
-        edit_move(e, edit_prev(e), out);
-    }
-    if (e->pos == e->len)
+    if (start == end)
         return;
-    unsigned end = edit_next(e, e->pos);
+    edit_move(e, start, out);
     unsigned dst = e->pos;
 
     for (unsigned i = end; i <= e->len; i++)
@@ -259,15 +256,45 @@ static void edit_sequence(struct console_edit *e, char c, const char *prompt,
         edit_move(e, e->len, out);
         break;
     case '3':
-        edit_delete(e, false, out);
+        edit_erase(e, e->pos, edit_next(e, e->pos), out);
         break;
     }
 }
+
+static unsigned edit_word_start(const struct console_edit *e)
+{
+    unsigned pos = e->pos;
+
+    while (pos && e->line[pos - 1] == ' ')
+        pos--;
+    while (pos && e->line[pos - 1] != ' ')
+        pos--;
+    return pos;
+}
+
+#define EDIT_CTRL(key) ((key) & 0x1f)
+
+static const char edit_help[] =
+    "Left/Right move  Up/Down history  Tab complete  Backspace/Delete erase\n"
+    "Ctrl+A or Home   Move to the start of the line\n"
+    "Ctrl+E or End    Move to the end of the line\n"
+    "Ctrl+U           Delete from the cursor back to the start\n"
+    "Ctrl+K           Delete from the cursor to the end\n"
+    "Ctrl+W           Delete the previous word\n"
+    "Ctrl+C           Cancel the current input line\n"
+    "Ctrl+L           Clear the screen and redraw the line\n";
 
 /* Save the original line before the shell tokenizes it in place. */
 static bool edit_key(struct console_edit *e, char c, const char *prompt,
                      edit_output *out, edit_candidate *candidate)
 {
+    /* Cancellation also recovers from overflow or a partial escape. */
+    if (c == EDIT_CTRL('C')) {
+        edit_reset(e);
+        out("^C\n");
+        out(prompt);
+        return false;
+    }
     if (c == '\r' || c == '\n') {
         out("\n");
         if (e->overflow) {
@@ -293,10 +320,27 @@ static bool edit_key(struct console_edit *e, char c, const char *prompt,
         e->escape = (c == '[' || c == 'O') ? ED_CSI : ED_TEXT;
     } else if (e->escape != ED_TEXT) {
         edit_sequence(e, c, prompt, out);
+    } else if (c == EDIT_CTRL('A')) {
+        edit_move(e, 0, out);
+    } else if (c == EDIT_CTRL('E')) {
+        edit_move(e, e->len, out);
+    } else if (c == EDIT_CTRL('U')) {
+        edit_erase(e, 0, e->pos, out);
+    } else if (c == EDIT_CTRL('K')) {
+        edit_erase(e, e->pos, e->len, out);
+    } else if (c == EDIT_CTRL('W')) {
+        edit_erase(e, edit_word_start(e), e->pos, out);
+    } else if (c == EDIT_CTRL('L')) {
+        unsigned pos = e->pos;
+
+        out("\033[2J\033[H");
+        out(prompt);
+        e->pos = 0;
+        edit_tail(e, pos, out);
     } else if (c == '\t') {
         edit_complete(e, prompt, out, candidate);
     } else if (c == 0x7f || c == '\b') {
-        edit_delete(e, true, out);
+        edit_erase(e, edit_prev(e), e->pos, out);
     } else if ((unsigned char)c >= ' ') {
         edit_insert(e, &c, 1, out);
     }

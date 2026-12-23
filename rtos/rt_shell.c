@@ -589,7 +589,7 @@ static const char *rt_candidate(const char *line, unsigned word, unsigned i)
         NULL
     };
     static const char *const topics[] = {
-        "demo", "run", "bsh", "console", "log", "ham", "debug", NULL
+        "demo", "run", "bsh", "console", "log", "ham", "debug", "keys", NULL
     };
     static const char *const ham[] = { "add ", "ls", NULL };
     static const char *const logctl[] = { "flush", "stat", "echo on", "echo off", NULL };
@@ -660,11 +660,13 @@ static void shell_help(const char *topic)
                 "Checks   selftest  utest  health  smpstat  fpstat  stackcheck\n"
                 "Shell    echo <text>  run <path> [args...]  bsh [command]  host\n"
                 "Demos    demo <name>  (type demo to list)\n"
-                "Help     help demo | run | bsh | console | log | ham | debug\n"
+                "Help     help demo | run | bsh | console | log | ham | debug | keys\n"
                 "Keys     Up/Down recall history, Tab completes commands and topics.\n"
-                "         Left/Right, Home/End move. Backspace/Delete remove left/right.\n"
+                "         Type help keys for cursor controls and Ctrl shortcuts.\n"
                 "Console  Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
                 "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
+    } else if (ux_streq(topic, "keys")) {
+        ux_puts(edit_help);
     } else if (ux_streq(topic, "demo")) {
         list_demos();
     } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {

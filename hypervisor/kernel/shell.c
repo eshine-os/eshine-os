@@ -157,6 +157,8 @@ static const char *host_candidate(const char *line, unsigned word, unsigned i)
     }
     if (word && (word != 5 || strncmp(line, "help ", 5)))
         return NULL;
+    if (word && i == sizeof(command_help) / sizeof(command_help[0]))
+        return "keys";
     return i < sizeof(command_help) / sizeof(command_help[0]) ?
            command_help[i].name : NULL;
 }
@@ -176,12 +178,16 @@ static void cmd_help(const char *args)
             console_puts(entry->name);
         }
         console_puts("\n"
-            "  help <command>  Up/Down: history  Tab: complete  Left/Right Home End Delete\n"
+            "  help <command>  Up/Down: history  Tab: complete  help keys: editing shortcuts\n"
             "  Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
             "           Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
         return;
     }
 
+    if (strncmp(args, "keys", SHELL_BUF_MAX) == 0) {
+        console_puts(edit_help);
+        return;
+    }
     const struct shell_command *cmd = find_command(args);
     if (cmd) {
         console_puts(cmd->text);
