@@ -12,7 +12,7 @@
 |---|---|---|
 | `hypervisor/`, `rtos/`, `linker.ld`, `tools/dtb/*` | `GPL-2.0-only` | EL2 Type-1 Hypervisor, VM0 SMP RTOS kernel (including `rtos/user/rt_shell.c`), kernel linker scripts, and embedded QEMU-derived DTBs |
 | `common/`, `guest/include/*.h` | `GPL-2.0-only OR BSD-2-Clause` | Dual-licensed shared ABI headers and common log core (`common/`) for inclusion by GPL-2.0-only kernels and BSD-2-Clause or independent userland/guests |
-| `guest/vm1/main.c`, `guest/vm1/start.S`, `guest/vm1/vec.S`, `guest/vm1/linker.ld`, `scripts/`, `tools/`, `meta-eshine/`, `docker/`, documentation & CI configs | `BSD-2-Clause` | Bare-metal guest examples, EL0 userland demo sources, build/CI/verification tooling, Yocto metadata, and repository documentation |
+| `guest/vm1/main.c`, `guest/vm1/start.S`, `guest/vm1/vec.S`, `guest/vm1/linker.ld`, `userland/`, `scripts/`, `tools/`, `meta-eshine/`, `docker/`, documentation & CI configs | `BSD-2-Clause` | Bare-metal guest examples, EL0 userland demo sources, build/CI/verification tooling, Yocto metadata, and repository documentation |
 | `tools/ramfs/bin/*` | `BSD-2-Clause AND MIT` (and `AND Zlib` for `ztest`) | Prebuilt static EL0 demo binaries linking `musl` (`MIT`, including `Arm Limited` 2012–2020 `aarch64` routines), `cJSON` (`MIT`), or `zlib` (`Zlib`); see `NOTICE` for GCC 13.3.0 Runtime (`GCC-exception-3.1`) conditions |
 | `3rd/*.tar.gz`, `3rd/notices/*`, & out-of-repo upstream guests | Upstream license (`MIT`, `Zlib`, `GPL-2.0`) | Tracked in `3rd/LEDGER.md` and `3rd/manifest.yaml`; `zlib-1.3.1-core.tar.gz` is deterministically pruned to pure-Zlib core files; large GPL guests (Linux 6.6, BusyBox 1.36.1) remain out-of-repo and excluded from release archives by default |
 <!-- REUSE-IgnoreEnd -->

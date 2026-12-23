@@ -214,10 +214,12 @@ MAPFLAG = -Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map
 else
 MAPFLAG =
 endif
-EL0FLAGS := -static -O2 -fno-asynchronous-unwind-tables \
+EL0FLAGS := -Iuserland/include -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
-	-T tools/build-musl-link.lds -Wl,-z,max-page-size=0x1000
+	-T userland/linker.lds -Wl,-z,max-page-size=0x1000
+
+vpath ramfs-%.c userland/demos userland/benchmarks
 
 .PHONY: demos
 demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
@@ -225,23 +227,23 @@ demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 
 tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
-tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a tools/ramfs-common.h
+tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a userland/include/ramfs-common.h
 tools/ramfs/bin/ztest: private DEMO_INC := -I$(ZLIBDIR)/zlib-1.3.1
 tools/ramfs/bin/ztest: private DEMO_LIB := $(ZLIBDIR)/libz.a
-tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a tools/ramfs-common.h
+tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a userland/include/ramfs-common.h
 
-$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: tools/ramfs-%.c
+$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/ramfs/bin/%: ramfs-%.c
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
-	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) $(DEMO_INC) -o $@ tools/ramfs-$(@F).c $(DEMO_LIB) -lc
+	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) $(DEMO_INC) -o $@ $(filter %.c,$^) $(DEMO_LIB) -lc
 
 .PHONY: udp-demo
 udp-demo: tools/ramfs/bin/udpdemo
 
-tools/ramfs/bin/udpdemo: tools/ramfs-udpdemo.c tools/build-musl-link.lds
+tools/ramfs/bin/udpdemo: userland/demos/ramfs-udpdemo.c userland/linker.lds
 	@$(if $(filter 1,$(LINK_MAP)),mkdir -p $(ESHINE_WORK)/logs)
 	$(CROSS)gcc $(EL0FLAGS) $(MAPFLAG) -Wall -Wextra -o $@ $< -lc
 
-$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): tools/build-musl-link.lds
+$(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): userland/linker.lds
 
 .PHONY: all run verify verify-fast verify-heavy verify-all ci-smoke clean demos
 
