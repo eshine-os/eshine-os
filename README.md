@@ -55,7 +55,7 @@ Enter each command at the indicated prompt. Press Enter after switching consoles
 
 Boot also prints the greeting. Check the exit code immediately after **your** command.
 
-Press **Ctrl+]** to return to `hypervisor>`. Run `vmstat` to see `[0] VM_RUNNING`. Run `vmstat 0` for CPU bindings, budget and exit counters. Press **Ctrl+A**, then **x** to exit QEMU.
+Press **Ctrl+]** to return to `hypervisor>`. Run `vmstat` to see `[0] VM_RUNNING`. Run `vmstat 0` for CPU bindings, budget and exit counters. At `rtos>`, enter `bsh` for an interactive BusyBox `ash` session (which runs `/bin/hello` directly via `execve`). Both `hypervisor>` and `rtos>` support `help`, `help keys` (history, Tab completion, inline cursor editing, and `Ctrl+C` safe-point interrupt), and `Ctrl-^` then `0`/`1`/`2`/`h` to switch consoles. Press **Ctrl+A**, then **x** to exit QEMU.
 
 ### 3. Check your setup
 
