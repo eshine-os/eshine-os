@@ -65,9 +65,10 @@ jobs:
   artifacts:
     # Guest artifacts (Linux Image, 8MiB initramfs, musl busybox) are
     # built once per cache generation and shared with every green shard.
-    # The key is pinned to the artifact versions, not to build-script
-    # mtimes: a script edit must not trigger a 17-minute cold rebuild
-    # (runs 44093367769/44093324790 spent ~1000 s in prepare for that).
+    # The key hashes the artifact manifests and build recipes so a patch
+    # to tools/build-busybox.sh invalidates the cache.  On a restore-keys
+    # hit, scripts/bootstrap.sh checks per-artifact recipe stamps under
+    # .work/stamps/ and rebuilds only the stale component.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -79,7 +80,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
           restore-keys: eshine-work-${{ runner.os }}-
       - name: build toolchain image
         if: steps.work-cache.outputs.cache-hit != 'true'
@@ -102,7 +103,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
 
   green:
     needs: artifacts
@@ -120,7 +121,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build-linux.sh', 'tools/build-musl.sh', 'tools/build-cjson.sh', 'tools/build-zlib.sh', 'tools/build-busybox.sh') }}
           restore-keys: eshine-work-${{ runner.os }}-
       - name: build toolchain image
         run: docker build -t eshine-build:ci -f docker/Dockerfile.build .

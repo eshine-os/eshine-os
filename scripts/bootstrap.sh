@@ -129,21 +129,71 @@ adopt() {
     fi
 }
 
+stamp_of() {  # stamp_of <file...>
+    sha256sum "$@" | sha256sum | awk '{print $1}'
+}
+
+stamp_fresh() {  # stamp_fresh <name> <output> <input...>
+    local stamp_file="$ESHINE_WORK/stamps/$1.sha256" out="$2"
+    shift 2
+    [ -e "$out" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$(stamp_of "$@")" ]
+}
+
+stamp_write() {  # stamp_write <name> <input...>
+    local stamp_file="$ESHINE_WORK/stamps/$1.sha256"
+    shift
+    mkdir -p "$ESHINE_WORK/stamps"
+    stamp_of "$@" > "$stamp_file"
+}
+
 fetch() {
     echo "== fetch: pinned sources -> $ESHINE_WORK =="
+    local manifest_files=("$REPO/tools/artifacts.json" "$REPO/3rd/manifest.yaml")
+    local linux_inputs=("${manifest_files[@]}" "$REPO/scripts/build-linux.sh")
+    local musl_inputs=("${manifest_files[@]}" "$REPO/tools/build-musl.sh")
+    local cjson_inputs=("${musl_inputs[@]}" "$REPO/tools/build-cjson.sh")
+    local zlib_inputs=("${musl_inputs[@]}" "$REPO/tools/build-zlib.sh")
+    local busybox_inputs=("${musl_inputs[@]}" "$REPO/tools/build-busybox.sh")
+
     download linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
     check_sha linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
     download busybox "$ESHINE_DOWNLOAD_DIR/busybox-1.36.1.tar.bz2"
     check_sha busybox "$ESHINE_DOWNLOAD_DIR/busybox-1.36.1.tar.bz2"
-    if [ ! -d "$ESHINE_LINUX_DIR/linux-6.6" ]; then
-        tar -C "$ESHINE_LINUX_DIR" -xf \
-            "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
+    if stamp_fresh linux "$ESHINE_LINUX_IMAGE" "${linux_inputs[@]}"; then
+        echo "skip (fresh): linux"
+    else
+        if [ ! -d "$ESHINE_LINUX_DIR/linux-6.6" ]; then
+            tar -C "$ESHINE_LINUX_DIR" -xf \
+                "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
+        fi
+        "$REPO/scripts/build-linux.sh"
+        stamp_write linux "${linux_inputs[@]}"
     fi
-    "$REPO/scripts/build-linux.sh"
-    "$REPO/tools/build-musl.sh"
-    "$REPO/tools/build-cjson.sh"
-    "$REPO/tools/build-zlib.sh"
-    "$REPO/tools/build-busybox.sh"
+    if stamp_fresh musl "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" "${musl_inputs[@]}"; then
+        echo "skip (fresh): musl"
+    else
+        rm -f "$ESHINE_MUSL_DIR/musl-1.2.5/lib/libc.a"
+        "$REPO/tools/build-musl.sh"
+        stamp_write musl "${musl_inputs[@]}"
+    fi
+    if stamp_fresh cjson "$ESHINE_CJSON_DIR/libcjson.a" "${cjson_inputs[@]}"; then
+        echo "skip (fresh): cjson"
+    else
+        "$REPO/tools/build-cjson.sh"
+        stamp_write cjson "${cjson_inputs[@]}"
+    fi
+    if stamp_fresh zlib "$ESHINE_ZLIB_DIR/libz.a" "${zlib_inputs[@]}"; then
+        echo "skip (fresh): zlib"
+    else
+        "$REPO/tools/build-zlib.sh"
+        stamp_write zlib "${zlib_inputs[@]}"
+    fi
+    if stamp_fresh busybox "$ESHINE_BUSYBOX" "${busybox_inputs[@]}"; then
+        echo "skip (fresh): busybox"
+    else
+        "$REPO/tools/build-busybox.sh"
+        stamp_write busybox "${busybox_inputs[@]}"
+    fi
     make -C "$REPO" udp-demo
     "$REPO/scripts/build-initramfs.sh"
     if [ "$WITH_YOCTO" = 1 ]; then

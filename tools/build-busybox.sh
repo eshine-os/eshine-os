@@ -32,10 +32,9 @@ LDFLAGS_WIN="-Wl,-z,noseparate-code -Wl,-Ttext-segment=0x40C00000"
 
 mkdir -p "$WORK"
 cd "$WORK"
-if [ ! -d "busybox-${VER}" ]; then
-    fetch_artifact busybox "$WORK/busybox-${VER}.tar.bz2" "${TARBALLS[@]}"
-    tar xf "busybox-${VER}.tar.bz2"
-fi
+fetch_artifact busybox "$WORK/busybox-${VER}.tar.bz2" "${TARBALLS[@]}"
+rm -rf "busybox-${VER}"
+tar xf "busybox-${VER}.tar.bz2"
 cd "busybox-${VER}"
 
 # VM0 has no terminal process groups. Wait for the foreground job by
