@@ -78,7 +78,7 @@ manifest = {
         "path": src_rel,
         "sha256": sha256(os.path.join(img, src_rel)),
     },
-}
+}  # Keep this distinct from the BitBake task terminator.
 with open(os.path.join(img, "manifest.json"), "w", encoding="utf-8") as mf:
     json.dump(manifest, mf, indent=2)
     mf.write("\n")
