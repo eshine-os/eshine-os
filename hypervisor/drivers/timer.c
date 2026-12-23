@@ -50,11 +50,6 @@ u64 timer_hz(void)
     return PLAT_HOST_TICK_HZ;
 }
 
-u64 timer_freq(void)
-{
-    return freq;
-}
-
 u64 timer_tick_cycles(void)
 {
     return tick_cycles;

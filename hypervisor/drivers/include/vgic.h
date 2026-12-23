@@ -54,8 +54,6 @@ void vgic_redist_mmio_write(struct vgic *g, u32 frame, u32 off, u64 val,
                             u32 size);
 
 bool vgic_spi_enabled(struct vgic *g, u32 intid);
-u8   vgic_spi_prio(struct vgic *g, u32 intid);
-u32  vgic_spi_target(struct vgic *g, u32 intid);
 bool vgic_spi_take(struct vgic *g, u32 frame, u32 *intid, u8 *prio);
 bool vgic_spi_take_any(struct vgic *g, u32 *intid, u8 *prio, u32 *target);
 bool vgic_spi_pending_for(struct vgic *g, u32 frame);

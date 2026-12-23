@@ -356,11 +356,6 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
 
 #undef EMULATED
 
-const struct vm_desc *vm_desc_get(u32 id)
-{
-    return (id < ESHINE_MAX_VMS) ? &vm_descs[id] : NULL;
-}
-
 bool vm_guest_ram_contains(u64 pa, u64 len)
 {
     for (u32 id = 0; id < ESHINE_MAX_VMS; id++) {

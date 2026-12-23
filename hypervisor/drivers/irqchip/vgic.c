@@ -381,17 +381,6 @@ bool vgic_spi_enabled(struct vgic *g, u32 intid)
     return result;
 }
 
-u8 vgic_spi_prio(struct vgic *g, u32 intid)
-{
-    if (intid < 32u || intid >= VGIC_MAX_INTID)
-        return 0u;
-    u64 flags = vgic_dist_lock(g);
-    u8 result = g->dist_ipriorityr[intid - 32u];
-
-    vgic_dist_unlock(g, flags);
-    return result;
-}
-
 static u32 spi_target_locked(const struct vgic *g, u32 idx)
 {
     u64 r = g->dist_irouter[idx];
@@ -401,17 +390,6 @@ static u32 spi_target_locked(const struct vgic *g, u32 idx)
         return 0u;
     aff0 = (u32)(r & 0xFFu);
     return aff0 < g->nframes ? aff0 : 0u;
-}
-
-u32 vgic_spi_target(struct vgic *g, u32 intid)
-{
-    if (intid < 32u || intid >= VGIC_MAX_INTID)
-        return 0u;
-    u64 flags = vgic_dist_lock(g);
-    u32 result = spi_target_locked(g, intid - 32u);
-
-    vgic_dist_unlock(g, flags);
-    return result;
 }
 
 /* A NULL frame accepts any route. A peek never consumes pending state. */

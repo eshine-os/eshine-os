@@ -96,7 +96,6 @@ extern const struct mem_region vm_xvm_window;
 extern u8 vm_xvm_acl_flags[ESHINE_MAX_VMS];
 
 bool vm_dma_plan_valid(const struct eshine_vm *vm);
-const struct vm_desc *vm_desc_get(u32 id);
 
 /* Bound repeated wakes when a guest fails to rearm its timer (vm_sched.c). */
 extern u16 vm_wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];

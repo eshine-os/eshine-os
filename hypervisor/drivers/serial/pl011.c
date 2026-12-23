@@ -42,13 +42,6 @@ void pl011_early_putc(char c)
     wr(UART_DR, (u8)c);
 }
 
-char pl011_getc(void)
-{
-    while (rd(UART_FR) & FR_RXFE)
-        ;
-    return (char)(rd(UART_DR) & 0xff);
-}
-
 int pl011_getc_poll(void)
 {
     if (rd(UART_FR) & FR_RXFE)

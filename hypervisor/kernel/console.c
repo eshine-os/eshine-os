@@ -36,11 +36,6 @@ void early_uart_puthex(u64 v)
     early_uart_puts(buf);
 }
 
-int console_is_ready(void)
-{
-    return con_ready != 0U;
-}
-
 void console_lock(void)
 {
     u64 d;

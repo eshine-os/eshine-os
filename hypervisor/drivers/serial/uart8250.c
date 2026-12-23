@@ -108,13 +108,6 @@ void uart8250_early_putc(char c)
     uart8250_putc(c);
 }
 
-char uart8250_getc(void)
-{
-    while ((rd(UART8250_LSR) & LSR_DR) == 0u)
-        ;
-    return (char)(rd(UART8250_RBR) & 0xFFu);
-}
-
 int uart8250_getc_poll(void)
 {
     if ((rd(UART8250_LSR) & LSR_DR) == 0u)
