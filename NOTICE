@@ -7,7 +7,7 @@ project (https://github.com/eshine-os/eshine-os).
 Licensed under GPL-2.0-only (EL2 hypervisor and VM0 RTOS kernel) and
 BSD-2-Clause (userland demos, tools, scripts, and build metadata), with
 dual-licensed (GPL-2.0-only OR BSD-2-Clause) shared ABI headers (common/
-and guest/*.h). See LICENSE and LICENSING.md for the project's boundary
+and guest/include/*.h). See LICENSE and LICENSING.md for the project's boundary
 statement (no blanket exemption is claimed for works copying GPL-2.0-only
 code or using non-public internal symbols).
 

@@ -38,6 +38,6 @@
 /* Aff0 for virt, Aff1 for the first four RK3588 cores. */
 #define PLAT_CPU_MPIDR(cpu) ((cpu) << PLAT_CPU_AFF_SHIFT)
 
-#include "../../guest/ipa.h"
+#include "ipa.h"
 
 #endif /* ESHINE_PLATFORM_H */

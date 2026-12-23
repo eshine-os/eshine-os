@@ -49,7 +49,7 @@ make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
      ```
    - No AI attribution trailers (`Model:`, `Assisted-by:`) are required; hooks and CI enforce DCO `Signed-off-by:` and non-empty subjects only.
 2. **SPDX & Clean-Room Licensing:**
-   - Every new file must follow the layered license policy in [LICENSING.md](LICENSING.md) with valid SPDX license and copyright headers (`GPL-2.0-only` for `hypervisor/` & `rtos/`, `GPL-2.0-only OR BSD-2-Clause` for `common/` & `guest/*.h`, `BSD-2-Clause` for tools/scripts/examples) and pass REUSE 3.3 lint.
+   - Every new file must follow the layered license policy in [LICENSING.md](LICENSING.md) with valid SPDX license and copyright headers (`GPL-2.0-only` for `hypervisor/` & `rtos/`, `GPL-2.0-only OR BSD-2-Clause` for `common/` & `guest/include/*.h`, `BSD-2-Clause` for tools/scripts/examples) and pass REUSE 3.3 lint.
    - Cite only public hardware and protocol specifications (ARM ARM, GICv3, OASIS VirtIO, POSIX, Linux ABI).
 3. **Host Independence & Verification:**
    - Keep external artifacts under `.work/` (`ESHINE_WORK`); never hardcode `/home/...` or `$HOME/...` paths in build/CI scripts.

@@ -148,7 +148,7 @@ The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board bo
 
 English and Chinese are welcome. Before opening a pull request, run `make verify-fast` and [sign off your commits](CONTRIBUTING.md).
 
-The hypervisor and RTOS use `GPL-2.0-only`. The shared ABI (`common/` and `guest/*.h`) uses `GPL-2.0-only OR BSD-2-Clause`. Project tools, scripts and examples use `BSD-2-Clause`. See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and the [third-party ledger](3rd/LEDGER.md).
+The hypervisor and RTOS use `GPL-2.0-only`. The shared ABI (`common/` and `guest/include/*.h`) uses `GPL-2.0-only OR BSD-2-Clause`. Project tools, scripts and examples use `BSD-2-Clause`. See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and the [third-party ledger](3rd/LEDGER.md).
 
 [Mainline version](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [Gitee](https://gitee.com/eshine-os/eshine-os). Original project code in `v26.10` and `26.11-*` retains its Apache-2.0 license.
 

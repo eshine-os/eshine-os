@@ -29,7 +29,7 @@ CFLAGS  := -ffreestanding -fno-builtin -fno-pie -fno-pic \
            -mgeneral-regs-only -mstrict-align -march=armv8-a -std=gnu11 -O2 -g \
            -DESHINE_VERSION_STR=\"$(VERSION)\" \
            -MMD -MP \
-           -Wall -Wextra -Ihypervisor -Icommon
+           -Wall -Wextra -Ihypervisor -Icommon -Iguest/include
 ASFLAGS := -mgeneral-regs-only -march=armv8-a
 LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
@@ -45,7 +45,7 @@ OBJS := $(addprefix $(EL2_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_e
 
 TARGET := eshine.elf
 
-GOBJS := guest/start.o guest/vec.o guest/main1.o
+GOBJS := guest/vm1/start.o guest/vm1/vec.o guest/vm1/main1.o
 
 all: $(TARGET) rtos.bin guest2.bin
 
@@ -85,7 +85,7 @@ $(EL2_DIR)/%.o: %.c
 
 $(EL2_DIR)/%.o: %.S
 	@mkdir -p $(@D)
-	$(CC) $(ASFLAGS) $(BOARD_CFLAGS) -Ihypervisor -MMD -MP -c -o $@ $<
+	$(CC) $(ASFLAGS) $(BOARD_CFLAGS) -Ihypervisor -Iguest/include -MMD -MP -c -o $@ $<
 
 %.o: %.S
 	$(CC) $(ASFLAGS) -c -o $@ $<
@@ -144,16 +144,16 @@ container-build:
 container-verify:
 	scripts/container.sh verify --suite smoke
 
-guest/main1.o: guest/main.c guest/hvc.h guest/mmio.h guest/miniuart.h guest/gic.h guest/timer.h guest/virtio.h guest/fdt.h guest/xvm.h
+guest/vm1/main1.o: guest/vm1/main.c guest/include/hvc.h guest/include/mmio.h guest/include/miniuart.h guest/include/gic.h guest/include/timer.h guest/include/virtio.h guest/include/fdt.h guest/include/xvm.h
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
 
-guest2.elf: guest/start.o guest/vec.o guest/main1.o guest/linker.ld
-	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T guest/linker.ld -o $@ guest/start.o guest/vec.o guest/main1.o
+guest2.elf: $(GOBJS) guest/vm1/linker.ld
+	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T guest/vm1/linker.ld -o $@ $(GOBJS)
 
 guest2.bin: guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
-RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Iguest
+RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS)
 RTOBJS := rtos/start.o rtos/vec.o rtos/rt_sched.o rtos/rt_task.o \
 	rtos/rt_mm0.o rtos/rt_syscall.o rtos/sys_proc.o rtos/sys_exec.o rtos/sys_demo.o rtos/sys_mm.o \
 	rtos/sys_ipc.o rtos/sys_fs.o rtos/sys_time.o \
@@ -196,7 +196,7 @@ rtos.bin: rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) guest/*.d guest2.elf guest2.bin \
+	rm -f $(EL2_DIR)/eshine-rk3588-vm.dtb $(EL2_DIR)/eshine-rk3588.dtb $(EL2_DIR)/$(TARGET) $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
 	       $(RTOBJS) rtos/*.d rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
 
 ESHINE_WORK ?= $(CURDIR)/.work

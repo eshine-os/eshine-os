@@ -5,7 +5,7 @@
 #include "kernel/include/reboot_record.h"
 #include "kernel/include/vm_internal.h"
 #include "drivers/include/vwdg.h"
-#include "../../guest/lifecycle.h"
+#include "lifecycle.h"
 
 #define MAX_REBOOTS 3U
 

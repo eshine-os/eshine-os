@@ -94,7 +94,7 @@ vm0: entering EL1 via stage-2 (non-identity map)
 | `guest2.bin` | VM1 测试 guest | QEMU loader 写入 PA `0x51000000` | IPA `0x40000000` |
 | Linux `Image` + initramfs（可选） | VM2 | PA `0x58080000` / `0x5C000000`（`scripts/run_qemu.sh`） | IPA `0x40080000` |
 
-关键布局（`hypervisor/platform/qemu_virt.h` 与 `guest/ipa.h`）：
+关键布局（`hypervisor/platform/qemu_virt.h` 与 `guest/include/ipa.h`）：
 
 - 宿主 RAM：`0x40000000`–`0x5FFFFFFF`（512 MiB）。
 - VM 物理背板互不重叠：VM0 `0x50000000`（16 MiB）、VM1 `0x51000000`（16 MiB）、XVM 共享窗 `0x52000000`（2 MiB）、VM2 `0x58000000`（128 MiB）。`vm_cfg.c` 用 `_Static_assert` 固定对齐、不重叠、入口落在 RAM 内、XVM 默认拒绝等约束（`vm_cfg.c:76-261`）。
@@ -359,7 +359,7 @@ VM0 内部链路：
 
 ## 10. 外围模块与验证体系
 
-- **VM1 测试 guest**（`guest/`）：独立裸机程序，`guest/main.c` 提供小命令台（SMC 后 PC 校验、vGIC/XVM 测试等）。`xvmacl 1 off` 演示撤权 → `vm_xvm_acl()` → `stage2_window_toggle()`（`stage2.c:87`，摘除 2 MiB 映射并按 `tlbi ipas2e1is` + `tlbi vmalle1is` 顺序刷新）→ VM1 再次访问触发 Stage-2 fault → `guest_fault()` 打印后退役该 VM（`VM_DEAD`），VM0 不受影响。
+- **VM1 测试 guest**（`guest/`）：独立裸机程序，`guest/vm1/main.c` 提供小命令台（SMC 后 PC 校验、vGIC/XVM 测试等）。`xvmacl 1 off` 演示撤权 → `vm_xvm_acl()` → `stage2_window_toggle()`（`stage2.c:87`，摘除 2 MiB 映射并按 `tlbi ipas2e1is` + `tlbi vmalle1is` 顺序刷新）→ VM1 再次访问触发 Stage-2 fault → `guest_fault()` 打印后退役该 VM（`VM_DEAD`），VM0 不受影响。
 - **VM2 Linux**：`vm_cfg.c` 第 2 项（2 vCPU 绑 pCPU1/2，128 MiB，入口 IPA+`0x80000`，DTB 在 RAM 尾）；EL2 模拟 GIC/PL011/virtio-blk/net/rng/con/vsock；`scripts/build-linux.sh` 构建上游 6.6。
 - **RTOS 其余子系统**：`rt_thr/rt_shm/rt_mq/rt_pipe/rt_sock/rt_udp/rt_blk/rt_xvm/rt_part/rt_crash/rt_ham/rt_log_be/rt_slog/rt_procfs` 等（与 `sys_proc/sys_mm/sys_ipc/sys_fs/sys_time` 系统调用实现配套）；`common/eshine_log_core.c` 以 EL2/RT 两套 CFLAGS 编译为 `elog_core_el2.o` 与 `elog_core_rt.o`。
 - **测试与工具**：
