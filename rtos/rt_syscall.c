@@ -170,12 +170,34 @@ static const rt_sysfn_t table[ES_NR_MAX] = {
     [ES_NR_shutdown] = sys_shutdown,
 };
 
+bool sys_console_program(void)
+{
+    struct rt_proc *p = rt_cur->proc;
+
+    return p && !p->console_shell && p->leader == rt_cur &&
+           (p->clone_child || p->loaded_program);
+}
+
+void sys_console_input(u64 *frame, int ch)
+{
+    if (sys_console_program() &&
+        __atomic_load_n(&rt_cur->proc->console_waited, __ATOMIC_ACQUIRE) &&
+        (ch == 3 || rt_take_ctrl_c())) {
+        rt_puts("^C\n");
+        FR(0) = 130;
+        sys_exit(frame);
+        __builtin_unreachable();
+    }
+}
+
 void rt_syscall_dispatch(u64 *frame)
 {
     rt_crash_snapshot(rt_cur, frame);
     u64 nr = FR(8);
     long r = nr < ES_NR_MAX && table[nr] ? table[nr](frame) : -ES_ENOSYS;
 
+    /* Exit only from a syscall boundary, with handler resources released. */
+    sys_console_check(frame);
     if (r == ES_ERESTARTSYS) {
         /*
          * SA_RESTART: rewind ELR to the SVC and preserve x0 so sigreturn

@@ -292,15 +292,24 @@ __attribute__((weak)) void log_ring_store(const char *buf, unsigned int len,
     eshine_log_ring_raw(buf, len);
 }
 
-void log_dump_ring(void (*emit)(char))
+int log_dump_until(void (*emit)(char), int (*cancel)(void))
 {
     unsigned int start = (g_ring_total - g_ring_len) & ES_RING_MASK;
     unsigned int i;
 
     if (!emit)
-        return;
-    for (i = 0; i < g_ring_len; i++)
+        return 0;
+    for (i = 0; i < g_ring_len; i++) {
+        if (cancel && !(i & 31u) && cancel())
+            return 1;
         emit(g_ring[(start + i) & ES_RING_MASK]);
+    }
+    return 0;
+}
+
+void log_dump_ring(void (*emit)(char))
+{
+    log_dump_until(emit, 0);
 }
 
 __attribute__((weak)) void log_ring_lock(void) { }

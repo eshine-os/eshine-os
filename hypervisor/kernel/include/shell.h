@@ -3,6 +3,7 @@
 #ifndef ESHINE_SHELL_H
 #define ESHINE_SHELL_H
 
+int shell_interrupted(void);
 void shell_run(void);
 
 #endif /* ESHINE_SHELL_H */

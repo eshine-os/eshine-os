@@ -34,14 +34,15 @@ long sys_read(u64 *frame)
             rt_fd_put(file);
         return -ES_EFAULT;
     }
+    if (file)
+        rt_fd_put(file);
     for (;;) {
         c = rt_getc_nb();
+        sys_console_input(frame, c);
         if (c >= 0)
             break;
         rt_block_rx();
     }
-    if (file)
-        rt_fd_put(file);
     if (c == 0x04)
         return 0;
     char byte = (char)c;
@@ -514,6 +515,7 @@ long sys_ppoll(u64 *frame)
         start = rt_ticks;
     }
     for (;;) {
+        sys_console_check(frame);
         ready = 0;
         for (i = 0; i < n; i++) {
             int fd = kfds[i].fd;

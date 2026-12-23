@@ -42,6 +42,10 @@ static void k_selftest(void)
     unsigned int i;
 
     for (i = 0; i < 100; i++) {
+        if (rt_cur->proc && rt_cur->proc->console_shell && rt_take_ctrl_c()) {
+            rt_puts("^C\n");
+            return;
+        }
         sum += i;
         __asm__ volatile("" : "+r"(sum));
         uart_putc('.');
@@ -241,7 +245,17 @@ long sys_demo(u64 *frame)
         rt_puts_u64("rtos: alive tick=", rt_ticks, "\n");
         break;
     case RT_U_SLEEP:
-        rt_sleep_ticks((u64)FR(1) * RT_HZ);
+        if (rt_cur->proc && rt_cur->proc->console_shell) {
+            u64 end = rt_ticks + FR(1) * RT_HZ;
+
+            while ((s64)(end - rt_ticks) > 0) {
+                if (rt_take_ctrl_c())
+                    return -ES_EINTR;
+                rt_sleep_ticks(1);
+            }
+        } else {
+            rt_sleep_ticks((u64)FR(1) * RT_HZ);
+        }
         break;
     case RT_U_IPCDEMO:
         if (!rt_task_create("ipcspin", rt_msg_demo_spinner,

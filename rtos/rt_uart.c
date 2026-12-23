@@ -25,6 +25,27 @@ void rt_uart_drain_isr(void)
     rt_spin_unlock(&rrx_lk, d);
 }
 
+/* Discard the cancelled line only through ETX. Leave later input queued. */
+bool rt_take_ctrl_c(void)
+{
+    u64 d = rt_spin_lock(&rrx_lk);
+    unsigned int i = rrx_t;
+    bool found = false;
+
+    while (i != rrx_h) {
+        char c = rrx[i];
+
+        i = (i + 1u) % RRX_SIZE;
+        if (c == 3) {
+            rrx_t = i;
+            found = true;
+            break;
+        }
+    }
+    rt_spin_unlock(&rrx_lk, d);
+    return found;
+}
+
 int rt_getc_nb(void)
 {
     u64 d = rt_spin_lock(&rrx_lk);

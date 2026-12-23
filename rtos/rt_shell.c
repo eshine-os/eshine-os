@@ -667,11 +667,13 @@ static void shell_help(const char *topic)
                 "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
     } else if (ux_streq(topic, "keys")) {
         ux_puts(edit_help);
+        ux_puts("Ctrl+C stops sleep, selftest, logdump, demo log and foreground programs at interruptible calls.\n");
     } else if (ux_streq(topic, "demo")) {
         list_demos();
     } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {
         ux_puts("run <path> [args...]  Launch a program, e.g. run /bin/hello\n"
                 "bsh [command]         Run one command or start interactive ash.\n"
+                "Ctrl+C interrupts foreground applets.\n"
                 "Up/Down recall commands, Tab completes names. exit or Ctrl-D returns to RTOS.\n");
     } else if (ux_streq(topic, "console")) {
         ux_puts("Ctrl-] or host returns to the hypervisor.\n"
@@ -836,8 +838,10 @@ ham_usage:
             ux_puts("usage: sleep [1-9]\n");
         } else {
             ux_puts("sleeping...\n");
-            ux_sys3(ES_NR_demo, RT_U_SLEEP, (long)secs, 0);
-            ux_puts("slept (rtos sleep)\n");
+            if (ux_sys3(ES_NR_demo, RT_U_SLEEP, (long)secs, 0) == -ES_EINTR)
+                ux_puts("^C\n");
+            else
+                ux_puts("slept (rtos sleep)\n");
         }
     } else if (ux_streq(line, "host")) {
         ux_puts("releasing console...\n");

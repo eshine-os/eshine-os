@@ -186,6 +186,7 @@ static void cmd_help(const char *args)
 
     if (strncmp(args, "keys", SHELL_BUF_MAX) == 0) {
         console_puts(edit_help);
+        console_puts("Interruptible dumps: vmtrail, gdump, logdump. VM lifecycle operations cannot be interrupted.\n");
         return;
     }
     const struct shell_command *cmd = find_command(args);
@@ -666,6 +667,8 @@ static void run_gdump(struct shell_call call)
     console_puthex(ln);
     console_puts("\n");
     for (u64 o = 0; o < ln; o += 16UL) {
+        if (shell_interrupted())
+            break;
         console_puthex(pa + o);
         console_puts(": ");
         for (u32 k = 0; k < 16u && o + k < ln; k++) {
@@ -814,6 +817,29 @@ static void dispatch(char *line)
     cmd->run((struct shell_call){ args, cmd->text });
 }
 
+/* Hold typeahead until the command returns. Stop draining at capacity
+ * so normal input and console escapes stay in order. */
+static char pending[SHELL_BUF_MAX];
+static u32 pending_at, pending_len;
+static int interrupted;
+
+int shell_interrupted(void)
+{
+    while (!interrupted && pending_len < sizeof(pending)) {
+        int ch = uart_getc_poll();
+
+        if (ch < 0)
+            break;
+        if (ch == 3) {
+            pending_at = pending_len = 0;
+            interrupted = 1;
+            break;
+        }
+        pending[pending_len++] = (char)ch;
+    }
+    return interrupted;
+}
+
 void shell_run(void)
 {
     console_puts("Commands: help (list)  vmstat (VMs)  version (build)\n");
@@ -822,7 +848,13 @@ void shell_run(void)
         int ch;
 
         vwdg_poll();
-        ch = uart_getc_poll();
+        if (pending_at < pending_len) {
+            ch = (u8)pending[pending_at++];
+            if (pending_at == pending_len)
+                pending_at = pending_len = 0;
+        } else {
+            ch = uart_getc_poll();
+        }
 
         if (ch >= 0) {
             char c = (char)ch;
@@ -884,7 +916,10 @@ void shell_run(void)
                 editor.pos == editor.len && find_command(editor.line))
                 c = ' ';
             if (edit_key(&editor, c, SHELL_PROMPT, console_puts, host_candidate)) {
+                interrupted = 0;
                 dispatch(editor.line);
+                if (interrupted)
+                    console_puts("^C\n");
                 edit_reset(&editor);
                 if (!sched_console_owner)
                     console_puts(SHELL_PROMPT);

@@ -100,6 +100,15 @@ unsigned int rt_log_mod_count(void)
     return n;
 }
 
+static int log_cancel(void)
+{
+    if (rt_cur->proc && rt_cur->proc->console_shell && rt_take_ctrl_c()) {
+        rt_puts("^C\n");
+        return 1;
+    }
+    return 0;
+}
+
 void k_logdemo(u64 n)
 {
     eshine_log_ratelimit_t rl = { 0 };
@@ -109,6 +118,8 @@ void k_logdemo(u64 n)
     if (n == 0)
         n = 1;
     for (rep = 0; rep < n; rep++) {
+        if (log_cancel())
+            break;
         LOG_ERR("logdemo err line %d\n", 1);
         LOG_WRN("logdemo wrn line %d\n", 2);
         LOG_INF("logdemo inf line %d\n", 3);
@@ -212,6 +223,6 @@ static void dump_char(char c)
 void k_logdump(void)
 {
     rt_puts("logdump: --- ring start ---\n");
-    log_dump_ring(dump_char);
-    rt_puts("logdump: --- ring end ---\n");
+    if (!log_dump_until(dump_char, log_cancel))
+        rt_puts("logdump: --- ring end ---\n");
 }

@@ -64,6 +64,9 @@ struct rt_proc {
     int pid;
     int parent;
     int exit_code;
+    bool console_shell;
+    bool console_waited; /* foreground parent in blocking wait4(pid) */
+    bool loaded_program; /* native run, distinct from the interactive shell */
     bool clone_child; /* parent expects a 32-bit encoded wait status */
     u32 asid;
     u64 *l0, *l1;

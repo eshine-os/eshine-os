@@ -148,6 +148,16 @@ long sys_wait4(u64 *frame)
             rt_spin_unlock(&proc_wait_lock, d);
             return 0;
         }
+        /* An exact blocking wait lasts until exit. Never nominate a
+         * background child from wait-any or a nonblocking reap. */
+        if (pid > 0 && parent->leader == rt_cur &&
+            (parent->console_shell ||
+             __atomic_load_n(&parent->console_waited, __ATOMIC_ACQUIRE))) {
+            struct rt_proc *child = rt_proc_lookup((int)pid);
+
+            if (child && child->parent == parent->pid)
+                __atomic_store_n(&child->console_waited, true, __ATOMIC_RELEASE);
+        }
         rt_cur->wait_mask = RT_PROC_BIT;
         rt_rdy_leave(rt_cur, RT_BLOCK);
         rt_spin_unlock(&proc_wait_lock, d);
@@ -217,6 +227,7 @@ long sys_exec_setup(u64 *frame)
         return -ES_EINVAL;
     /* Keep the current (possibly reduced) mask across frame replacement. */
     rt_fd_close_exec(p);
+    p->loaded_program = true;
     p->brk = p->mmap_next;
     rt_cur->robust_head = 0;
     rt_cur->robust_len = 0;

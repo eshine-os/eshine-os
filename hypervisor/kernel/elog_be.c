@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/types.h"
 #include "kernel/include/console.h"
+#include "kernel/include/shell.h"
 #include "drivers/include/uart.h"
 #include "eshine_log.h"
 
@@ -192,6 +193,6 @@ static void dump_char(char c)
 void elog_logdump(void)
 {
     console_puts("logdump: --- ring start ---\n");
-    log_dump_ring(dump_char);
-    console_puts("logdump: --- ring end ---\n");
+    if (!log_dump_until(dump_char, shell_interrupted))
+        console_puts("logdump: --- ring end ---\n");
 }

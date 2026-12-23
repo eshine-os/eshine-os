@@ -38,6 +38,34 @@ if [ ! -d "busybox-${VER}" ]; then
 fi
 cd "busybox-${VER}"
 
+# VM0 has no terminal process groups. Wait for the foreground job by
+# PID so a background applet cannot consume a console interrupt. Keep
+# wait-any for nonblocking reaping and the other guest.
+if ! grep -q 'waitproc(int block, int \*status, int target)' shell/ash.c; then
+    sed -i '
+        s/^waitproc(int block, int \*status)$/waitproc(int block, int *status, int target)/
+        s/err = waitpid(-1, status, flags);/err = waitpid(target, status, flags);/
+        /pid = waitproc(block, \&status);/c\
+    {\
+        int target = -1;\
+        struct utsname os;\
+        if (job && block == DOWAIT_BLOCK && uname(\&os) == 0\
+         && strcmp(os.sysname, "eshine-os") == 0) {\
+            int i;\
+            for (i = 0; i < job->nprocs; i++) {\
+                if (job->ps[i].ps_status == -1) {\
+                    target = job->ps[i].ps_pid;\
+                    break;\
+                }\
+            }\
+        }\
+        pid = waitproc(block, \&status, target);\
+    }
+    ' shell/ash.c
+fi
+grep -qF 'err = waitpid(target, status, flags);' shell/ash.c
+grep -qF 'pid = waitproc(block, &status, target);' shell/ash.c
+
 echo "== allnoconfig + STATIC + 精选 applet 表(站 40 精选集)=="
 make ARCH=arm64 CROSS_COMPILE="$CROSS" allnoconfig >/dev/null
 APPLETS="STATIC ECHO CAT LS DATE UNAME MD5SUM SLEEP TRUE FALSE PWD \

@@ -569,6 +569,7 @@ void rt_puts_n(const char *s, u32 len);
 void rt_puts_u64(const char *pfx, u64 v, const char *sfx);
 void rt_puts_hex(const char *pfx, u64 v, const char *sfx);
 void rt_uart_drain_isr(void);
+bool rt_take_ctrl_c(void);
 int  rt_getc_nb(void);
 int  rt_rx_pending(void);
 

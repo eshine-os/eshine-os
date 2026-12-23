@@ -565,6 +565,7 @@ void rt_proc_boot_shell(rt_task_t *shell)
     for (va = (u64)__user_start & ~(AS_PAGE - 1); va < end; va += AS_PAGE)
         if (as_map_page(p, va, va, as_page_perms(as_user_prot(va))) < 0)
             rt_panic("proc: shell map fail", 0);
+    p->console_shell = true;
     shell->proc = p;
     shell->ttbr = rt_proc_ttbr(p);
     shell->tid = (u64)p->pid;

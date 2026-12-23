@@ -114,6 +114,7 @@ void log_halt(void) __attribute__((noreturn));
     do { if (cond) ESHINE_PANIC("BUG_ON failed: " #cond); } while (0)
 
 void log_dump_ring(void (*emit)(char));
+int log_dump_until(void (*emit)(char), int (*cancel)(void));
 
 void log_ring_lock(void);
 void log_ring_unlock(void);

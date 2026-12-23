@@ -3,6 +3,7 @@
 #include "kernel/include/spinlock.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
+#include "kernel/include/shell.h"
 #include "kernel/include/dtb.h"
 #include "kernel/include/panic.h"
 #include "kernel/include/util.h"
@@ -126,6 +127,8 @@ void vm_trail_dump(u32 n, int cpu_f)
     for (i = start; i < h; i++) {
         struct trail_slot *s = &trail[i % TRAIL_N];
 
+        if (shell_interrupted())
+            break;
         if (cpu_f >= 0 && s->cpu != (u32)cpu_f)
             continue;
         console_lock();

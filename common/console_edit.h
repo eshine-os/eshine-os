@@ -281,7 +281,7 @@ static const char edit_help[] =
     "Ctrl+U           Delete from the cursor back to the start\n"
     "Ctrl+K           Delete from the cursor to the end\n"
     "Ctrl+W           Delete the previous word\n"
-    "Ctrl+C           Cancel the current input line\n"
+    "Ctrl+C           Cancel input or interrupt a foreground command\n"
     "Ctrl+L           Clear the screen and redraw the line\n";
 
 /* Save the original line before the shell tokenizes it in place. */

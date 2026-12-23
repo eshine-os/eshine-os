@@ -69,6 +69,12 @@ long sys_demo(u64 *frame);
 long sys_dup3(u64 *frame);
 long sys_execve(u64 *frame);
 long sys_exec_setup(u64 *frame);
+bool sys_console_program(void);
+void sys_console_input(u64 *frame, int ch);
+static inline void sys_console_check(u64 *frame)
+{
+    sys_console_input(frame, -1);
+}
 long sys_exit(u64 *frame);
 long sys_fcntl(u64 *frame);
 long sys_fdclose(u64 *frame);

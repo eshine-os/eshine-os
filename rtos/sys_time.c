@@ -130,9 +130,22 @@ long sys_clock_nanosleep(u64 *frame)
     }
     deadline_cyc = (now_cyc > (~0ULL) - delta_cyc) ? ~0ULL : (now_cyc + delta_cyc);
 
+    /* Preserve the absolute deadline across console checkpoints. */
+    if (sys_console_program() && !(flags & ES_TIMER_ABSTIME)) {
+        u64 quantum = rt_ns_to_cycles_ceil(1000000000ULL / RT_HZ);
+
+        while (now_cyc < deadline_cyc && deadline_cyc - now_cyc > quantum) {
+            sys_console_check(frame);
+            rc = rt_hrtimer_sleep_until(now_cyc + quantum, (u32)clockid, 0, 0);
+            if (rc)
+                goto remaining;
+            rt_time_read_snapshot(NULL, NULL, &now_cyc);
+        }
+    }
     rc = rt_hrtimer_sleep_until(deadline_cyc, (u32)clockid,
                                 (u8)((flags & ES_TIMER_ABSTIME) ? 1u : 0u),
                                 (flags & ES_TIMER_ABSTIME) ? req_ns : 0ULL);
+remaining:
     if (rc == -ES_EINTR && !(flags & ES_TIMER_ABSTIME) && urem) {
         u64 rem_ts[2], rem_cyc, rem_ns;
 
@@ -157,7 +170,16 @@ long sys_nanosleep(u64 *frame)
         return -ES_EINVAL;
     if (ticks == 0)
         return 0;
-    rt_sleep_ticks(ticks + 1);
+    if (sys_console_program()) {
+        u64 end = rt_ticks + ticks + 1;
+
+        while ((s64)(end - rt_ticks) > 0) {
+            sys_console_check(frame);
+            rt_sleep_ticks(1);
+        }
+    } else {
+        rt_sleep_ticks(ticks + 1);
+    }
     return 0;
 }
 
