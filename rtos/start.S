@@ -10,7 +10,13 @@ _start:
     b.hs    3f
     str     xzr, [x0], #8
     b       2b
-3:  ldr     x0, =__stack_top
+3:  ldr     x0, =__user_bss_start
+    ldr     x1, =__user_bss_end
+4:  cmp     x0, x1
+    b.hs    5f
+    str     xzr, [x0], #8
+    b       4b
+5:  ldr     x0, =__stack_top
     mov     sp, x0
     ldr     x0, =guest_vectors
     msr     vbar_el1, x0

@@ -26,12 +26,20 @@ SECTIONS
     } :user
     .user.data : {
         __user_rw_start = .;
-        rtos/rt_shell.o(.data* .bss* COMMON)
-        rtos/ux_demos_core.o(.data* .bss* COMMON)
-        rtos/ux_demos_posix.o(.data* .bss* COMMON)
-        rtos/ux_elf.o(.data* .bss* COMMON)
-        rtos/ux_svc_gov.o(.data* .bss* COMMON)
+        rtos/rt_shell.o(.data*)
+        rtos/ux_demos_core.o(.data*)
+        rtos/ux_demos_posix.o(.data*)
+        rtos/ux_elf.o(.data*)
+        rtos/ux_svc_gov.o(.data*)
+        . = ALIGN(8);
+        __user_bss_start = .;
+        rtos/rt_shell.o(.bss* COMMON)
+        rtos/ux_demos_core.o(.bss* COMMON)
+        rtos/ux_demos_posix.o(.bss* COMMON)
+        rtos/ux_elf.o(.bss* COMMON)
+        rtos/ux_svc_gov.o(.bss* COMMON)
         . = ALIGN(4096);
+        __user_bss_end = .;
         __user_end = .;
     } :user_data
     . = 0x40000000;

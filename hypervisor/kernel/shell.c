@@ -916,11 +916,14 @@ void shell_run(void)
                 editor.pos == editor.len && find_command(editor.line))
                 c = ' ';
             if (edit_key(&editor, c, SHELL_PROMPT, console_puts, host_candidate)) {
+                char cmd[SHELL_BUF_MAX];
+
+                edit_copy(cmd, editor.line);
+                edit_reset(&editor);
                 interrupted = 0;
-                dispatch(editor.line);
+                dispatch(cmd);
                 if (interrupted)
                     console_puts("^C\n");
-                edit_reset(&editor);
                 if (!sched_console_owner)
                     console_puts(SHELL_PROMPT);
             }

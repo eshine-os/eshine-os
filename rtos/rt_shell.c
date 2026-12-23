@@ -859,11 +859,12 @@ char rt_shell_ustack[16384] __attribute__((aligned(16)));
 void rt_shell_task(void *arg)
 {
     (void)arg;
+    edit_reset(&editor);
     init_inittab();
     ux_svc_govern(0);
     ux_puts("Type help for commands or demo to list demos. Ctrl-] returns to host.\n");
     for (;;) {
-        char c;
+        char c, cmd[EDIT_CAP];
 
         ux_puts("rtos> ");
         for (;;) {
@@ -872,8 +873,9 @@ void rt_shell_task(void *arg)
             if (edit_key(&editor, c, "rtos> ", ux_puts, rt_candidate))
                 break;
         }
-        shell_line(editor.line);
+        edit_copy(cmd, editor.line);
         edit_reset(&editor);
+        shell_line(cmd);
         init_poll();
     }
 }
