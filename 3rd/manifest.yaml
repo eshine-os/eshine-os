@@ -17,7 +17,7 @@ components:
     license: GPL-2.0
     source: https://busybox.net
     in-repo: false
-    note: GPL 仓外隔离(站 40 先例);构建配方 tools/build-busybox.sh 入仓
+    note: GPL 仓外隔离(站 40 先例);构建配方 tools/deps/build-busybox.sh 入仓
 
   - name: cjson
     version: 1.7.18
@@ -33,7 +33,7 @@ components:
     license: Zlib
     source: https://github.com/madler/zlib
     upstream-sha256: 17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c
-    note: Deterministically pruned via tools/prune-zlib.py from GitHub codeload archive (removed contrib/ Ada GPL-2.0+ and DotZLib BSL-1.0, keeping only 24 pure-Zlib core files + root dir); notice in 3rd/notices/zlib-LICENSE.txt
+    note: Deterministically pruned via tools/deps/prune-zlib.py from GitHub codeload archive (removed contrib/ Ada GPL-2.0+ and DotZLib BSL-1.0, keeping only 24 pure-Zlib core files + root dir); notice in 3rd/notices/zlib-LICENSE.txt
     in-repo: true
     artifact: 3rd/zlib-1.3.1-core.tar.gz
     sha256: 2913cd2e0109a21eee95227accdb7a69bfd8cc3636adaef0a9a515299c22be78
@@ -43,7 +43,7 @@ components:
     license: GPL-2.0
     source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz
     in-repo: false
-    note: vm2 客内核(GPL 仓外隔离;构建配方 scripts/build-linux.sh 入仓)
+    note: vm2 客内核(GPL 仓外隔离;构建配方 scripts/build/build-linux.sh 入仓)
 
   - name: gcc
     version: 13.3.0

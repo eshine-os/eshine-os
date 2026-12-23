@@ -41,9 +41,9 @@ docker run --rm -e GCC_PIN="$GCC_PIN" -e BINUTILS_PIN="$BINUTILS_PIN" \
     echo "pin ok: gcc $gccv / binutils $ldv / qemu $qv"
 
     echo "== rebuild from tree (3rd x3 + make demos + make -B) =="
-    quiet /work/logs/musl.log bash tools/build-musl.sh
-    quiet /work/logs/cjson.log bash tools/build-cjson.sh
-    quiet /work/logs/zlib.log bash tools/build-zlib.sh
+    quiet /work/logs/musl.log bash tools/deps/build-musl.sh
+    quiet /work/logs/cjson.log bash tools/deps/build-cjson.sh
+    quiet /work/logs/zlib.log bash tools/deps/build-zlib.sh
     quiet /work/logs/demos.log make demos
     quiet /work/logs/make.log make -B
     grep -qE "warning:|error:" /work/logs/make.log && {

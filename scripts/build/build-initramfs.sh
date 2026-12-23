@@ -69,7 +69,7 @@ done
 echo "== 打包 newc(定长 ${SLOT} 槽) =="
 INITRAMFS_TMP=$(mktemp -- "$DIR/initramfs.cpio.tmp.XXXXXX")
 trap 'rm -f -- "$INITRAMFS_TMP"' EXIT
-python3 "$REPO/tools/mkinitcpio.py" "$ROOT" --size "$SLOT" \
+python3 "$REPO/tools/image/mkinitcpio.py" "$ROOT" --size "$SLOT" \
         --dev console:5:1 --dev null:1:3 --dev dev/null:1:3 \
         --dev dev/mem:1:1 > "$INITRAMFS_TMP"
 

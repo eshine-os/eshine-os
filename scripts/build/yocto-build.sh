@@ -9,7 +9,7 @@ Poky="$ESHINE_POKY_DIR"
 BUILD="$ESHINE_YOCTO_BUILD"
 
 if [ ! -d "$Poky/bitbake" ] || [ ! -f "$BUILD/conf/local.conf" ]; then
-    echo "setup first: $REPO/scripts/setup-yocto.sh" >&2
+    echo "setup first: $REPO/scripts/build/setup-yocto.sh" >&2
     exit 2
 fi
 
@@ -30,14 +30,14 @@ missing = [p for p in ("GPL-3.0*", "LGPL-3.0*", "AGPL-3.0*") if p not in vals]
 if missing:
     sys.stderr.write(
         "ERROR: %s missing INCOMPATIBLE_LICENSE families: %s "
-        "(re-run scripts/setup-yocto.sh or update local.conf)\n"
+        "(re-run scripts/build/setup-yocto.sh or update local.conf)\n"
         % (path, ", ".join(missing))
     )
     sys.exit(2)
 PYEOF
 
 # Refresh the source archive so BitBake sees changes to HEAD.
-bash "$REPO/scripts/archive-source.sh" > /dev/null
+bash "$REPO/scripts/release/archive-source.sh" > /dev/null
 
 cd "$BUILD"
 . "$Poky/oe-init-build-env" "$BUILD" > /dev/null 2>&1

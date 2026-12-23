@@ -34,5 +34,7 @@ stages:
           - python3 -m pip install --no-cache-dir reuse==6.3.0
           - python3 -m reuse lint
           - python3 tools/sbom-check.py
-          - bash scripts/check-host-independence.sh
-          - CI_SUITE=green CI_RETRIES=3 bash scripts/ci-gates.sh all
+          - bash scripts/checks/check-host-independence.sh
+          - bash scripts/checks/syntax.sh
+          - python3 -m unittest discover -s tools/verify/tests -v
+          - CI_SUITE=green CI_RETRIES=3 bash scripts/ci/ci-gates.sh all

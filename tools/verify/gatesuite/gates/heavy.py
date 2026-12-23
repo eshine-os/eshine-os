@@ -21,7 +21,7 @@ def _build(ctx) -> dict[str, str]:
     if _BUILD_CACHE:
         return _BUILD_CACHE
     env = ctx.env
-    rb = subprocess.run(["bash", "scripts/yocto-build.sh"],
+    rb = subprocess.run(["bash", "scripts/build/yocto-build.sh"],
                         capture_output=True, text=True, cwd=env.repo,
                         timeout=1800)
     if rb.returncode != 0:
@@ -120,8 +120,8 @@ def gate_heavy_yocto_image(ctx):
 def gate_heavy_release_scripts(ctx):
     env = ctx.env
     docker_files = ("docker/Dockerfile.build",
-                    "scripts/docker-build.sh",
-                    "scripts/make-release.sh")
+                    "scripts/build/docker-build.sh",
+                    "scripts/release/make-release.sh")
     for p in docker_files:
         if not os.path.isfile(os.path.join(env.repo, p)):
             raise AssertionError("missing: %s" % p)
@@ -139,7 +139,7 @@ def gate_heavy_release_scripts(ctx):
         if r.returncode != 0:
             raise AssertionError("bash -n failed on %s: %s"
                                  % (p, r.stderr.decode()[-200:]))
-    with open(os.path.join(env.repo, "scripts/docker-build.sh"),
+    with open(os.path.join(env.repo, "scripts/build/docker-build.sh"),
               encoding="utf-8") as f:
         dbsh = f.read()
     for needle in ("GCC_PIN", "pin_of", "sbom-check.py"):

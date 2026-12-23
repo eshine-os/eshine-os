@@ -15,8 +15,8 @@ TARBALLS=("$ESHINE_DOWNLOAD_DIR/busybox-${VER}.tar.bz2" \
 BB_URL="https://busybox.net/downloads/busybox-${VER}.tar.bz2"
 
 if [ ! -x "$MUSL/inst/bin/musl-gcc" ] || [ ! -f "$MUSL/inst/lib/musl-gcc.specs" ]; then
-    echo "== musl 安装缺失,先跑 tools/build-musl.sh =="
-    "$REPO/tools/build-musl.sh"
+    echo "== musl 安装缺失,先跑 tools/deps/build-musl.sh =="
+    "$REPO/tools/deps/build-musl.sh"
 fi
 SPECS="$MUSL/inst/lib/musl-gcc.specs"
 # Expose the Linux UAPI headers without pulling in glibc headers.

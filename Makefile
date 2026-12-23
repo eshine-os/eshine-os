@@ -142,13 +142,13 @@ verify-all: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --suite all
 
 ci-smoke: $(TARGET) rtos.bin guest2.bin
-	CI_NO_BUILD=1 bash scripts/ci-smoke.sh
+	CI_NO_BUILD=1 bash scripts/ci/ci-smoke.sh
 
 bootstrap:
 	scripts/bootstrap.sh --all
 
 check-isolation:
-	scripts/check-host-independence.sh
+	scripts/checks/check-host-independence.sh
 
 container-build:
 	scripts/container.sh build

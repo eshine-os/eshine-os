@@ -30,7 +30,7 @@ if [ "$MODE" = "prepare" ] || [ "$MODE" = "all" ]; then
         scripts/bootstrap.sh --fetch
     else
         make udp-demo
-        bash scripts/build-initramfs.sh
+        bash scripts/build/build-initramfs.sh
     fi
     make -j"$(nproc)"
 
@@ -39,7 +39,7 @@ if [ "$MODE" = "prepare" ] || [ "$MODE" = "all" ]; then
     # defect that would fail ~9 gates with a misleading "open failed".
     if ! cpio -it --quiet < rtos/ramfs.cpio | grep -qx 'bin/busybox'; then
         echo "FATAL: rtos/ramfs.cpio has no bin/busybox;" >&2
-        echo "       run tools/build-busybox.sh, then make, before the suite" >&2
+        echo "       run tools/deps/build-busybox.sh, then make, before the suite" >&2
         exit 1
     fi
 

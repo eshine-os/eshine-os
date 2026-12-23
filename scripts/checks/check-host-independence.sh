@@ -11,7 +11,7 @@ FORBIDDEN='(/home/|\$HOME/|~/|/tmp/(musl-build|cjson-build|zlib-build|busybox-bu
 mapfile -t FILES < <(
     { git -C "$REPO" ls-files
       git -C "$REPO" ls-files --others --exclude-standard
-    } | grep -E '^(Makefile|scripts/|tools/|meta-eshine/|docker/|\.github/)' | \
+    } | grep -E '^(Makefile|userland/|tests/|hypervisor/|rtos/|common/|guest/|\.gitee-ci\.yml|scripts/|tools/|meta-eshine/|docker/|\.github/)' | \
     grep -vE '^scripts/(checks/)?check-host-independence\.sh$' | sort -u)
 
 bad=0

@@ -5,10 +5,10 @@
 
 Strips contrib/ (which includes GPL-2.0-or-later Ada bindings and BSL-1.0
 DotZLib code) and other unused directories, keeping only the 24 pure-Zlib
-core source, header, LICENSE, and README files needed by tools/build-zlib.sh.
+core source, header, LICENSE, and README files needed by tools/deps/build-zlib.sh.
 
 Usage:
-  python3 tools/prune-zlib.py <upstream-tar.gz> <output-core-tar.gz>
+  python3 tools/deps/prune-zlib.py <upstream-tar.gz> <output-core-tar.gz>
 """
 import gzip
 import io

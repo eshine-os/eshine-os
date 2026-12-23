@@ -1,1 +1,0 @@
-image/gen_ramfs.py

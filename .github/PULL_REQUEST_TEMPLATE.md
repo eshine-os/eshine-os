@@ -7,7 +7,7 @@
 
 ## Verification
 
-- [ ] `scripts/check-host-independence.sh` passes
+- [ ] `scripts/checks/check-host-independence.sh` passes
 - [ ] `make verify-fast` (or relevant gate) passes
 - [ ] New files include valid SPDX license and copyright headers matching `LICENSING.md`
 - [ ] Commits include `Signed-off-by: Your Name <you@domain.com>`

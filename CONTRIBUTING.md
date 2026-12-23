@@ -55,7 +55,7 @@ make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
    - Keep external artifacts under `.work/` (`ESHINE_WORK`); never hardcode `/home/...` or `$HOME/...` paths in build/CI scripts.
    - Before opening a PR, run:
      ```bash
-     scripts/check-host-independence.sh
+     scripts/checks/check-host-independence.sh
      make verify-fast
      ```
      Include the verification output in your PR description.

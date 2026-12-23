@@ -50,7 +50,7 @@ def main(src, dst, allowlist=None):
         # tree.
         if not os.path.exists(os.path.join(src, "bin", "busybox")):
             print("gen_ramfs: WARN /bin/busybox missing — bsh/run busybox "
-                  "gates will fail; run tools/build-busybox.sh first")
+                  "gates will fail; run tools/deps/build-busybox.sh first")
         for root, dirs, files in os.walk(src):
             dirs.sort()
             for fn in sorted(files):

@@ -43,9 +43,9 @@ jobs:
              ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base="HEAD~1"
           fi
-          python3 scripts/check-commit-msg.py --range "$base..HEAD"
+          python3 scripts/checks/check-commit-msg.py --range "$base..HEAD"
       - name: host independence
-        run: scripts/check-host-independence.sh
+        run: scripts/checks/check-host-independence.sh
       - name: shell & python syntax
         run: bash scripts/checks/syntax.sh
       - name: gate registry & ledger tests
@@ -56,12 +56,10 @@ jobs:
         run: python3 tools/sbom-check.py
 
   artifacts:
-    # Guest artifacts (Linux Image, 8MiB initramfs, musl busybox) are
-    # built once per cache generation and shared with every green shard.
-    # The key hashes the artifact manifests and build recipes so a patch
-    # to tools/build-busybox.sh invalidates the cache.  On a restore-keys
-    # hit, scripts/bootstrap.sh checks per-artifact recipe stamps under
-    # .work/stamps/ and rebuilds only the stale component.
+    # Cache expensive dependencies. Each offline shard rebuilds the
+    # UDP demo and VM2 initramfs from its own checkout.
+    outputs:
+      cache_key: ${{ steps.work-cache.outputs.cache-primary-key }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -88,7 +86,7 @@ jobs:
             -e ESHINE_WORK="$PWD/.work" -e HOME=/workdir/home \
             -e TMPDIR=/workdir/tmp \
             -w "$PWD" eshine-build:ci \
-            bash scripts/ci-gates.sh prepare
+            bash scripts/ci/ci-gates.sh prepare
       - name: save guest artifact cache
         if: steps.work-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -96,7 +94,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
+          key: ${{ steps.work-cache.outputs.cache-primary-key }}
 
   green:
     needs: artifacts
@@ -114,8 +112,8 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
-          restore-keys: eshine-work-${{ runner.os }}-
+          key: ${{ needs.artifacts.outputs.cache_key }}
+          fail-on-cache-miss: true
       - name: build toolchain image
         run: docker build -t eshine-build:ci -f docker/Dockerfile.build .
       - name: prepare + green suite (shard ${{ matrix.shard }}/3)
@@ -132,7 +130,7 @@ jobs:
             -e TMPDIR=/workdir/tmp \
             -e CI_SKIP_FETCH -e CI_SHARD \
             -w "$PWD" eshine-build:ci \
-            bash scripts/ci-gates.sh all
+            bash scripts/ci/ci-gates.sh all
           jq -er '.counts.FLAKY | numbers | "flaky=\(.)"' .work/logs/gates-summary.json >> "$GITHUB_OUTPUT"
       - name: upload gate evidence
         if: failure() || (success() && steps.gates.outputs.flaky != '0')

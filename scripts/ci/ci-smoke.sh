@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Julian Chu
 #
 # Local/container smoke: host boot + EL2 MMU + VM0 boot, no external
-# artifacts.  The full green suite is scripts/ci-gates.sh.
+# artifacts.  The full green suite is scripts/ci/ci-gates.sh.
 #
 # Env:
 #   CI_GATES        optional comma-separated gate IDs or subsystems

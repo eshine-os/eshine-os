@@ -1,1 +1,0 @@
-checks/check-commit-msg.py

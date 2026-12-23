@@ -14,9 +14,9 @@ Assisted-by:, Review-Ref:), model allowlists, ASCII-only text, or rigid
 subject formatting.
 
 Usage:
-  scripts/check-commit-msg.py --file .git/COMMIT_EDITMSG
-  scripts/check-commit-msg.py --range BASE..HEAD
-  scripts/check-commit-msg.py --message-stdin
+  scripts/checks/check-commit-msg.py --file .git/COMMIT_EDITMSG
+  scripts/checks/check-commit-msg.py --range BASE..HEAD
+  scripts/checks/check-commit-msg.py --message-stdin
 """
 import argparse
 import os

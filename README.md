@@ -81,7 +81,7 @@ In a host terminal at the repository root, run `scripts/container.sh make verify
 
 ### 4. Optional — run the same binary on Linux
 
-Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build-initramfs.sh) copies VM0's `/bin/hello` into VM2.
+Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build/build-initramfs.sh) copies VM0's `/bin/hello` into VM2.
 
 1. Repeat step 2 and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
 2. Wait for `Run /init as init process`. Enter `vmconsole 2` and press Enter to reveal `~ #`.

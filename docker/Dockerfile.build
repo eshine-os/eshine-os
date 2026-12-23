@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Julian Chu
 #
 # Pinned toolchain container: same tree, same binaries, any machine.
-# The host-side version audit is scripts/docker-build.sh (it compares
+# The host-side version audit is scripts/build/docker-build.sh (it compares
 # gcc/binutils/qemu against 3rd/manifest.yaml).
 # Keep the emulator and its newer glibc private to the AArch64 process.
 ARG QEMU_BASE=ubuntu:26.04

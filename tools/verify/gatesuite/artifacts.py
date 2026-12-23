@@ -109,10 +109,10 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
                 out.append("missing %s (run make)" % p)
     if tag in ("linux", "linux-udp"):
         if not os.path.exists(env.linux_img):
-            out.append("missing Linux Image %s (scripts/build-linux.sh)"
+            out.append("missing Linux Image %s (scripts/build/build-linux.sh)"
                        % env.linux_img)
         if not os.path.exists(env.initramfs):
-            out.append("missing initramfs %s (scripts/build-initramfs.sh)"
+            out.append("missing initramfs %s (scripts/build/build-initramfs.sh)"
                        % env.initramfs)
         else:
             cmd = [sys.executable, os.path.join(REPO, "tools/image/check_initramfs.py"),
@@ -124,18 +124,18 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
                 out.append(result.stderr.strip() or "invalid initramfs")
     if tag == "busybox":
         if not os.path.exists(env.busybox):
-            out.append("missing musl busybox %s (tools/build-busybox.sh)"
+            out.append("missing musl busybox %s (tools/deps/build-busybox.sh)"
                        % env.busybox)
     if tag == "yocto":
         poky = os.path.join(env.work, "poky")
         build = os.path.join(env.work, "yocto-build")
         if not os.path.exists(os.path.join(poky, "bitbake")):
-            out.append("missing poky/bitbake (scripts/setup-yocto.sh)")
+            out.append("missing poky/bitbake (scripts/build/setup-yocto.sh)")
         if not os.path.exists(os.path.join(build, "conf", "local.conf")):
-            out.append("missing yocto build tree (scripts/setup-yocto.sh)")
+            out.append("missing yocto build tree (scripts/build/setup-yocto.sh)")
     if tag == "docker":
-        for p in ("docker/Dockerfile.build", "scripts/docker-build.sh",
-                  "scripts/make-release.sh"):
+        for p in ("docker/Dockerfile.build", "scripts/build/docker-build.sh",
+                  "scripts/release/make-release.sh"):
             if not os.path.exists(os.path.join(env.repo, p)):
                 out.append("missing %s" % p)
     return out

@@ -37,9 +37,9 @@ quiet() { local log="$1"; shift; "$@" > "$log" 2>&1 || {
     echo "== $1 failed, tail $log =="; tail -20 "$log"; exit 1; }; }
 (
     cd "$SRC"
-    quiet "$ESHINE_LOG_DIR/release-musl.log" bash tools/build-musl.sh
-    quiet "$ESHINE_LOG_DIR/release-cjson.log" bash tools/build-cjson.sh
-    quiet "$ESHINE_LOG_DIR/release-zlib.log" bash tools/build-zlib.sh
+    quiet "$ESHINE_LOG_DIR/release-musl.log" bash tools/deps/build-musl.sh
+    quiet "$ESHINE_LOG_DIR/release-cjson.log" bash tools/deps/build-cjson.sh
+    quiet "$ESHINE_LOG_DIR/release-zlib.log" bash tools/deps/build-zlib.sh
     quiet "$ESHINE_LOG_DIR/release-demos.log" make demos
     quiet "$ESHINE_LOG_DIR/release-make.log" \
         make RAMFS_ALLOWLIST="$ALLOWLIST_REL" -B

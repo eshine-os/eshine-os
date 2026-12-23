@@ -326,7 +326,7 @@ void main(void)
 - fd 为 `{coid, ocb}` 三元组，`open/read/write/close` 是发往服务器的三段消息（Send-Recv-Reply）；通道与命名在 `rt_msg.c`。
 - `rt_srv_boot()`（`rt_fsrv.c:1464`）启动 `ttysrv`（挂名 `/dev/tty`）、`pm`、ramfs 服务器。`srv_pm()`（`:725`）把 shell 的 fd 0/1/2 绑到 `/dev/tty`，随后打印 `srv: pm bound stdio, ramfs files=15`。
 - `sys_read/sys_write`（`sys_fs.c:6/52`）：控制台 fd 查 UART 环形队列（空则 `rt_block_rx()` 等 RX 中断）；其他 fd 经 `rt_fd_read_file/rt_fd_write_file` 发消息到对应服务器。
-- ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
+- ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/image/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
 - `rt_shell_task()`（`rt_shell.c:3122`）：解析 `/etc/inittab`（运行 `/bin/initmark` 等，打印 `init: inittab processed`；respawn 项由 `init_poll()` + `cmd_initrespawn()` 监管）→ 显示 `rtos> `，逐字节 `read(0)` 并解析命令；`run <path>` 在 `rt_shell.c:2916` → `cmd_run()`（`:1289`）→ `cmd_run_args()`。
 
 ---
@@ -360,11 +360,11 @@ VM0 内部链路：
 ## 10. 外围模块与验证体系
 
 - **VM1 测试 guest**（`guest/`）：独立裸机程序，`guest/vm1/main.c` 提供小命令台（SMC 后 PC 校验、vGIC/XVM 测试等）。`xvmacl 1 off` 演示撤权 → `vm_xvm_acl()` → `stage2_window_toggle()`（`stage2.c:87`，摘除 2 MiB 映射并按 `tlbi ipas2e1is` + `tlbi vmalle1is` 顺序刷新）→ VM1 再次访问触发 Stage-2 fault → `guest_fault()` 打印后退役该 VM（`VM_DEAD`），VM0 不受影响。
-- **VM2 Linux**：`vm_cfg.c` 第 2 项（2 vCPU 绑 pCPU1/2，128 MiB，入口 IPA+`0x80000`，DTB 在 RAM 尾）；EL2 模拟 GIC/PL011/virtio-blk/net/rng/con/vsock；`scripts/build-linux.sh` 构建上游 6.6。
+- **VM2 Linux**：`vm_cfg.c` 第 2 项（2 vCPU 绑 pCPU1/2，128 MiB，入口 IPA+`0x80000`，DTB 在 RAM 尾）；EL2 模拟 GIC/PL011/virtio-blk/net/rng/con/vsock；`scripts/build/build-linux.sh` 构建上游 6.6。
 - **RTOS 其余子系统**：`rt_thr/rt_shm/rt_mq/rt_pipe/rt_sock/rt_udp/rt_blk/rt_xvm/rt_part/rt_crash/rt_ham/rt_log_be/rt_slog/rt_procfs` 等（与 `sys_proc/sys_mm/sys_ipc/sys_fs/sys_time` 系统调用实现配套）；`common/eshine_log_core.c` 以 EL2/RT 两套 CFLAGS 编译为 `elog_core_el2.o` 与 `elog_core_rt.o`。
 - **测试与工具**：
   - `tools/verify/gate_suite.py`：fixture 门禁；`--suite smoke`（4 门：01, 02, 05, 06）、`--suite green`（69 门）、`--suite heavy`（55, 56 两门）、`--suite all`（71 门）；`--gates <id>` 单门复现；`--strict-artifacts`；门定义在 `tools/verify/gatesuite/gates/*.py`。
-  - `make host-test`（`tests/unit/` 宿主单测）；`scripts/bootstrap.sh`、`scripts/container.sh`、`scripts/setup-yocto.sh` 等构建/环境脚本；`meta-eshine/` Yocto 层；`3rd/` 第三方账本。
+  - `make host-test`（`tests/unit/` 宿主单测）；`scripts/bootstrap.sh`、`scripts/container.sh`、`scripts/build/setup-yocto.sh` 等构建/环境脚本；`meta-eshine/` Yocto 层；`3rd/` 第三方账本。
 
 ---
 

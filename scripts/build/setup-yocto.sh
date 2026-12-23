@@ -42,6 +42,6 @@ BB_NUMBER_THREADS = "8"
 INCOMPATIBLE_LICENSE = "GPL-3.0* LGPL-3.0* AGPL-3.0*"
 EOF
 
-"$REPO/scripts/archive-source.sh"
+"$REPO/scripts/release/archive-source.sh"
 
 echo "== 就绪: cd $BUILD && source $Poky/oe-init-build-env && bitbake eshine-rtos =="

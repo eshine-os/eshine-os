@@ -11,9 +11,9 @@ Rule (docs/VERSIONING.md):
 - Tags are lightweight; release tags vYY.MM remain annotated.
 
 Usage:
-  scripts/tag-dev-week.py              # current week
-  scripts/tag-dev-week.py --backfill   # every week with commits (idempotent)
-  scripts/tag-dev-week.py --dry-run
+  scripts/release/tag-dev-week.py              # current week
+  scripts/release/tag-dev-week.py --backfill   # every week with commits (idempotent)
+  scripts/release/tag-dev-week.py --dry-run
 """
 import datetime
 import subprocess

@@ -1,1 +1,0 @@
-release/tag-dev-week.py
