@@ -661,7 +661,9 @@ static void shell_help(const char *topic)
                 "Checks   selftest  utest  health  smpstat  fpstat  stackcheck\n"
                 "Shell    echo <text>  run <path> [args...]  bsh [command]  host\n"
                 "Demos    demo <name>  (type demo to list)\n"
-                "Help     help demo | run | bsh | console | log | ham | debug\n");
+                "Help     help demo | run | bsh | console | log | ham | debug\n"
+                "Console  Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
+                "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
     } else if (ux_streq(topic, "demo")) {
         list_demos();
     } else if (ux_streq(topic, "run") || ux_streq(topic, "bsh")) {

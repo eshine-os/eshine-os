@@ -406,10 +406,19 @@ static void cmd_fault(void)
     puts_uart("unreachable\n");
 }
 
+static void cmd_help(void)
+{
+    puts_uart("Commands: echo <text>  sleep [1-9]  selftest  yield  host  exit\n"
+              "Tests: smctest  cntptest  vgictest  xvm  spin  dwrite  dread  fault\n"
+              "Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
+              "         Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
+}
+
 static const struct {
     const char *name;
     void (*fn)(void);
 } guest_cmds[] = {
+    { "help",     cmd_help },
     { "exit",     cmd_exit },
     { "yield",    cmd_yield },
     { "smctest",  cmd_smctest },
@@ -487,7 +496,7 @@ void guest_main(void)
                 puts_uart(linebuf + 5);
                 puts_uart("\n");
             } else if (linebuf[0]) {
-                puts_uart("guest: try echo <text> | sleep | spin | dwrite | dread | host | exit\n");
+                puts_uart("guest: unknown command (try help)\n");
             }
             idx = 0;
             puts_uart(PROMPT);

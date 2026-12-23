@@ -160,9 +160,10 @@ static void cmd_help(const char *args)
             console_puts("  ");
             console_puts(entry->name);
         }
-        console_puts("\n\n"
+        console_puts("\n"
             "  Details: help <command>  (e.g. help vmconsole)\n"
-            "  Console: Ctrl-] returns here from a guest.\n");
+            "  Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
+            "           Ctrl-] or Ctrl-^ then h returns to the hypervisor.\n");
         return;
     }
 
