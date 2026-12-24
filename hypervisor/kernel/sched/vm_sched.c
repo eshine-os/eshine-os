@@ -534,12 +534,8 @@ bool sched_pump(void)
     }
     for (n = 0; n < ESHINE_MAX_VMS; n++) {
         u32 id = (rr_next + n) % ESHINE_MAX_VMS;
-        struct eshine_vm *vm = &vm_table[id];
 
         if (!vm_on_cpu(id, cpu_id()))
-            continue;
-        if (sched_console_owner &&
-            vm_of_vcpu(sched_console_owner) != vm)
             continue;
         {
             u32 vi;
