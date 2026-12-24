@@ -11,17 +11,14 @@ from tempfile import NamedTemporaryFile
 from typing import NamedTuple
 
 MIB = 1 << 20
-RAM = (0x40000000, 512 * MIB)
-EL2 = (0x40200000, 8 * MIB)  # Includes the persistent last page.
-XVM = (0x52000000, 2 * MIB)
+EL2_VA_LIMIT = 1 << 39
+EL2_DEFAULT = (0x40200000, 8 * MIB)  # Includes the persistent last page.
+RAM_512M = (0x40000000, 512 * MIB)
+RAM_8G = (0x40000000, 8192 * MIB)
+XVM_DEFAULT = (0x52000000, 2 * MIB)
+XVM_HIGH = (0x102000000, 2 * MIB)
 BOOT_CPU = 0
 SEC_STACK_SIZE = 4096
-# Logical CPU order, physical redistributor frame count.
-TOPOLOGIES = {
-    ("qemu_virt", "4c"): (tuple(range(4)), 4),
-    ("qemu_virt", "8c"): (tuple(range(8)), 8),
-    ("rk3588", "4c"): ((0, 0x100, 0x200, 0x300), 8),
-}
 FRAME_MS = 100
 INITRD = (0x4000000, 8 * MIB)  # VM2 offset, reserved size
 BOOT_SP_OFF = 2 * MIB
@@ -40,12 +37,39 @@ class Guest(NamedTuple):
     vnet: bool
 
 
+class Profile(NamedTuple):
+    affinity: tuple
+    frames: int
+    ram: tuple
+    el2: tuple
+    xvm: tuple
+    guests: tuple
+    ipa_bits: int
+
+
 # Tuple index is the VM ID. Entry and DTB offsets are relative to guest RAM.
-GUESTS = (
+GUESTS_DEFAULT = (
     Guest(0x50000000, 16 * MIB, (0, 3), 50, 0, 0xf00000, True, True, True),
     Guest(0x51000000, 16 * MIB, (0,), 40, 0, 0xf00000, True, True, False),
     Guest(0x58000000, 128 * MIB, (1, 2), 90, 0x80000, 0x7f00000, False, False, True),
 )
+
+GUESTS_HIGH_PA = (
+    Guest(0x50000000, 16 * MIB, (0, 3), 50, 0, 0xf00000, True, True, True),
+    Guest(0x100000000, 16 * MIB, (0,), 40, 0, 0xf00000, True, True, False),
+    Guest(0x108000000, 128 * MIB, (1, 2), 90, 0x80000, 0x7f00000, False, False, True),
+)
+
+PROFILES = {
+    ("qemu_virt", "4c"): Profile(
+        tuple(range(4)), 4, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
+    ("qemu_virt", "8c"): Profile(
+        tuple(range(8)), 8, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
+    ("qemu_virt", "12c8g"): Profile(
+        tuple(range(12)), 12, RAM_8G, EL2_DEFAULT, XVM_HIGH, GUESTS_HIGH_PA, 36),
+    ("rk3588", "4c"): Profile(
+        (0, 0x100, 0x200, 0x300), 8, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
+}
 
 
 def constants(path, prefix):
@@ -54,23 +78,30 @@ def constants(path, prefix):
         rf"^#define +{prefix}(\w+) +(0x[0-9a-fA-F]+|[0-9]+)UL\b", source, re.M)}
 
 
-def validate(board, profile, affinity, frames, online, ipa):
+def validate(board, profile, spec, online, ipa):
     def require(ok, detail):
         if not ok:
             raise ValueError(f"{board}/{profile}: {detail}")
 
+    m = re.fullmatch(r"(\d+)c(?:\d+g)?", profile)
+    require(m is not None, f"invalid profile name {profile}")
     capacity = len(online)
-    require(capacity == int(profile[:-1]), f"invalid CPU count {capacity}")
+    require(capacity == int(m.group(1)), f"invalid CPU count {capacity}")
     require(BOOT_CPU in online and BOOT_CPU == 0, "timer and shell require logical CPU0")
-    require(len(affinity) == len(set(affinity)) == capacity
-            and all(a & ~0xff00ffffff == 0 for a in affinity),
-            f"invalid MPIDR affinity table {affinity}")
-    require(len(online) <= frames, "insufficient GICR frames")
-    require(len(GUESTS) == 3 and FRAME_MS == 100, "expected three domains and 100 ms frame")
-    require(RAM == (0x40000000, 512 * MIB), f"unsupported RAM window {RAM}")
-    regions = {"EL2": EL2}
+    require(len(spec.affinity) == len(set(spec.affinity)) == capacity
+            and all(a & ~0xff00ffffff == 0 for a in spec.affinity),
+            f"invalid MPIDR affinity table {spec.affinity}")
+    require(len(online) <= spec.frames, "insufficient GICR frames")
+    require(len(spec.guests) == 3 and FRAME_MS == 100, "expected three domains and 100 ms frame")
+    ram_base, ram_size = spec.ram
+    require(ram_size > 0 and not (ram_base % (2 * MIB) or ram_size % (2 * MIB))
+            and ram_base + ram_size <= EL2_VA_LIMIT,
+            f"unsupported RAM window {spec.ram}")
+    require(32 <= spec.ipa_bits <= 39, f"unsupported guest IPA width {spec.ipa_bits}")
+    ipa_limit = 1 << spec.ipa_bits
+    regions = {"EL2": spec.el2}
     owners = {}
-    for i, g in enumerate(GUESTS):
+    for i, g in enumerate(spec.guests):
         name = f"VM{i}"
         require(1 <= len(g.pin) <= 2 and len(set(g.pin)) == len(g.pin)
                 and set(g.pin) <= set(online), f"{name} invalid binding {g.pin}")
@@ -84,7 +115,7 @@ def validate(board, profile, affinity, frames, online, ipa):
         require(g.eligible == (i in (0, 1)) and g.allow == g.eligible,
                 f"{name} incompatible shared memory ACL")
         require(g.vnet == (i in (0, 2)), f"{name} network slot mismatch")
-        require(BOOT_SP_OFF < g.dtb and ipa["RAM_IPA"] + g.size <= ipa["RAM_IPA_END"],
+        require(BOOT_SP_OFF < g.dtb and ipa["RAM_IPA"] + g.size <= ipa_limit,
                 f"{name} invalid boot SP or IPA window")
         require(i == 2 or g.entry == 0, f"{name} raw image must start at RAM base")
         regions[name] = (g.pa, g.size)
@@ -92,18 +123,18 @@ def validate(board, profile, affinity, frames, online, ipa):
         require(len(ids) == 1 or (cpu == 0 and ids == [0, 1]),
                 f"CPU{cpu} sharing conflict {ids}")
     offset, length = INITRD
-    require(GUESTS[2].entry < offset and length > 0 and offset + length <= GUESTS[2].dtb,
+    require(spec.guests[2].entry < offset and length > 0 and offset + length <= spec.guests[2].dtb,
             f"VM2 initrd {INITRD} must fit between Image and DTB")
-    regions["XVM"] = XVM
-    previous, end = "RAM start", RAM[0]
+    regions["XVM"] = spec.xvm
+    previous, end = "RAM start", ram_base
     for name, (pa, size) in sorted(regions.items(), key=lambda item: item[1]):
         require(size > 0 and not (pa % (2 * MIB) or size % (2 * MIB))
-                and pa + size <= sum(RAM), f"{name} invalid range {pa:#x}+{size:#x}")
+                and pa + size <= ram_base + ram_size, f"{name} invalid range {pa:#x}+{size:#x}")
         require(pa >= end, f"{name} at {pa:#x} overlaps {previous} ending at {end:#x}")
         previous, end = name, pa + size
 
 
-def header(affinity, frames, online):
+def header(spec, online):
     capacity = len(online)
     lines = ["/* Generated by scripts/build/resources.py */", "#pragma once"]
 
@@ -113,23 +144,26 @@ def header(affinity, frames, online):
     define("PLAT_BOOT_SP_OFF", hex(BOOT_SP_OFF) + "UL")
     define("PLAT_HOST_CPUS", capacity)
     bindings = ", ".join(f"vm{i}=" + "/".join(map(str, g.pin))
-                         for i, g in enumerate(GUESTS))
+                         for i, g in enumerate(spec.guests))
     define("PLAT_SMP_SUMMARY", f'"{capacity} pCPUs (host={BOOT_CPU}, {bindings})"')
-    assigned = {cpu for g in GUESTS for cpu in g.pin}
+    assigned = {cpu for g in spec.guests for cpu in g.pin}
     define("PLAT_GUEST_CPU_MASK", hex(sum(1 << cpu for cpu in assigned)))
     define("PLAT_BOOT_CPU", BOOT_CPU)
     define("PLAT_ONLINE_MASK", hex(sum(1 << cpu for cpu in online)))
-    define("PLAT_MPIDRS", ", ".join(map(hex, affinity)))
-    define("PLAT_GICR_FRAMES", frames)
+    define("PLAT_MPIDRS", ", ".join(map(hex, spec.affinity)))
+    define("PLAT_GICR_FRAMES", spec.frames)
     define("PLAT_SEC_STACK_SIZE", SEC_STACK_SIZE)
-    define("PLAT_RAM_BASE", hex(RAM[0]) + "UL")
-    define("PLAT_RAM_SIZE", hex(RAM[1]) + "UL")
-    define("PLAT_XVM_SHM_PA", hex(XVM[0]) + "UL")
-    define("PLAT_XVM_SHM_SIZE", hex(XVM[1]) + "UL")
+    define("PLAT_RAM_BASE", hex(spec.ram[0]) + "UL")
+    define("PLAT_RAM_SIZE", hex(spec.ram[1]) + "UL")
+    define("PLAT_EL2_MAP_SIZE", hex(spec.el2[1]) + "UL")
+    define("PLAT_GUEST_IPA_BITS", f"{spec.ipa_bits}U")
+    define("PLAT_GUEST_RAM_IPA_LIMIT", hex(1 << spec.ipa_bits) + "UL")
+    define("PLAT_XVM_SHM_PA", hex(spec.xvm[0]) + "UL")
+    define("PLAT_XVM_SHM_SIZE", hex(spec.xvm[1]) + "UL")
     define("PLAT_FRAME_MS", f"{FRAME_MS}UL")
     define("PLAT_DTB_LIMIT", hex(DTB_LIMIT) + "UL")
     shares = []
-    for i, g in enumerate(GUESTS):
+    for i, g in enumerate(spec.guests):
         vm = f"VM{i}_"
         define("PLAT_" + vm + "RAM_PA", hex(g.pa) + "UL")
         define("PLAT_" + vm + "RAM_SIZE", hex(g.size) + "UL")
@@ -138,9 +172,9 @@ def header(affinity, frames, online):
     return "\n".join(lines) + "\n"
 
 
-def domains():
+def domains(spec):
     lines = ["/* Generated domain constants for vm_cfg.c */"]
-    for i, g in enumerate(GUESTS):
+    for i, g in enumerate(spec.guests):
         fields = dict(RAM_IPA="PLAT_GUEST_RAM_IPA", RAM_PA=f"PLAT_VM{i}_RAM_PA",
                       RAM_SIZE=f"PLAT_VM{i}_RAM_SIZE",
                       ENTRY=f"(PLAT_GUEST_RAM_IPA + {g.entry:#x}UL)",
@@ -170,40 +204,41 @@ def main():
     args = parser.parse_args()
     ipa = constants("guest/include/ipa.h", "PLAT_GUEST_")
     irq = constants("hypervisor/drivers/include/gicv3.h", "GIC_SPI_")
-    topology = TOPOLOGIES.get((args.board, args.profile))
-    if topology is None:
+    spec = PROFILES.get((args.board, args.profile))
+    if spec is None:
         parser.error(f"unsupported topology {args.board}/{args.profile}")
-    affinity, frames = topology
-    capacity = len(affinity)
+    capacity = len(spec.affinity)
     online = tuple(range(capacity))
-    validate(args.board, args.profile, affinity, frames, online, ipa)
+    validate(args.board, args.profile, spec, online, ipa)
     base = ipa["RAM_IPA"]
-    layout = dict(EL2_PA=EL2[0], EL2_RECORD=sum(EL2) - 4096, GUEST_IPA=base,
+    layout = dict(EL2_PA=spec.el2[0], EL2_MAP_SIZE=spec.el2[1],
+                  EL2_RECORD=sum(spec.el2) - 4096, GUEST_IPA=base,
                   EL2_SEC_STACK_BYTES=(capacity - 1) * SEC_STACK_SIZE,
                   BOOT_SP=base + BOOT_SP_OFF, VM0_RECORD=base + BOOT_SP_OFF - 4096,
-                  VM0_DTB=base + GUESTS[0].dtb, VM1_DTB=base + GUESTS[1].dtb)
-    loads = [hex(g.pa + g.entry) for g in GUESTS] + [hex(GUESTS[2].pa + INITRD[0])]
-    limits = [GUESTS[0].dtb, GUESTS[1].dtb, INITRD[0] - GUESTS[2].entry, INITRD[1]]
+                  VM0_DTB=base + spec.guests[0].dtb, VM1_DTB=base + spec.guests[1].dtb)
+    loads = [hex(g.pa + g.entry) for g in spec.guests] + [hex(spec.guests[2].pa + INITRD[0])]
+    limits = [spec.guests[0].dtb, spec.guests[1].dtb, INITRD[0] - spec.guests[2].entry, INITRD[1]]
     report = dict(board=args.board, profile=args.profile, capacity=capacity, online=online,
-                  boot_cpu=BOOT_CPU, affinity=affinity,
-                  gicr_frames=frames, secondary_stack_size=SEC_STACK_SIZE,
-                  ram=RAM, el2=EL2, xvm=XVM, frame_ms=FRAME_MS, dtb_limit=DTB_LIMIT,
+                  boot_cpu=BOOT_CPU, affinity=spec.affinity,
+                  gicr_frames=spec.frames, secondary_stack_size=SEC_STACK_SIZE,
+                  ram=spec.ram, el2=spec.el2, xvm=spec.xvm, ipa_bits=spec.ipa_bits,
+                  frame_ms=FRAME_MS, dtb_limit=DTB_LIMIT,
                   ipa=ipa, intid=irq, layout=layout, load_pa=loads, load_limit=limits,
-                  guests=[g._asdict() for g in GUESTS], initrd=INITRD,
+                  guests=[g._asdict() for g in spec.guests], initrd=INITRD,
                   checks="topology, sharing, budgets, PA, offsets, ACL, vnet passed")
     args.out.mkdir(parents=True, exist_ok=True)
     if args.board == "qemu_virt":
-        machine = ["-cpu", "cortex-a57", "-m", str(RAM[1] // MIB), "-smp", str(len(online))]
+        machine = ["-cpu", "cortex-a57", "-m", str(spec.ram[1] // MIB), "-smp", str(len(online))]
         report.update(machine=machine)
         target, boot = "qemu.args", " ".join(machine)
     else:
-        target, boot = "rk3588.args", hex(EL2[0])
+        target, boot = "rk3588.args", hex(spec.el2[0])
     write(args.out / target, f"{boot}\n" + " ".join(loads) + "\n" +
           " ".join(map(str, limits)) + "\n")
     report["config_id"] = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
     write(args.out / "layout.ld", "".join(f"{k} = {v:#x};\n" for k, v in layout.items()))
-    write(args.out / "resources.h", header(affinity, frames, online))
-    write(args.out / "domains.h", domains())
+    write(args.out / "resources.h", header(spec, online))
+    write(args.out / "domains.h", domains(spec))
     write(args.out / "report.json", json.dumps(report, indent=2) + "\n")
 
 

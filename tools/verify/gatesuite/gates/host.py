@@ -165,11 +165,12 @@ def gate_host_boot(ctx):
     s.expect("hypervisor> ", 30.0, start=p)
 
 
-@gate("02.host.mmu", "4-core PSCI online + EL2 Stage-1 MMU W^X L3 split & UART Device+XN",
+@gate("02.host.mmu", "PSCI online + EL2 Stage-1 MMU W^X L3 split, pool & UART Device+XN",
       fixture="host", suites=("smoke", "green"))
 def gate_host_mmu(ctx):
-    for core in (b"cpu1", b"cpu2", b"cpu3"):
-        ctx.s.expect(core + b": online (psci cpu_on)", 10.0)
+    expected_cpus = {"4c": 4, "8c": 8, "12c8g": 12}[ctx.env.profile]
+    for i in range(1, expected_cpus):
+        ctx.s.expect(f"cpu{i}: online (psci cpu_on)".encode(), 10.0)
 
     p = ctx.mark()
     ctx.s.send("el2mmu\n")
@@ -201,7 +202,9 @@ def gate_host_mmu(ctx):
     assert ((tcr >> 16) & 0x7) == 2, "TCR PS must be 40bit(2): %#x" % tcr
 
     assert ttbr0 != 0 and (ttbr0 & 0xFFF) == 0, "TTBR0_EL2 invalid: %#x" % ttbr0
-    assert (cpus & 0xF) == 0xF, "all 4 CPUs must enable EL2 MMU: cpus=%#x" % cpus
+    expected_mask = (1 << expected_cpus) - 1
+    assert (cpus & expected_mask) == expected_mask, (
+        "all %d CPUs must enable EL2 MMU: cpus=%#x" % (expected_cpus, cpus))
 
     def _parse_entry(name: bytes):
         m = re.search(
@@ -242,6 +245,13 @@ def gate_host_mmu(ctx):
     assert ((uart_desc >> 2) & 0x7) == 1, "uart AttrIndx must be 1 (Device): %#x" % uart_desc
     assert ((uart_desc >> 6) & 0x3) == 0, "uart AP must be RW: %#x" % uart_desc
     assert ((uart_desc >> 54) & 0x1) == 1, "uart XN must be 1: %#x" % uart_desc
+
+    pool = re.search(rb"\bpool\s+used=(\d+)/(\d+) pa_bits=(\d+)", out)
+    assert pool, "missing el2mmu pool line: %r" % out[-400:]
+    pool_used, pool_total, pa_bits = (int(x) for x in pool.groups())
+    assert 0 < pool_used <= pool_total, (
+        "invalid el2mmu pool usage: %d/%d" % (pool_used, pool_total))
+    assert pa_bits >= 32, "invalid pa_bits: %d" % pa_bits
 
     p_b = ctx.mark()
     ctx.s.send("board\n")

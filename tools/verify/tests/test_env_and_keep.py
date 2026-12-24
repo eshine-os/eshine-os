@@ -63,6 +63,10 @@ class EnvAndKeepTests(unittest.TestCase):
             self.assertEqual(env.elf, os.path.join(base, "eshine.elf"))
             self.assertEqual(env.rtos_bin, os.path.join(base, "rtos.bin"))
             self.assertEqual(env.guest2, os.path.join(base, "guest2.bin"))
+            env12 = artifacts.load_env({"ESHINE_WORK": td, "ESHINE_PROFILE": "12c8g"})
+            base12 = os.path.join(artifacts.REPO, "build", "qemu_virt", "12c8g")
+            self.assertEqual(env12.profile, "12c8g")
+            self.assertEqual(env12.elf, os.path.join(base12, "eshine.elf"))
             with self.assertRaises(ValueError):
                 artifacts.load_env({"ESHINE_WORK": td, "ESHINE_PROFILE": "16c"})
 

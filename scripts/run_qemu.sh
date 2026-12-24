@@ -8,7 +8,7 @@ profile=${ESHINE_PROFILE:-4c}
 build="$D/build/qemu_virt"
 case "$profile" in
   4c) images="$D" ;;
-  8c) build="$build/8c"; images="$build" ;;
+  8c|12c8g) build="$build/$profile"; images="$build" ;;
   *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
 esac
 IMG="$ESHINE_LINUX_IMAGE"

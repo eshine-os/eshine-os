@@ -49,7 +49,9 @@ static void smp_boot_secondary(u64 cpu)
 
         for (i = 0; i < sizeof(head) - 1; i++)
             rep[r++] = head[i];
-        rep[r++] = (char)('0' + cpu);
+        if (cpu >= 10UL)
+            rep[r++] = (char)('0' + cpu / 10UL);
+        rep[r++] = (char)('0' + cpu % 10UL);
         for (i = 0; i < sizeof(mid) - 1; i++)
             rep[r++] = mid[i];
         for (i = 0; i < 16; i++)

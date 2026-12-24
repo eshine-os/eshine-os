@@ -36,11 +36,11 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 BOARD_DIR := build/$(BOARD)
 ESHINE_PROFILE ?= 4c
-ifeq ($(ESHINE_PROFILE),8c)
+ifneq ($(filter 8c 12c8g,$(ESHINE_PROFILE)),)
 ifneq ($(BOARD),qemu_virt)
-$(error 8c requires BOARD=qemu_virt)
+$(error $(ESHINE_PROFILE) requires BOARD=qemu_virt)
 endif
-BOARD_DIR := $(BOARD_DIR)/8c
+BOARD_DIR := $(BOARD_DIR)/$(ESHINE_PROFILE)
 else ifneq ($(ESHINE_PROFILE),4c)
 $(error unsupported ESHINE_PROFILE=$(ESHINE_PROFILE))
 endif
@@ -273,7 +273,7 @@ ifeq ($(ESHINE_PROFILE),4c)
 	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo $(RAMFS_TOOLS)
 
 else
-	rm -rf build/qemu_virt/8c
+	rm -rf build/qemu_virt/$(ESHINE_PROFILE)
 endif
 
 ESHINE_WORK ?= $(CURDIR)/.work
@@ -329,11 +329,12 @@ HOSTCC ?= cc
 .PHONY: host-test host-cov
 host-test host-cov: unit_dir = $(ESHINE_WORK)/$@
 host-cov: unit_flags = --coverage
-host-test host-cov:
+host-test host-cov: resources
 	@mkdir -p "$(unit_dir)"
-	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c tests/unit/main.c -o "$(unit_dir)/unit.o"
+	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c tests/unit/main.c -o "$(unit_dir)/unit.o"
 	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c common/eshine_log_core.c -o "$(unit_dir)/log.o"
-	@$(HOSTCC) $(unit_flags) "$(unit_dir)/unit.o" "$(unit_dir)/log.o" -o "$(unit_dir)/unit"
-	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda",:)
+	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c hypervisor/arch/arm64/mm/stage2.c -o "$(unit_dir)/stage2.o"
+	@$(HOSTCC) $(unit_flags) "$(unit_dir)/unit.o" "$(unit_dir)/log.o" "$(unit_dir)/stage2.o" -o "$(unit_dir)/unit"
+	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda" "$(unit_dir)/stage2.gcda",:)
 	@"$(unit_dir)/unit"
-	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno",:)
+	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno" "$(unit_dir)/stage2.gcno",:)
