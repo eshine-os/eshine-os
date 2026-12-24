@@ -327,7 +327,23 @@ void main(void)
 - `rt_srv_boot()`（`rt_fsrv.c:1464`）启动 `ttysrv`（挂名 `/dev/tty`）、`pm`、ramfs 服务器。`srv_pm()`（`:725`）把 shell 的 fd 0/1/2 绑到 `/dev/tty`，随后打印 `srv: pm bound stdio, ramfs files=15`。
 - `sys_read/sys_write`（`sys_fs.c:6/52`）：控制台 fd 查 UART 环形队列（空则 `rt_block_rx()` 等 RX 中断）；其他 fd 经 `rt_fd_read_file/rt_fd_write_file` 发消息到对应服务器。
 - ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/image/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
-- `rt_shell_task()`（`rt_shell.c:3122`）：解析 `/etc/inittab`（运行 `/bin/initmark` 等，打印 `init: inittab processed`；respawn 项由 `init_poll()` + `cmd_initrespawn()` 监管）→ 显示 `rtos> `，逐字节 `read(0)` 并解析命令；`run <path>` 在 `rt_shell.c:2916` → `cmd_run()`（`:1289`）→ `cmd_run_args()`。
+- `rt_shell_task()` 解析 `/etc/inittab`，随后从标准输入读取命令。`run <path>` 经 `cmd_run()` 进入 `cmd_run_args()`。
+
+### 8.4 从控制台输入追到前台进程
+
+本节按 `bbbe09e` 静态核对。启动日志里出现 `[vm0] rtos>` 只能说明 VM0 已输出提示符。先看控制台切换回显，确认后续输入交给了哪个命令循环。
+
+| 输入位置 | 入口 | 执行路径 |
+|---|---|---|
+| `hypervisor>` | `hypervisor/kernel/shell.c` | `edit_key()` 收行，`find_command()` 查 EL2 命令表 |
+| `rtos>` | `rtos/user/rt_shell.c` | `rt_shell_task()` 收行，`shell_line()` 分发内建命令 |
+| `ash>` | `cmd_bsh(NULL)` 启动的子进程 | 子进程执行 `/bin/busybox sh -i`，父进程在 `wait_program()` 中等待 |
+
+前两个入口共用 `common/console_edit.h`，各自保存历史、光标和输入缓冲区。跟踪一次 `bsh` 时，注意区分三条路径。
+
+1. **初始化与回收**。`init_run()` 登记 `respawn` 项，`cmd_initrespawn()` 显式启动并等待。`init_poll()` 在一条命令返回后非阻塞回收，不负责自动重启。交互子进程运行期间，父进程不会回到这个循环。
+2. **权限**。`rtos/mm/rt_as.c` 中 `rt_proc_boot_shell()` 给内建进程 `CAP_ALL`。`rt_proc_fork_as()` 将子进程权限限制为父权限与 `CAP_USER` 的交集。能读取同一控制台不代表能执行相同的管理操作。
+3. **中断**。`rtos/syscall/sys_proc.c` 中，控制台进程或已被标记的前台进程由主线程阻塞等待指定子进程时，才向该子进程传递 `console_waited`。等待任意子进程或非阻塞回收不会建立这条链。沿 `rtos/syscall/rt_syscall.c` 的 `sys_console_input()` 可追到 Ctrl-C 对前台程序的退出处理。
 
 ---
 
