@@ -18,6 +18,7 @@ SECTIONS
     .user 0x40200000 : {
         __user_start = .;
         rtos/user/rt_shell.o(.text* .rodata*)
+        rtos/user/rt_init.o(.text* .rodata*)
         common/shell_core_rt.o(.text* .rodata*)
         rtos/user/ux_demos_core.o(.text* .rodata*)
         rtos/user/ux_demos_posix.o(.text* .rodata*)
@@ -28,6 +29,7 @@ SECTIONS
     .user.data : {
         __user_rw_start = .;
         rtos/user/rt_shell.o(.data*)
+        rtos/user/rt_init.o(.data*)
         common/shell_core_rt.o(.data*)
         rtos/user/ux_demos_core.o(.data*)
         rtos/user/ux_demos_posix.o(.data*)
@@ -36,6 +38,7 @@ SECTIONS
         . = ALIGN(8);
         __user_bss_start = .;
         rtos/user/rt_shell.o(.bss* COMMON)
+        rtos/user/rt_init.o(.bss* COMMON)
         common/shell_core_rt.o(.bss* COMMON)
         rtos/user/ux_demos_core.o(.bss* COMMON)
         rtos/user/ux_demos_posix.o(.bss* COMMON)

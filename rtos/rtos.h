@@ -572,6 +572,7 @@ bool rt_take_ctrl_c(void);
 int  rt_getc_nb(void);
 int  rt_rx_pending(void);
 
+void rt_init_task(void *arg);
 void rt_shell_task(void *arg);
 
 void rt_fp_task(void *arg);

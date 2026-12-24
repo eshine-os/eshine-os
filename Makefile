@@ -177,7 +177,7 @@ RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
 RT_INPUTS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
 	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_mm.o \
 	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
-          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
+          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
           rtos/kernel/rt_main.o rtos/arch/arm64/rt_fp.o \
           rtos/kernel/rt_sync.o rtos/ipc/rt_ipc.o rtos/kernel/rt_demo.o rtos/kernel/rt_timer.o \
           rtos/mm/rt_as.o rtos/ipc/rt_msg.o rtos/fs/rt_fsrv.o rtos/drivers/rt_tty.o rtos/fs/rt_ramfs.o rtos/fs/ramfs.o \

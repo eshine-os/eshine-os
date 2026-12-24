@@ -183,91 +183,10 @@ int ux_split(char *args, char **argv, u32 max)
 }
 
 
-#define INIT_RESPAWN_MAX 2
-struct init_spawn {
-    long pid;
-    int argc;
-    char arg[4][48];
-};
-static struct init_spawn init_resp[INIT_RESPAWN_MAX];
-static int init_nresp;
-
-/*
- * Serialize loads so respawn and interactive commands cannot interleave ramfs
- * transfers.
- */
-static void init_drain(void)
-{
-    int i;
-
-    for (i = 0; i < init_nresp; i++) {
-        long st = 0;
-
-        if (init_resp[i].pid <= 0)
-            continue;
-        ux_sys3(ES_NR_wait4, init_resp[i].pid, (long)&st, 0);
-        init_resp[i].pid = 0;
-    }
-}
-
-static long wait_program(long pid)
-{
-    long st = 0;
-    long waited;
-
-    if (pid < 0) {
-        ux_puts("run: fork failed err=");
-        ux_put_dec((u64)(long)-pid);
-        ux_puts("\n");
-        return pid;
-    }
-    waited = ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
-    if (waited < 0) {
-        ux_puts("run: wait failed err=");
-        ux_put_dec((u64)-waited);
-        ux_puts("\n");
-        return waited;
-    }
-    ux_puts("run: exited code=");
-    ux_put_dec((u64)st);
-    ux_puts("\n");
-    return st;
-}
-
 static long cmd_run_args(char *const *argv, int argc)
 {
     init_drain();
-    return wait_program(ux_spawn_exec(argv[0], argc, argv));
-}
-
-static void init_run(char *proc, int wait, int track)
-{
-    char *argv[4];
-    int argc = ux_split(proc, argv, 4);
-    long pid, st = 0;
-
-    if (argc <= 0)
-        return;
-    if (track) {
-        if (init_nresp < INIT_RESPAWN_MAX) {
-            struct init_spawn *sp = &init_resp[init_nresp++];
-            int a, b;
-
-            sp->pid = 0;
-            sp->argc = argc;
-            for (a = 0; a < argc && a < 4; a++)
-                for (b = 0; b < 47 && argv[a][b]; b++)
-                    sp->arg[a][b] = argv[a][b], sp->arg[a][b + 1] = '\0';
-        }
-        return;
-    }
-    pid = ux_spawn_exec(argv[0], argc, argv);
-    if (pid < 0)
-        return;
-    if (wait) {
-        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
-        return;
-    }
+    return init_wait_program(ux_spawn_exec(argv[0], argc, argv));
 }
 
 static u64 sleep_ts[2];
@@ -279,119 +198,6 @@ void ux_sleep_ticks(u32 ticks)
     sleep_ts[1] = (u64)ticks * 10 * 1000 * 1000;
     ux_sys4(ES_NR_futex, (long)&sleep_gate, RT_FUTEX_WAIT, 0,
          (long)sleep_ts);
-}
-
-static void init_poll(void)
-{
-    int i;
-
-    for (i = 0; i < init_nresp; i++) {
-        long st = 0;
-
-        if (init_resp[i].pid <= 0)
-            continue;
-        if (ux_sys3(ES_NR_wait4, init_resp[i].pid, (long)&st, 1) ==
-            init_resp[i].pid)
-            init_resp[i].pid = 0;
-    }
-}
-
-static void cmd_initrespawn(void)
-{
-    int i;
-
-    for (i = 0; i < init_nresp; i++) {
-        long st = 0;
-        char *argv[4];
-        int a;
-
-        for (a = 0; a < 4; a++)
-            argv[a] = init_resp[i].arg[a];
-        ux_puts("init: respawn ");
-        ux_puts(init_resp[i].arg[0]);
-        ux_puts("\n");
-        init_resp[i].pid = ux_spawn_exec(argv[0], init_resp[i].argc, argv);
-        if (init_resp[i].pid > 0) {
-            ux_sys3(ES_NR_wait4, init_resp[i].pid, (long)&st, 0);
-            ux_puts("init: exited code=");
-            ux_put_dec((u64)(u32)st);
-            ux_puts("\n");
-        }
-        else
-            init_resp[i].pid = 0;
-    }
-}
-
-static void init_inittab(void)
-{
-    char buf[192];
-    long fd;
-    u32 n = 0, tries = 0;
-
-    while (tries++ < 200) {
-        fd = ux_sys1(ES_NR_fdopen, (long)"/etc/inittab");
-        if (fd >= 0)
-            break;
-        ux_sleep_ticks(1);
-    }
-    if (fd < 0) {
-        ux_puts("init: no /etc/inittab\n");
-        return;
-    }
-    for (;;) {
-        long r;
-
-        if (n + 64 > sizeof(buf))
-            break;
-        r = ux_sys3(ES_NR_fdread, fd, (long)(buf + n), 64);
-        if (r <= 0)
-            break;
-        n += (u32)r;
-    }
-    ux_sys1(ES_NR_fdclose, fd);
-    buf[n] = '\0';
-    {
-        char *line = buf;
-
-        while (line < buf + n) {
-            char *nl = line, *f[4];
-            int fi = 0, wait = 0, track = 0;
-
-            while (*nl && *nl != '\n')
-                nl++;
-            if (*nl)
-                *nl++ = '\0';
-            if (*line != '#') {
-                char *p = line;
-
-                f[0] = f[1] = f[2] = f[3] = 0;
-                while (*p && fi < 4) {
-                    f[fi++] = p;
-                    while (*p && *p != ':')
-                        p++;
-                    if (*p)
-                        *p++ = '\0';
-                }
-                if (fi == 4 && f[2] && f[3]) {
-                    if (ux_streq(f[2], "sysinit") || ux_streq(f[2], "wait"))
-                        wait = 1;
-                    else if (ux_streq(f[2], "respawn"))
-                        track = 1;
-                    else if (!ux_streq(f[2], "once"))
-                        goto next;
-                    init_run(f[3], wait, track);
-                    ux_puts("init: ");
-                    ux_puts(f[2]);
-                    ux_puts(" ");
-                    ux_puts(f[3]);
-                    ux_puts("\n");
-                }
-            }
-next:
-            line = nl;
-        }
-    }
-    ux_puts("init: inittab processed\n");
 }
 
 static void cmd_run(char *args)
@@ -437,7 +243,7 @@ static void cmd_bsh(char *args)
         ux_sys1(ES_NR_exit, 126);
         return;
     }
-    wait_program(pid);
+    init_wait_program(pid);
 }
 
 void ux_fd_dump(const char *path, const char *tag)
@@ -907,8 +713,6 @@ void rt_shell_task(void *arg)
 {
     (void)arg;
     edit_reset(&editor);
-    init_inittab();
-    ux_svc_govern(0);
     ux_puts("Type help for commands or demo to list demos. Ctrl-] returns to host.\n");
     for (;;) {
         char c, cmd[EDIT_CAP];

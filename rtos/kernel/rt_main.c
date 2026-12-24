@@ -246,7 +246,7 @@ void guest_main(void)
      * PM owns first dispatch. Keep the shell off the ready queue until
      * descriptors 0..2 are bound, before init can open any files.
      */
-    shell_task = rt_task_prepare_el0("shell", rt_shell_task, NULL, 5,
+    shell_task = rt_task_prepare_el0("shell", rt_init_task, NULL, 5,
                                      rt_shell_ustack + sizeof(rt_shell_ustack));
     if (!shell_task)
         rt_panic("boot: shell allocation failed", 0);
