@@ -269,6 +269,7 @@ static void smccc_dispatch(struct vcpu *v)
             v->gprs[0] = 0xfffffff6UL;
         } else {
             memset(tv->gprs, 0, sizeof(tv->gprs));
+            vcpu_sysregs_reset(tv);
             tv->pc = v->gprs[2];
             tv->sp = 0UL;
             tv->pstate = 0x3C5UL;

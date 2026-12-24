@@ -241,14 +241,9 @@ static int start_reserved(u32 id)
         virtio_net_attach(vm);
     if (!resumed) {
         /*
-         * Reset stage-1 state at creation so later entries preserve guest
-         * changes.
+         * Flush Stage-2 entries at creation; per-vCPU EL1 sysregs are
+         * reset in vm_create() and loaded on entry.
          */
-        u64 sctlr;
-
-        __asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
-        sctlr &= ~1UL;
-        __asm__ volatile("msr sctlr_el1, %0" :: "r"(sctlr));
         vcpu_flush_tables(vm->space.vttbr);
     }
     console_lock();

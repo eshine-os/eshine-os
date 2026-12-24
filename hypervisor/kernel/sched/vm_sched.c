@@ -363,13 +363,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         vgic_inject_virtio_spi(GIC_SPI_VSOCK);
     }
     /* Load the guest timer last to minimize the interval before entry. */
-    __asm__ volatile("msr vmpidr_el2, %0" :: "r"(0x80000000UL | v->idx));
     fpsimd_load(v);
-    __asm__ volatile("msr vbar_el1, %0" :: "r"(v->vbar));
-    __asm__ volatile("msr cpacr_el1, %0" :: "r"(v->cpacr));
-    __asm__ volatile("msr tcr_el1, %0" :: "r"(v->tcr));
-    __asm__ volatile("msr ttbr0_el1, %0" :: "r"(v->ttbr0));
-    __asm__ volatile("msr sctlr_el1, %0" :: "r"(v->sctlr));
+    vcpu_sysregs_load(v);
     __asm__ volatile("msr cntv_cval_el0, %0" :: "r"(v->vtimer_cval));
     __asm__ volatile("msr cntv_ctl_el0, %0" :: "r"(v->vtimer_ctl));
     /*
@@ -389,11 +384,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     sched_frt_leave(id);
     __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(v->vtimer_ctl));
     __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(v->vtimer_cval));
-    __asm__ volatile("mrs %0, sctlr_el1" : "=r"(v->sctlr));
-    __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(v->ttbr0));
-    __asm__ volatile("mrs %0, tcr_el1" : "=r"(v->tcr));
-    __asm__ volatile("mrs %0, vbar_el1" : "=r"(v->vbar));
-    __asm__ volatile("mrs %0, cpacr_el1" : "=r"(v->cpacr));
+    vcpu_sysregs_save(v);
     vgic_vcpu_save(v);
     fpsimd_save(v);
     cur_vcpu = NULL;

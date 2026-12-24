@@ -57,6 +57,23 @@ struct vcpu {
     u64 vgic_mi_count;
     u64 vgic_overflow_enq;
     u64 vgic_overflow_drop;
+    /* Guest EL1/EL0 system registers saved across vCPU switches. */
+    u64 ttbr1_el1;
+    u64 mair_el1;
+    u64 amair_el1;
+    u64 tpidr_el0;
+    u64 tpidrro_el0;
+    u64 elr_el1;
+    u64 spsr_el1;
+    u64 esr_el1;
+    u64 far_el1;
+    u64 par_el1;
+    u64 cntkctl_el1;
+    u64 contextidr_el1;
+    u64 csselr_el1;
+    u64 afsr0_el1;
+    u64 afsr1_el1;
+    u64 cntvoff_el2;
 };
 
 _Static_assert(__builtin_offsetof(struct vcpu, tpidr_el1) == 432,
@@ -86,6 +103,9 @@ void vcpu_flush_tables(u64 target);
 
 void fpsimd_save(struct vcpu *v);
 void fpsimd_load(struct vcpu *v);
+void vcpu_sysregs_load(const struct vcpu *v);
+void vcpu_sysregs_save(struct vcpu *v);
+void vcpu_sysregs_reset(struct vcpu *v);
 
 void resume_or_preempt(struct vcpu *v) __attribute__((noreturn));
 void guest_fault(struct vcpu *v, u64 esr) __attribute__((noreturn));
