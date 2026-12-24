@@ -49,7 +49,8 @@ class RetryTest(unittest.TestCase):
         from gatesuite.gates import ham_policy
         ctx = Mock()
         ctx.s.buf = b"pm: stdio bind failed"
-        with patch.object(ham_policy.recipes, "vm0_ready") as ready:
+        with patch.object(ham_policy.recipes, "vm0_ready") as ready, \
+             patch.object(ham_policy.recipes, "shell_line", return_value=0):
             error = FloodError("original")
             ready.side_effect = error
             with self.assertRaises(FloodError) as raised:

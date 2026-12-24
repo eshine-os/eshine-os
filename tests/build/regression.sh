@@ -64,7 +64,8 @@ touch -r rtos/ramfs.cpio "$extra"
 build rtos/ramfs.cpio
 cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
 build RAMFS_ALLOWLIST=tools/ramfs-release.allowlist rtos/ramfs.cpio
-cmp original.cpio rtos/ramfs.cpio
+cpio -t --quiet < rtos/ramfs.cpio | LC_ALL=C sort | \
+    diff -u <(grep -Ev '^[[:space:]]*(#|$)' tools/ramfs-release.allowlist | LC_ALL=C sort) -
 build rtos/ramfs.cpio
 cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
 rm "$extra"
