@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/frt_acct.h"
 #include "kernel/include/spinlock.h"
+#include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/vcpu.h"
@@ -22,6 +23,7 @@ static bool cpu_acct_active[PLAT_HOST_CPUS];
 unsigned long sched_preempts;
 struct vcpu *sched_console_owner;
 volatile unsigned long sched_vtimer_recall[PLAT_HOST_CPUS];
+volatile unsigned long sched_wake_pending[PLAT_HOST_CPUS];
 
 volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 
@@ -63,6 +65,7 @@ void sched_frt_init(void)
         cpu_acct_start[id] = 0UL;
         cpu_acct_vmid[id] = 0U;
         cpu_acct_active[id] = false;
+        sched_wake_pending[id] = 0UL;
     }
     __asm__ volatile("dsb ishst" ::: "memory");
 }
@@ -223,9 +226,11 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
     frt_unlock(id, flags);
 }
 
-/* SEV wakes all CPUs. Only the target should consume the request. */
+/* Latch wakeup before sending a directed SGI so WFI cannot miss it. */
 void sched_poke_cpu(u32 cpu)
 {
-    if (cpu > 0 && cpu < PLAT_HOST_CPUS)
-        __asm__ volatile("sev");
+    if (cpu > 0 && cpu < PLAT_HOST_CPUS) {
+        __atomic_store_n(&sched_wake_pending[cpu], 1UL, __ATOMIC_RELEASE);
+        gicv3_send_sgi(cpu, (u32)GIC_SGI_WAKE);
+    }
 }

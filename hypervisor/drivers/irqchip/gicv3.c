@@ -35,7 +35,7 @@ static void ppi_configure(u64 sgi_base, u32 mask)
     wr32(sgi_base + GICR_ICENABLER0, mask);
     wr32(sgi_base + GICR_ICPENDR0, mask);
     wr32(sgi_base + GICR_ICACTIVER0, mask);
-    for (id = 16; id < 32; id++) {
+    for (id = 0; id < 32; id++) {
         if (!(mask & (1u << id)))
             continue;
         group |= 1u << id;
@@ -183,8 +183,8 @@ static void gicv3_cpu_init(u64 rd, bool secondary)
 {
     gicr_wake(rd);
     ppi_configure(rd + GICR_SGI_OFFSET,
-                  (1u << GIC_PPI_MI) | (1u << GIC_PPI_HPTIMER) |
-                  (1u << GIC_PPI_VTIMER));
+                  (1u << GIC_SGI_WAKE) | (1u << GIC_PPI_MI) |
+                  (1u << GIC_PPI_HPTIMER) | (1u << GIC_PPI_VTIMER));
 
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_EL2_HOST));
     __asm__ volatile("msr icc_sre_el2, %0" :: "r"(3UL));
@@ -677,6 +677,25 @@ void gicv3_eoi_dir(u64 intid)
 void gicv3_eoi_drop(u64 intid)
 {
     __asm__ volatile("msr icc_eoir1_el1, %0" :: "r"(intid));
+}
+
+void gicv3_send_sgi(u32 cpu, u32 sgi)
+{
+    u64 mpidr, aff0, aff1, aff2, aff3, val;
+
+    if (cpu >= PLAT_HOST_CPUS || sgi >= 16U)
+        return;
+    mpidr = host_mpidr[cpu];
+    aff0 = mpidr & 0xFFUL;
+    if (aff0 >= 16UL)
+        return;
+    aff1 = (mpidr >> 8) & 0xFFUL;
+    aff2 = (mpidr >> 16) & 0xFFUL;
+    aff3 = (mpidr >> 32) & 0xFFUL;
+    val = (aff3 << 48) | (aff2 << 32) | ((u64)sgi << 24) |
+          (aff1 << 16) | (1UL << aff0);
+    __asm__ volatile("dsb ishst\n\tmsr icc_sgi1r_el1, %0\n\tisb"
+                     :: "r"(val) : "memory");
 }
 
 void gicv3_secondary_init(u32 cpu)

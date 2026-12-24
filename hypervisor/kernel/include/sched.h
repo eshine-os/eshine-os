@@ -49,7 +49,8 @@ extern struct vcpu *sched_console_owner;
 
 extern volatile unsigned long sched_vtimer_recall[PLAT_HOST_CPUS];
 
-/* SEV can arrive before WFE. Recheck the condition after each wake. */
+/* Directed SGI wakeup pairs with sched_wake_pending before WFI. */
+extern volatile unsigned long sched_wake_pending[PLAT_HOST_CPUS];
 void sched_poke_cpu(u32 cpu);
 extern volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 

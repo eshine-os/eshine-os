@@ -54,13 +54,15 @@ static bool handle_host_tick(bool guest)
             preempt = true;
         }
     }
-    sched_vtimer_sweep();
+    if (sched_vtimer_sweep() && !guest)
+        __atomic_store_n(&sched_wake_pending[cpu_id()], 1UL, __ATOMIC_RELEASE);
     gicv3_eoi_dir(GIC_PPI_HPTIMER);
     return preempt;
 }
 
 static void host_vtimer_irq(void)
 {
+    __atomic_store_n(&sched_wake_pending[cpu_id()], 1UL, __ATOMIC_RELEASE);
     trail_add(15, timer_ticks(), cur_vcpu ? 1 : 0);
     if (sched_vtimer_sweep()) {
         trail_add(6, 1, 0);
@@ -123,6 +125,10 @@ static u64 dispatch_irq(bool guest)
 
     if (guest)
         vm_count_event(cur_vcpu, VM_TRAP_IRQ);
+    if (intid == GIC_SGI_WAKE) {
+        gicv3_eoi_dir(intid);
+        return 0;
+    }
     if (intid == GIC_PPI_HPTIMER)
         return handle_host_tick(guest);
     if (intid == GIC_PPI_VTIMER) {

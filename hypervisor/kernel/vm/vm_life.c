@@ -287,8 +287,10 @@ static void publish_slot(u32 id, bool start)
     }
     vm_life[id].reserved = false;
     vm_slot_unlock(id, flags);
-    if (start)
-        __asm__ volatile("dsb ishst\n\tsev" ::: "memory");
+    if (start) {
+        for (u32 vi = 0; vi < vm_vcpu_count(id); vi++)
+            sched_poke_cpu(vm_host_cpu(id, vi));
+    }
 }
 
 static int manage_slot(u32 id, bool start)
@@ -532,7 +534,8 @@ int vm_kill(u32 id)
         u64 start, freq, now;
 
         /* Wake sleeping pumps and wait briefly for remote vCPUs to drain. */
-        __asm__ volatile("dsb ishst\n\tsev" ::: "memory");
+        for (u32 vi = 0; vi < vm_vcpu_count(id); vi++)
+            sched_poke_cpu(vm_host_cpu(id, vi));
         __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
         while (__atomic_load_n(&vm_life[id].reserved, __ATOMIC_ACQUIRE) &&

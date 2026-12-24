@@ -561,6 +561,8 @@ void pump_cpu(u32 cpu)
         u32 id, vi;
         bool ran = false;
 
+        __atomic_store_n(&sched_wake_pending[cpu], 0UL, __ATOMIC_RELAXED);
+        __asm__ volatile("dmb ish" ::: "memory");
         for (id = 0; id < ESHINE_MAX_VMS; id++) {
             if (vm_table[id].state != VM_RUNNING)
                 continue;
@@ -571,7 +573,11 @@ void pump_cpu(u32 cpu)
                     ran = true;
             }
         }
-        if (!ran)
-            __asm__ volatile("wfe");
+        if (!ran) {
+            __asm__ volatile("msr daifset, #2" ::: "memory");
+            if (!__atomic_load_n(&sched_wake_pending[cpu], __ATOMIC_ACQUIRE))
+                __asm__ volatile("wfi" ::: "memory");
+            __asm__ volatile("msr daifclr, #2\n\tisb" ::: "memory");
+        }
     }
 }

@@ -12,6 +12,8 @@
 #define GICR_SGI_OFFSET PLAT_GICR_SGI_OFFSET
 #define GICR_STRIDE     PLAT_GICR_STRIDE
 
+#define GIC_SGI_WAKE    0UL
+
 #define GIC_PPI_MI      25UL
 #define GIC_PPI_HPTIMER 26UL
 #define GIC_PPI_VTIMER  27UL
@@ -54,6 +56,7 @@ void gicv3_secondary_init(u32 cpu);
 u64  gicv3_claim(void);
 void gicv3_eoi_dir(u64 intid);
 void gicv3_eoi_drop(u64 intid);
+void gicv3_send_sgi(u32 cpu, u32 sgi);
 
 u64  vgic_read_lr(u32 idx);
 void vgic_write_lr(u32 idx, u64 val);

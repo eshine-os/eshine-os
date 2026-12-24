@@ -54,6 +54,10 @@ build BOARD=rk3588
 cmp build/rk3588/eshine.elf eshine.elf
 build
 cmp original.elf eshine.elf
+build ESHINE_PROFILE=8c
+test -f build/qemu_virt/8c/eshine.elf
+cmp original.elf eshine.elf
+reject '8c requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=8c
 for tree in eshine-vm eshine-linux; do
     cmp "build/qemu_virt/$tree.dtb" "tools/dtb/$tree.dtb"
 done

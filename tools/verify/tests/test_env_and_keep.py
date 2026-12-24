@@ -55,6 +55,17 @@ class EnvAndKeepTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(env.run_dir))
             self.assertTrue(os.path.isdir(env.log_dir))
 
+    def test_load_env_profile_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = artifacts.load_env({"ESHINE_WORK": td, "ESHINE_PROFILE": "8c"})
+            base = os.path.join(artifacts.REPO, "build", "qemu_virt", "8c")
+            self.assertEqual(env.profile, "8c")
+            self.assertEqual(env.elf, os.path.join(base, "eshine.elf"))
+            self.assertEqual(env.rtos_bin, os.path.join(base, "rtos.bin"))
+            self.assertEqual(env.guest2, os.path.join(base, "guest2.bin"))
+            with self.assertRaises(ValueError):
+                artifacts.load_env({"ESHINE_WORK": td, "ESHINE_PROFILE": "16c"})
+
     def test_batch_and_scenario_honor_keep_on_fail(self):
         with tempfile.TemporaryDirectory() as td:
             env = artifacts.load_env({"ESHINE_WORK": td})
