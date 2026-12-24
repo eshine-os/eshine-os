@@ -16,7 +16,7 @@ eshine-os runs its own SMP RTOS alongside Linux 6.6 on QEMU `virt`. Its ARM64 Ty
 
 These QEMU serial excerpts use a BusyBox-enabled VM0. Run `/bin/hello` at `ash>` in VM0 and at `~ #` in VM2. Both guests run the [same static musl binary](tools/ramfs/bin/hello). Both print `musl: hello from /bin/hello`.
 
-[![VM0 and VM2 run /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v7.gif)](https://www.eshine-os.org/#demos)
+<p align="center"><a href="https://www.eshine-os.org/#demos"><img src="https://www.eshine-os.org/assets/demo-boot.v7.gif" width="720" alt="VM0 and VM2 run /bin/hello and both report VM_RUNNING"></a></p>
 
 [Watch demo](https://www.eshine-os.org/#demos) · [RTOS test](tools/verify/gatesuite/gates/userland.py) · [Linux test](tools/verify/gatesuite/gates/linux.py)
 
@@ -93,7 +93,7 @@ Start a new session with `scripts/container.sh run` or `make run` on native Linu
 
 ## Stage-2 fault isolation
 
-[![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v6.gif)](https://www.eshine-os.org/#panel-security)
+<p align="center"><a href="https://www.eshine-os.org/#panel-security"><img src="https://www.eshine-os.org/assets/demo-security.v6.gif" width="720" alt="VM1 faults on a revoked shared page while VM0 stays running in QEMU"></a></p>
 
 1. Leave VM0 running after step 2. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
 2. Enter `vmconsole 1`. Press Enter if the prompt is hidden. At `vm1>`, run `xvm` and wait for `xvm: acked`. Press **Ctrl+]** to return to EL2.
