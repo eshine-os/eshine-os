@@ -7,8 +7,6 @@
 
 struct vcpu *cur_vcpus[PLAT_HOST_CPUS];
 
-static u64 last_vttbr[PLAT_HOST_CPUS];
-
 u64 excp_stacks[PLAT_HOST_CPUS][EL2_EXCP_STACK_SIZE / sizeof(u64)] __attribute__((aligned(16)));
 
 _Static_assert(sizeof(cur_vcpus[0]) == (1U << EL2_VCPU_PTR_SHIFT), "vCPU pointer stride");
@@ -38,11 +36,6 @@ u64 vcpu_run(struct vcpu *v, u64 vttbr)
      */
     __asm__ volatile("msr vtcr_el2, %0" :: "r"(VTCR_VALUE));
     __asm__ volatile("msr vttbr_el2, %0" :: "r"(vttbr));
-    if (last_vttbr[cpu_id()] != vttbr) {
-        last_vttbr[cpu_id()] = vttbr;
-        obs_count_tlbi_switch(cpu_id());
-        __asm__ volatile("tlbi vmalls12e1is; dsb sy; isb");
-    }
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_GUEST));
     __asm__ volatile("msr mdcr_el2, %0" :: "r"(MDCR_GUEST));
     __asm__ volatile("isb");
@@ -64,13 +57,15 @@ void vcpu_exit(void)
 /* The host has already cleared VTTBR. Select the drained VMID explicitly. */
 void vcpu_flush_tables(u64 target)
 {
-    u64 saved;
+    u64 saved, daif;
 
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(daif) :: "memory");
     __asm__ volatile("mrs %0, vttbr_el2\n\t"
                      "msr vttbr_el2, %1\n\tisb\n\tdsb ishst\n\t"
                      "tlbi vmalls12e1is\n\tdsb ish\n\tisb\n\t"
                      "msr vttbr_el2, %0\n\tisb"
                      : "=&r"(saved) : "r"(target) : "memory");
+    __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
     obs_count_tlbi_flush();
 }
 

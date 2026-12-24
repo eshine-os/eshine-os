@@ -107,7 +107,10 @@ int stage2_build(struct vm_space *sp, u64 vmid,
         sp->l3_dev[(d->ipa >> 12) & 0x1FF] = DSC_PAGE(d->pa, d->attr) | DSC_XN;
     }
 
-    sp->vttbr = (u64)sp->pgd | ((vmid & 0xFFUL) << 48);
+    if (vmid >= 255UL)
+        return -1;
+    __asm__ volatile("dsb ishst" ::: "memory");
+    sp->vttbr = (u64)sp->pgd | (((vmid + 1UL) & 0xFFUL) << 48);
     return 0;
 }
 
@@ -118,7 +121,7 @@ int stage2_build(struct vm_space *sp, u64 vmid,
 int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
                          int on)
 {
-    u64 saved_vttbr;
+    u64 saved_vttbr, daif;
     u64 ipa = window->ipa;
     u64 idx, desc;
 
@@ -133,6 +136,7 @@ int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
     if (sp->l2_ram[idx] != (on ? 0UL : desc))
         return -1;
     sp->l2_ram[idx] = on ? desc : 0UL;
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(daif) :: "memory");
     __asm__ volatile("dsb ishst\n\t"
                      "mrs %[saved], vttbr_el2\n\t"
                      "msr vttbr_el2, %[target]\n\t"
@@ -147,6 +151,7 @@ int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
                      : [saved] "=&r"(saved_vttbr)
                      : [target] "r"(sp->vttbr), [ipa_page] "r"(ipa >> 12)
                      : "memory");
+    __asm__ volatile("msr daif, %0" :: "r"(daif) : "memory");
     obs_count_tlbi_flush();
     return 0;
 }
