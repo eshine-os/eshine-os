@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/vcpu.h"
 
 struct vcpu *cur_vcpus[PLAT_HOST_CPUS];
@@ -39,6 +40,7 @@ u64 vcpu_run(struct vcpu *v, u64 vttbr)
     __asm__ volatile("msr vttbr_el2, %0" :: "r"(vttbr));
     if (last_vttbr[cpu_id()] != vttbr) {
         last_vttbr[cpu_id()] = vttbr;
+        obs_count_tlbi_switch(cpu_id());
         __asm__ volatile("tlbi vmalls12e1is; dsb sy; isb");
     }
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_GUEST));
@@ -69,6 +71,7 @@ void vcpu_flush_tables(u64 target)
                      "tlbi vmalls12e1is\n\tdsb ish\n\tisb\n\t"
                      "msr vttbr_el2, %0\n\tisb"
                      : "=&r"(saved) : "r"(target) : "memory");
+    obs_count_tlbi_flush();
 }
 
 void fpsimd_save(struct vcpu *v)

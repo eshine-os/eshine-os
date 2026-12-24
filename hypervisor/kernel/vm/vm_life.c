@@ -4,6 +4,7 @@
 #include "kernel/include/err_handler.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/dtb.h"
 #include "kernel/include/panic.h"
 #include "kernel/include/util.h"
@@ -157,6 +158,7 @@ static int create_reserved(u32 id)
     vuart_init(&vm->vu);
     memset(&vm->virtio, 0, sizeof(vm->virtio));
     vgic_reset(&vm->vgic, vm_descs[id].n_vcpu);
+    obs_vcpu_reset_vm(id);
 
     {
         /* Secondary vCPUs wait for PSCI CPU_ON. */

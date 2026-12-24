@@ -5,6 +5,7 @@
 #include "drivers/include/timer.h"
 #include "kernel/include/console.h"
 #include "kernel/include/elog.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/shell.h"
 #include "kernel/include/vcpu.h"
@@ -75,6 +76,7 @@ void main(void)
     console_init();
     gicv3_init();
     timer_init();
+    obs_cpu_init(0U);
     sched_frt_init();
     vcpu_init();
     console_puts("\n" ESHINE_BANNER "\n");

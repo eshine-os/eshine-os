@@ -7,6 +7,7 @@
 #include "kernel/include/backtrace.h"
 #include "kernel/include/cntp.h"
 #include "kernel/include/console.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/mmio.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/types.h"
@@ -279,6 +280,7 @@ static void smccc_dispatch(struct vcpu *v)
             tv->tpidr_el1 = vi;
             tv->wait_reason = 0UL;
             tv->wait_state = 0UL;
+            obs_vcpu_mark_ready(tvm->vmid, vi, true);
             v->gprs[0] = 0UL;
             sched_poke_cpu(vm_host_cpu(tvm->vmid, vi));
         }
@@ -289,6 +291,7 @@ static void smccc_dispatch(struct vcpu *v)
         }
         v->wait_state = 1UL;
         v->wait_reason = 0UL;
+        obs_vcpu_park(vm_of_vcpu(v)->vmid, v->idx);
         v->exit_reason = VCPU_WAIT;
         vcpu_exit();
     } else if (fn == 0x84000004UL) {  /* AFFINITY_INFO */

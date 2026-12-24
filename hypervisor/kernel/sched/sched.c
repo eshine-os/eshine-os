@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/frt_acct.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/spinlock.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
@@ -128,6 +129,8 @@ bool sched_frt_admit(u32 id, u64 *rem_ticks)
         ok = true;
     }
     frt_unlock(id, flags);
+    if (!ok)
+        obs_count_budget_exhausted(id);
     return ok;
 }
 
@@ -163,6 +166,8 @@ static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
         cpu_acct_active[cpu] = false;
     exhausted = frt_charge_locked(f, start, now, tick_cyc, frame_cyc, is_tick);
     frt_unlock(id, flags);
+    if (exhausted)
+        obs_count_budget_exhausted(id);
     return exhausted;
 }
 
@@ -230,6 +235,7 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
 void sched_poke_cpu(u32 cpu)
 {
     if (cpu > 0 && cpu < PLAT_HOST_CPUS) {
+        obs_count_wakeup_sent(cpu_id());
         __atomic_store_n(&sched_wake_pending[cpu], 1UL, __ATOMIC_RELEASE);
         gicv3_send_sgi(cpu, (u32)GIC_SGI_WAKE);
     }

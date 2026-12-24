@@ -3,6 +3,7 @@
 #include "kernel/include/spinlock.h"
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/shell.h"
 #include "kernel/include/dtb.h"
 #include "kernel/include/panic.h"
@@ -260,8 +261,10 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
                vgic_spi_enabled(&vm->vgic, GIC_SPI_VIRTIO)) ||
               (virtio_net_irq_ready(vm) &&
                vgic_spi_enabled(&vm->vgic, GIC_SPI_VNET)) ||
-              ext_virtio_irq)))
+              ext_virtio_irq))) {
             v->wait_state = 0UL;
+            obs_vcpu_mark_ready(id, vi, true);
+        }
         else if (v->wait_reason == VCPU_WAIT_TIMER &&
                  (v->vtimer_ctl & 1UL)) {
             u64 now_pump;
@@ -315,6 +318,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         }
         v->wait_state = 0UL;
         v->wait_reason = 0UL;
+        obs_vcpu_mark_ready(id, vi, true);
     }
     if (vi < ESHINE_MAX_VCPUS) {
         u32 sintid;
@@ -375,7 +379,9 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     timer_generation[cpu_id()] = vm_life[id].generation;
     timer_owner[cpu_id()] = (id << VTIMER_VI_BITS) | vi;
     sched_frt_enter(id);
+    obs_enter_guest(cpu_id(), id, vi);
     reason = vcpu_run(v, vm->space.vttbr);
+    obs_leave_guest(cpu_id(), id, vi);
     vm_quanta[id]++;
 
     /* Mask IRQs before saving the timer so its state stays with this vCPU. */
@@ -396,6 +402,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         vm_count_event(v, VM_EXIT_PREEMPT);
         sched_preempts++;
         vm_preempt_tick(id);
+        obs_vcpu_mark_ready(id, vi, false);
     } else if (reason == VCPU_WAIT) {
         vm_count_event(v, VM_EXIT_WAIT);
         v->pc += 4;
@@ -406,13 +413,18 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         __asm__ volatile("dmb ish");
         if (vgic_vcpu_has_pending(v) || vgic_spi_pending_for(&vm->vgic, vi)) {
             v->wait_state = 0UL;
+            obs_vcpu_mark_ready(id, vi, true);
         } else if (sched_console_owner == v &&
                    vuart_rx_irq_ready(&vm->vu) &&
                    vgic_spi_enabled(&vm->vgic, GIC_SPI_UART)) {
             v->wait_state = 0UL;
+            obs_vcpu_mark_ready(id, vi, true);
             trail_add(16, ((u64)id << 4) | vi, v->wait_reason);
+        } else {
+            obs_vcpu_park(id, vi);
         }
     } else {
+        obs_vcpu_park(id, vi);
         switch (reason) {
         case VCPU_YIELD:
             vm_count_event(v, VM_EXIT_YIELD);
@@ -574,10 +586,12 @@ void pump_cpu(u32 cpu)
             }
         }
         if (!ran) {
+            obs_enter_idle(cpu);
             __asm__ volatile("msr daifset, #2" ::: "memory");
             if (!__atomic_load_n(&sched_wake_pending[cpu], __ATOMIC_ACQUIRE))
                 __asm__ volatile("wfi" ::: "memory");
             __asm__ volatile("msr daifclr, #2\n\tisb" ::: "memory");
+            obs_leave_idle(cpu);
         }
     }
 }

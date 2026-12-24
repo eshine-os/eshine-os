@@ -5,6 +5,7 @@
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/cntp.h"
 #include "kernel/include/console.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/elog.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/shell.h"
@@ -60,6 +61,7 @@ static shell_handler run_vmnet;
 static shell_handler run_vmdbg;
 static shell_handler run_cntpstat;
 static shell_handler run_vgicstat;
+static shell_handler run_cpustat;
 static shell_handler run_el2mmu;
 static shell_handler run_board;
 static shell_handler run_vms2;
@@ -104,6 +106,7 @@ static const struct shell_command command_help[] = {
     { CMD_INSPECT, "vmdbg", 0, 0, run_vmdbg, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "cntpstat", 0, 0, run_cntpstat, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "vgicstat", 0, 0, run_vgicstat, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "cpustat", 0, 0, run_cpustat, "Usage: cpustat\n  Show per-pCPU and per-vCPU runtime, ready-wait, exit, TLBI, and wakeup counters.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "vms2", 1, 1, run_vms2, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "el2mmu", 0, 0, run_el2mmu, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "gdump", 1, 2, run_gdump, "Usage: gdump <hex-pa> [len-hex]\n"
@@ -307,8 +310,10 @@ static void console_to_vm(u32 id)
         return;
     }
     sched_console_owner = vm_vcpu(id);
-    if (sched_console_owner->wait_state == 1UL)
+    if (sched_console_owner->wait_state == 1UL) {
         sched_console_owner->wait_state = 0UL;
+        obs_vcpu_mark_ready(id, 0U, true);
+    }
     console_puts("console -> vm\n");
     /* Publish the new console owner before flushing buffered output. */
     vm->vu.flush_at = 0;
@@ -593,6 +598,12 @@ static void run_vgicstat(struct shell_call call)
     vgic_dump_stats();
 }
 
+static void run_cpustat(struct shell_call call)
+{
+    (void)call;
+    obs_dump();
+}
+
 static void run_el2mmu(struct shell_call call)
 {
     (void)call;
@@ -778,6 +789,8 @@ int shell_interrupted(void)
 
 void shell_run(void)
 {
+    bool was_idle = false;
+
     console_puts("Commands: help (list)  vmstat (VMs)  version (build)\n");
     console_puts(SHELL_PROMPT);
     for (;;) {
@@ -793,6 +806,10 @@ void shell_run(void)
         }
 
         if (ch >= 0) {
+            if (was_idle) {
+                obs_leave_idle(0U);
+                was_idle = false;
+            }
             char c = (char)ch;
 
             if (sched_console_owner && c == 0x1d) {
@@ -833,8 +850,10 @@ void shell_run(void)
                  * the waiter or the waiter sees the queued byte.
                  */
                 __asm__ volatile("dmb ish");
-                if (v->wait_state == 1UL)
+                if (v->wait_state == 1UL) {
                     v->wait_state = 0UL;
+                    obs_vcpu_mark_ready((u32)vm->vmid, (u32)v->idx, true);
+                }
                 {
                     u64 rpr, ctl, pmr;
 
@@ -865,6 +884,14 @@ void shell_run(void)
             }
             continue;
         }
-        (void)sched_pump();
+        if (sched_pump()) {
+            if (was_idle) {
+                obs_leave_idle(0U);
+                was_idle = false;
+            }
+        } else if (!was_idle) {
+            obs_enter_idle(0U);
+            was_idle = true;
+        }
     }
 }

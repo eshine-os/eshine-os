@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "kernel/include/obs.h"
 #include "kernel/include/reboot_record.h"
 #include "arch/arm64/include/mm.h"
 #include "arch/arm64/mm/stage2_range.h"
@@ -146,5 +147,6 @@ int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
                      : [saved] "=&r"(saved_vttbr)
                      : [target] "r"(sp->vttbr), [ipa_page] "r"(ipa >> 12)
                      : "memory");
+    obs_count_tlbi_flush();
     return 0;
 }

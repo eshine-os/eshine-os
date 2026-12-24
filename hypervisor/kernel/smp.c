@@ -4,6 +4,7 @@
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "kernel/include/console.h"
+#include "kernel/include/obs.h"
 #include "kernel/include/util.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/types.h"
@@ -23,6 +24,7 @@ void secondary_main(u32 cpu)
     const int assigned = (PLAT_GUEST_CPU_MASK & (1UL << cpu)) != 0;
     if (assigned)
         timer_init();
+    obs_cpu_init(cpu);
     {
         char rep[48] = "cpu0";
         const char *status = assigned ? ": online (psci cpu_on)\n"
