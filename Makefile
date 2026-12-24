@@ -263,6 +263,7 @@ $(BOARD_DIR)/rtos.bin: $(BOARD_DIR)/rtos.elf | rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 
 $(GOBJS) $(RTOBJS): Makefile
+$(RTOBJS): $(RESOURCE_DIR)/resources.h
 
 clean:
 ifeq ($(ESHINE_PROFILE),4c)
