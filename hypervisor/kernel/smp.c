@@ -35,7 +35,7 @@ void secondary_main(u32 cpu)
         console_puts(rep);
     }
     /* Signal readiness only after the secondary has printed its banner. */
-    sched_cpu_up[cpu] = 1UL;
+    __atomic_store_n(&sched_cpu_up[cpu], 1UL, __ATOMIC_RELEASE);
     __asm__ volatile("msr daifclr, #2");
     pump_cpu(cpu);
 }

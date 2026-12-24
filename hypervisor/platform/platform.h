@@ -17,8 +17,9 @@
 
 #include "resources.h"
 
-/* Aff0 for virt, Aff1 for the first four RK3588 cores. */
-#define PLAT_CPU_MPIDR(cpu) ((cpu) << PLAT_CPU_AFF_SHIFT)
+#ifndef __ASSEMBLER__
+extern const unsigned long host_mpidr[PLAT_HOST_CPUS];
+#endif
 
 #include "ipa.h"
 

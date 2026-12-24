@@ -14,8 +14,12 @@ _start:
     mrs     x0, mpidr_el1
     ldr     x1, =0xff00ffffff
     and     x0, x0, x1
-    cbnz    x0, 1f
-    msr     tpidr_el2, xzr
+    ldr     x1, =host_mpidr
+    mov     x2, #PLAT_BOOT_CPU
+    ldr     x1, [x1, x2, lsl #3]
+    cmp     x0, x1
+    b.ne    1f
+    msr     tpidr_el2, x2
 
     msr     daifset, #0xf
 
@@ -56,26 +60,30 @@ secondary_entry:
     cmp     x0, #0x8
     bne     1b
     msr     daifset, #0xf
-    sub     x1, x9, #1
-    cmp     x1, #2
-    b.hi    1b                          /* Only contexts 1..3 have stacks */
+    cmp     x9, #PLAT_HOST_CPUS
+    b.hs    1b
+    cmp     x9, #PLAT_BOOT_CPU
+    b.eq    1b
+    mov     x2, #PLAT_ONLINE_MASK
+    lsrv    x2, x2, x9
+    tbz     x2, #0, 1b
     mrs     x1, mpidr_el1
     ldr     x2, =0xff00ffffff
     and     x1, x1, x2
-    cmp     x1, x9, lsl #PLAT_CPU_AFF_SHIFT
+    ldr     x2, =host_mpidr
+    ldr     x2, [x2, x9, lsl #3]
+    cmp     x1, x2
     b.ne    1b
     msr     tpidr_el2, x9
     msr     spsel, #1
     ldr     x0, =secondary_stack_top
-    cmp     x9, #2
-    b.eq    2f
-    cmp     x9, #3
-    b.eq    3f
-    b       4f
-2:  sub     x0, x0, #0x1000
-    b       4f
-3:  sub     x0, x0, #0x2000
-4:  mov     sp, x0
+    /* Skip the boot CPU when numbering slots from the top down. */
+    cmp     x9, #PLAT_BOOT_CPU
+    cset    x1, hi
+    sub     x1, x9, x1
+    mov     x2, #PLAT_SEC_STACK_SIZE
+    msub    x0, x1, x2, x0
+    mov     sp, x0
     mov     x29, xzr
     mov     x30, xzr
     mov     x0, x9

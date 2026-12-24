@@ -130,17 +130,20 @@ static void vgic_vcpu_unlock(struct vcpu *v, u64 d)
     el2_spin_release(&v->vgic_lock, d, true);
 }
 
-/*
- * GICR_TYPER[63:32] is the affinity, not a logical CPU number. Both supported
- * topologies have Aff3 == 0 and fixed 128 KiB GICv3 frames.
- */
 u64 gicr_for_cpu(u32 cpu)
 {
+    u64 mpidr, affinity;
+
+    if (cpu >= PLAT_HOST_CPUS)
+        panic("Invalid GIC redistributor CPU");
+    /* GICR_TYPER packs Aff3 directly above Aff2. */
+    mpidr = host_mpidr[cpu];
+    affinity = (mpidr & 0xffffffUL) | ((mpidr >> 8) & 0xff000000UL);
     for (u32 i = 0; i < PLAT_GICR_FRAMES; i++) {
         u64 rd = GICR_RD_BASE + i * GICR_STRIDE;
         u64 typer = *(volatile u64 *)(rd + GICR_TYPER);
 
-        if ((typer >> 32) == PLAT_CPU_MPIDR(cpu))
+        if ((typer >> 32) == affinity)
             return rd;
         if (typer & (1UL << 4))
             break;
@@ -171,7 +174,7 @@ static u64 local_redistributor(u32 cpu)
     u64 mpidr;
 
     __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    if ((mpidr & 0xff00ffffffUL) != PLAT_CPU_MPIDR(cpu))
+    if (cpu >= PLAT_HOST_CPUS || (mpidr & 0xff00ffffffUL) != host_mpidr[cpu])
         panic("Unexpected host CPU affinity");
     return gicr_for_cpu(cpu);
 }
@@ -200,7 +203,7 @@ static void gicv3_cpu_init(u64 rd, bool secondary)
 
 void gicv3_init(void)
 {
-    u64 rd = local_redistributor(0);
+    u64 rd = local_redistributor(PLAT_BOOT_CPU);
 
     wr32(GICD_BASE + GICD_CTLR, 0);
     gicv3_cpu_init(rd, false);

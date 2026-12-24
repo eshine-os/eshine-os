@@ -7,7 +7,6 @@
 #include "kernel/include/vcpu.h"
 
 #define EL2_BT_MAX_DEPTH   16U
-#define EL2_SEC_STACK_SIZE 0x1000UL
 
 extern char __text_start[];
 extern char __text_end[];
@@ -36,12 +35,14 @@ static bool bt_resolve_stack(u32 cpu, u64 fp, u64 *lo_out, u64 *hi_out)
     if (cpu >= PLAT_HOST_CPUS)
         return false;
 
-    if (cpu == 0U) {
+    if (cpu == PLAT_BOOT_CPU) {
         main_lo = (u64)__stack_bottom;
         main_hi = (u64)__stack_top;
     } else {
-        main_hi = (u64)secondary_stack_top - (u64)(cpu - 1U) * EL2_SEC_STACK_SIZE;
-        main_lo = main_hi - EL2_SEC_STACK_SIZE;
+        u64 slot = cpu - (cpu > PLAT_BOOT_CPU);
+
+        main_hi = (u64)secondary_stack_top - slot * PLAT_SEC_STACK_SIZE;
+        main_lo = main_hi - PLAT_SEC_STACK_SIZE;
         if (main_lo < (u64)secondary_stack_bottom)
             return false;
     }

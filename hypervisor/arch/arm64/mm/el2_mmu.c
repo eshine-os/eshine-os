@@ -51,8 +51,8 @@ _Static_assert(PLAT_GICR_RD_BASE >= EL2_BLK_ALIGN(PLAT_GICD_BASE) &&
                EL2_BLK_ALIGN(PLAT_GICD_BASE) + EL2_BLOCK_SIZE,
                "EL2 GIC redistributors must fit in the GIC 2MB device block");
 
-_Static_assert(PLAT_HOST_CPUS == 4U && PLAT_HOST_CPUS <= PLAT_GICR_FRAMES,
-               "CPU map must match four boot stacks and available GIC frames");
+_Static_assert(PLAT_HOST_CPUS <= 64 && PLAT_HOST_CPUS <= PLAT_GICR_FRAMES,
+               "CPU map must fit online mask and available GIC frames");
 
 static volatile u32 el2_mmu_built;
 static volatile u64 el2_mmu_cpu_on[PLAT_HOST_CPUS];

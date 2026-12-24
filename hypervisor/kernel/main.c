@@ -13,6 +13,9 @@
 
 LOG_MODULE_REGISTER("boot");
 
+/* Read by both EL2 entries before BSS or a stack is available. */
+const unsigned long host_mpidr[PLAT_HOST_CPUS] = { PLAT_MPIDRS };
+
 static void psci_cpu_on(u64 mpidr, u64 ctx, u64 *ret)
 {
     u64 entry;
@@ -34,7 +37,7 @@ static void smp_boot_secondary(u64 cpu)
 {
     u64 ret = 0xdeadbeef;
 
-    psci_cpu_on(PLAT_CPU_MPIDR(cpu), cpu, &ret);
+    psci_cpu_on(host_mpidr[cpu], cpu, &ret);
     {
         char rep[48];
         unsigned int r = 0, i;
@@ -56,6 +59,16 @@ static void smp_boot_secondary(u64 cpu)
     }
 }
 
+static u64 online_mask(void)
+{
+    u64 mask = 0;
+
+    for (u32 cpu = 0; cpu < PLAT_HOST_CPUS; cpu++)
+        if (__atomic_load_n(&sched_cpu_up[cpu], __ATOMIC_ACQUIRE))
+            mask |= 1UL << cpu;
+    return mask;
+}
+
 void main(void)
 {
     el2_mmu_init();
@@ -67,15 +80,17 @@ void main(void)
     console_puts("\n" ESHINE_BANNER "\n");
     LOG_INF("log core up, mods=%u\n", elog_mod_count());
     __asm__ volatile("msr daifclr, #2");
-    for (u32 cpu = 1; cpu < 4; cpu++)
-        smp_boot_secondary(cpu);
+    __atomic_store_n(&sched_cpu_up[PLAT_BOOT_CPU], 1UL, __ATOMIC_RELEASE);
+    for (u32 cpu = 0; cpu < PLAT_HOST_CPUS; cpu++)
+        if (cpu != PLAT_BOOT_CPU && (PLAT_ONLINE_MASK & (1UL << cpu)))
+            smp_boot_secondary(cpu);
     {
         /* Bound the wait so a failed secondary cannot stall boot. */
         u64 t0, hz;
 
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
         __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
-        while (!sched_cpu_up[1] || !sched_cpu_up[2] || !sched_cpu_up[3]) {
+        while (online_mask() != PLAT_ONLINE_MASK) {
             u64 now;
 
             __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
@@ -83,7 +98,7 @@ void main(void)
                 break;
         }
     }
-    if (!sched_cpu_up[1] || !sched_cpu_up[2] || !sched_cpu_up[3])
+    if (online_mask() != PLAT_ONLINE_MASK)
         console_puts("SMP: incomplete host CPU set, check PSCI and GICR\n");
     shell_run();
 }

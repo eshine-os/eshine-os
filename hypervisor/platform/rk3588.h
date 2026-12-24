@@ -11,10 +11,6 @@
 #define PLAT_BOARD_ID            "rk3588"
 #define PLAT_NAME                "RK3588"
 
-/* Host CPUs 0..3 use Aff1, with Aff0, Aff2 and Aff3 zero. */
-#define PLAT_CPU_AFF_SHIFT       8
-#define PLAT_GICR_FRAMES         8U
-
 #define PLAT_EL2_DEV_WINDOWS PLAT_GICD_BASE, PLAT_UART_BASE
 
 /* GIC-600 (GICv3) distributor and redistributor MMIO frames (L1 slot 3) */

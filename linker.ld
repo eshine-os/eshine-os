@@ -57,11 +57,14 @@ SECTIONS
     .secstack (NOLOAD) : {
         . = ALIGN(16);
         secondary_stack_bottom = .;
-        . += 0x3000;
+        . += EL2_SEC_STACK_BYTES;
         secondary_stack_top = .;
     } :data
 
     . = ALIGN(4096);
+    ASSERT(__bss_end <= __stack_bottom && __stack_top <= secondary_stack_bottom &&
+           secondary_stack_top - secondary_stack_bottom == EL2_SEC_STACK_BYTES &&
+           (secondary_stack_top & 15) == 0, "Invalid EL2 stack layout")
     ASSERT(_start == EL2_PA && . <= EL2_RECORD, "EL2 entry or record overlap")
     .reboot_record EL2_RECORD (NOLOAD) : {
         __reboot_page = .;
