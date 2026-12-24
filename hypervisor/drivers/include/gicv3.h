@@ -54,6 +54,7 @@ u64  gicr_for_cpu(u32 cpu);
 u32  gic_vif_lrs(void);
 void gicv3_secondary_init(u32 cpu);
 u64  gicv3_claim(void);
+bool gicv3_quiesce_spi(u32 intid);
 void gicv3_eoi_dir(u64 intid);
 void gicv3_eoi_drop(u64 intid);
 void gicv3_send_sgi(u32 cpu, u32 sgi);

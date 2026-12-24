@@ -14,6 +14,11 @@ static inline u32  rd32(u64 addr)          { return *(volatile u32 *)addr; }
 
 #define GICD_CTLR            0x000
 #define GICD_CTLR_EN_GRP1NS  (1u << 1)
+#define GICD_ISENABLER       0x100
+#define GICD_ICENABLER       0x180
+#define GICD_ISPENDR         0x200
+#define GICD_ICPENDR         0x280
+#define GICD_ISACTIVER       0x300
 #define GICR_TYPER          0x008
 #define GICR_WAKER          0x014
 #define GICR_PROCESSOR_SLEEP (1u << 1)
@@ -199,6 +204,22 @@ static void gicv3_cpu_init(u64 rd, bool secondary)
     if (secondary)
         __asm__ volatile("msr cptr_el2, xzr");
     __asm__ volatile("isb");
+}
+
+/* The polled device has deasserted its line. Never clear active state
+ * on behalf of a CPU that may still own the interrupt. */
+bool gicv3_quiesce_spi(u32 intid)
+{
+    if (intid < 32 || intid >= 1020)
+        return false;
+    u64 bank = GICD_BASE + 4UL * (intid / 32);
+    u32 bit = 1u << (intid % 32);
+
+    wr32(bank + GICD_ICENABLER, bit);
+    wr32(bank + GICD_ICPENDR, bit);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return !((rd32(bank + GICD_ISENABLER) | rd32(bank + GICD_ISPENDR) |
+              rd32(bank + GICD_ISACTIVER)) & bit);
 }
 
 void gicv3_init(void)

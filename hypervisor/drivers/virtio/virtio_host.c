@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "drivers/include/virtio_host.h"
+#include "drivers/include/gicv3.h"
 #include "kernel/include/util.h"
 #include "kernel/include/console.h"
 
@@ -66,14 +67,21 @@ static void submit(u64 base, struct host_queue *q)
     wr(base, VIRTIO_REG_QUEUE_NOTIFY, q->id);
 }
 
-static bool done(u64 base, struct host_queue *q, u32 *length)
+enum completion { WAITING, COMPLETE, INVALID };
+
+static enum completion done(u64 base, struct host_queue *q, u32 *length)
 {
-    if (q->used.idx == q->seen)
-        return false;
+    u16 count = q->used.idx - q->seen;
+    if (!count)
+        return WAITING;
     __asm__ volatile("dmb sy" ::: "memory");
+    if (count != 1 || q->used.ring[q->seen % N].id != 0) {
+        console_puts("virtio invalid host completion\n");
+        return INVALID;
+    }
     *length = q->used.ring[q->seen++ % N].len;
     wr(base, VIRTIO_REG_INT_ACK, 3);
-    return true;
+    return COMPLETE;
 }
 
 /* Legacy MMIO only. Never republish a PFN until reset and IRQ deassertion
@@ -82,7 +90,12 @@ static bool reset_transport(u64 base)
 {
     wr(base, VIRTIO_REG_STATUS, 0);
     __asm__ volatile("dsb sy" ::: "memory");
-    if (rd(base, VIRTIO_REG_STATUS) || rd(base, VIRTIO_REG_INT_STATUS)) {
+    bool idle = !rd(base, VIRTIO_REG_STATUS) && !rd(base, VIRTIO_REG_INT_STATUS);
+#ifdef PLAT_VIRTIO_INTID_BASE
+    u32 slot = (base - PLAT_VIRTIO_MMIO_BASE) / 0x200UL;
+    idle = idle && gicv3_quiesce_spi(PLAT_VIRTIO_INTID_BASE + slot);
+#endif
+    if (!idle) {
         console_puts("virtio reset unconfirmed, quarantined base=");
         console_puthex(base);
         console_puts("\n");
@@ -108,7 +121,7 @@ void host_io_stop(void)
         console_puts("vm2 host I/O stopped\n");
 }
 
-static bool transfer(u64 base, struct host_queue *q)
+static bool transfer(u64 base, struct host_queue *q, u32 expected)
 {
     u64 start, now, freq;
     u32 length;
@@ -116,8 +129,14 @@ static bool transfer(u64 base, struct host_queue *q)
     __asm__ volatile("mrs %0, cntpct_el0" : "=r"(start));
     submit(base, q);
     do {
-        if (done(base, q, &length))
+        enum completion state = done(base, q, &length);
+        if (state == COMPLETE && length == expected)
             return true;
+        if (state != WAITING) {
+            console_puts("virtio host transfer rejected\n");
+            reset_transport(base);
+            return false;
+        }
         __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
     } while (now - start < freq);
     /* Caller blocks further submissions until retirement. */
@@ -202,7 +221,7 @@ bool host_block(u32 type, u64 sector, u8 *data, u32 len)
     diskq.desc[0] = (struct vq_desc){(u64)&request, sizeof(request), NEXT, 1};
     diskq.desc[1] = (struct vq_desc){(u64)bounce, len, NEXT | (type ? 0 : WRITE), 2};
     diskq.desc[2] = (struct vq_desc){(u64)&result, 1, WRITE, 0};
-    if (!transfer(disk, &diskq)) {
+    if (!transfer(disk, &diskq, type ? 1 : len + 1)) {
         /* Keep host_has_disk() true, but never reuse the timed-out queue. */
         disk_failed = true;
         return false;
@@ -221,14 +240,20 @@ bool host_send(const u8 *frame, u32 len)
     memset(tx, 0, hdr_len);
     memcpy(tx + hdr_len, frame, len);
     txq.desc[0] = (struct vq_desc){(u64)tx, hdr_len + len, 0, 0};
-    net_failed = !transfer(net, &txq);
+    net_failed = !transfer(net, &txq, 0);
     return !net_failed;
 }
 
 u32 host_receive(u8 *frame, u32 max)
 {
     u32 len, bytes = 0;
-    if (net && !net_failed && rd(net, VIRTIO_REG_STATUS) == HOST_READY && done(net, &rxq, &len)) {
+    if (!net || net_failed || rd(net, VIRTIO_REG_STATUS) != HOST_READY)
+        return 0;
+    enum completion state = done(net, &rxq, &len);
+    if (state == INVALID) {
+        net_failed = true;
+        reset_transport(net);
+    } else if (state == COMPLETE) {
         if (len >= hdr_len + 14 && len <= sizeof(rx) && len - hdr_len <= max) {
             bytes = len - hdr_len;
             memcpy(frame, rx + hdr_len, bytes);

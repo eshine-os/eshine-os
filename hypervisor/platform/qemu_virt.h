@@ -31,6 +31,8 @@
 #define PLAT_UART_IBRD           13u
 #define PLAT_UART_FBRD           1u
 
+/* virt DT SPI 16..47, one per 0x200-byte MMIO transport. */
+#define PLAT_VIRTIO_INTID_BASE   48U
 #define PLAT_VIRTIO_MMIO_BASE    0x0A000000UL
 
 #endif /* ESHINE_PLAT_QEMU_VIRT_H */
