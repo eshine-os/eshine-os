@@ -52,7 +52,7 @@ def _build_env(environ: Mapping[str, str]) -> Env:
     with open(os.path.join(REPO, "VERSION"), encoding="utf-8") as vf:
         version = vf.read().strip()
     profile = environ.get("ESHINE_PROFILE", "4c")
-    if profile not in ("4c", "8c"):
+    if profile not in ("4c", "8c", "12c8g"):
         raise ValueError(f"unsupported QEMU profile {profile}")
     images = REPO if profile == "4c" else os.path.join(REPO, "build", "qemu_virt", profile)
     return Env(
