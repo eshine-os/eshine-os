@@ -35,7 +35,16 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 BOARD_DIR := build/$(BOARD)
-RESOURCE_DIR := $(BOARD_DIR)/resources/4c
+ESHINE_PROFILE ?= 4c
+ifeq ($(ESHINE_PROFILE),8c)
+ifneq ($(BOARD),qemu_virt)
+$(error 8c requires BOARD=qemu_virt)
+endif
+BOARD_DIR := $(BOARD_DIR)/8c
+else ifneq ($(ESHINE_PROFILE),4c)
+$(error unsupported ESHINE_PROFILE=$(ESHINE_PROFILE))
+endif
+RESOURCE_DIR := $(BOARD_DIR)/resources/$(ESHINE_PROFILE)
 BOARD_CFLAGS += -I$(RESOURCE_DIR)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
 # Sort by basename to keep link order independent of subsystem paths.
@@ -58,7 +67,7 @@ all: $(TARGET) rtos.bin guest2.bin
 # Validate once per invocation. The generator preserves unchanged timestamps.
 .PHONY: resources
 resources: scripts/build/resources.py
-	@python3 $< $(BOARD) $(RESOURCE_DIR)
+	@python3 $< $(BOARD) $(RESOURCE_DIR) --profile $(ESHINE_PROFILE)
 
 $(RESOURCE_DIR)/resources.h $(RESOURCE_DIR)/domains.h $(RESOURCE_DIR)/layout.ld: resources
 	@test -f $@
@@ -99,7 +108,11 @@ $(BOARD_DIR)/common/shell_core_rt.o: common/shell_core.c common/shell_core.h
 .PHONY: FORCE
 FORCE:
 $(TARGET) guest2.elf rtos.elf guest2.bin rtos.bin: %: $(BOARD_DIR)/% FORCE
+ifeq ($(ESHINE_PROFILE),4c)
 	@cmp -s $< $@ || { cp $< $@.$$$$ && mv -f $@.$$$$ $@; }
+else
+	@:
+endif
 
 $(BOARD_DIR)/$(TARGET): $(OBJS) linker.ld $(RESOURCE_DIR)/layout.ld
 	$(CC) $(EL2_CFLAGS) -T $(RESOURCE_DIR)/layout.ld $(LDFLAGS) -o $@ $(OBJS)
@@ -252,10 +265,15 @@ $(BOARD_DIR)/rtos.bin: $(BOARD_DIR)/rtos.elf | rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
+ifeq ($(ESHINE_PROFILE),4c)
 	rm -f $(addprefix $(RESOURCE_DIR)/,resources.h domains.h layout.ld report.json qemu.args rk3588.args)
 	rm -f $(BOARD_DIR)/rtos.bin $(BOARD_DIR)/guest2.bin
 	rm -f $(GUEST_DTBS) $(BOARD_DIR)/vm0-profile.h $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
 	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo $(RAMFS_TOOLS)
+
+else
+	rm -rf build/qemu_virt/8c
+endif
 
 ESHINE_WORK ?= $(CURDIR)/.work
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\

@@ -18,7 +18,10 @@ from .session import FloodError
 def qemu_args(env: Env, sock: str, *,
               with_linux: bool = True,
               gdb_port: int | None = None) -> list[str]:
-    path = os.path.join(env.repo, "build", "qemu_virt", "resources", "4c", "qemu.args")
+    build = os.path.join(env.repo, "build", "qemu_virt")
+    if env.profile != "4c":
+        build = os.path.join(build, env.profile)
+    path = os.path.join(build, "resources", env.profile, "qemu.args")
     with open(path, encoding="ascii") as config:
         machine = config.readline().split()
         rtos_pa, guest_pa, image_pa, initrd_pa = config.readline().split()

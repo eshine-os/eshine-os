@@ -4,6 +4,13 @@
 set -euo pipefail
 D="$(cd "$(dirname "$0")/.." && pwd)"
 . "$D/scripts/env.sh"
+profile=${ESHINE_PROFILE:-4c}
+build="$D/build/qemu_virt"
+case "$profile" in
+  4c) images="$D" ;;
+  8c) build="$build/8c"; images="$build" ;;
+  *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
+esac
 IMG="$ESHINE_LINUX_IMAGE"
 INITRD="$ESHINE_INITRAMFS"
 QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
@@ -11,8 +18,8 @@ QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
   read -r -a MACHINE
   read -r RTOS_PA GUEST_PA IMAGE_PA INITRD_PA
   read -r -a LIMITS
-} < "$D/build/qemu_virt/resources/4c/qemu.args"
-files=("$D/rtos.bin" "$D/guest2.bin" "$IMG" "$INITRD")
+} < "$build/resources/$profile/qemu.args"
+files=("$images/rtos.bin" "$images/guest2.bin" "$IMG" "$INITRD")
 for i in "${!files[@]}"; do
   file=${files[i]}
   if (( i >= 2 )) && [[ ! -f $file ]]; then continue; fi
@@ -48,8 +55,8 @@ fi
 exec "$QEMU" -nic none -global virtio-mmio.force-legacy=true "${IO[@]}" \
   -M virt,virtualization=on,gic-version=3 \
   "${MACHINE[@]}" -nographic \
-  -kernel "$D/eshine.elf" \
-  -device loader,file="$D/rtos.bin",addr="$RTOS_PA",force-raw=on \
-  -device loader,file="$D/guest2.bin",addr="$GUEST_PA",force-raw=on \
+  -kernel "$images/eshine.elf" \
+  -device loader,file="$images/rtos.bin",addr="$RTOS_PA",force-raw=on \
+  -device loader,file="$images/guest2.bin",addr="$GUEST_PA",force-raw=on \
   "${EXTRA[@]}" \
   "$@"

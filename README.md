@@ -45,7 +45,9 @@ For Podman, export `ESHINE_CONTAINER_ENGINE=podman` before running the container
 
 For native Linux, install Git, Make, Python 3, AArch64 GCC and binutils, `dtc` and `qemu-system-aarch64`. See the [Ubuntu packages](docker/Dockerfile.build). CI uses QEMU 10.2.1.
 
-Run `make resources` to validate the four-core layout in `scripts/build/resources.py` without compiling. Normal builds do this automatically. The generated platform and domain headers and `report.json` live under `build/<board>/resources/4c/`. The linker uses `layout.ld` from the same directory. Builds check each guest DTB against its RAM, CPU and device layout. VM1 inherits the VM0 device tree with one CPU and one redistributor frame. QEMU launchers and packaging use `qemu.args` for machine options, loader addresses and size limits. RK3588 packaging uses `rk3588.args` and the board-specific binaries. Rebuild the images after changing the layout.
+Run `make resources` to validate the default four-core layout in `scripts/build/resources.py` without compiling. Normal builds do this automatically. The generated platform and domain headers and `report.json` live under `build/<board>/resources/4c/`. The linker uses `layout.ld` from the same directory. Builds check each guest DTB against its RAM, CPU and device layout. VM1 inherits the VM0 device tree with one CPU and one redistributor frame. QEMU launchers and packaging use `qemu.args` for machine options, loader addresses and size limits. RK3588 packaging uses `rk3588.args` and the board-specific binaries. Rebuild the images after changing the layout.
+
+On native Linux, `make ESHINE_PROFILE=8c run` boots QEMU with eight physical CPUs and 512 MiB. VM0 keeps CPUs 0 and 3, VM1 shares CPU0 and VM2 keeps CPUs 1 and 2. CPUs 4–7 report `idle` and wait for interrupts. The eight-core build lives under `build/qemu_virt/8c/` and leaves the default images untouched. Use `make ESHINE_PROFILE=8c` followed by `ESHINE_PROFILE=8c python3 tools/verify/gate_suite.py --gates 52 --strict-artifacts` for the three-guest boot check. RK3588 remains four-core.
 
 After cloning, run `cd eshine-os` and `make run-lite`.
 

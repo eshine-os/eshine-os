@@ -4,6 +4,7 @@
 *.o
 *.elf
 /build/*/resources/
+/build/qemu_virt/8c/
 /build/*/vm0-profile.h
 /build/*/eshine-vm.dtb
 /build/*/eshine-vm1.dtb

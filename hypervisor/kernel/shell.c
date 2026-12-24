@@ -183,8 +183,7 @@ static void cmd_version(void)
     console_puts(ESHINE_BANNER "\n");
     console_puts("  hypervisor:  " ESHINE_VERSION_STR "\n");
     console_puts("  rtos:        eshine-rtos on VM0 (bitmap+tick+sync+per-task FP, dual-core SMP)\n");
-    console_puts("  smp:         4 pCPUs (CPU0: host+vm0.v0+vm1; CPU1/2: vm2 via PSCI;\n");
-    console_puts("                CPU3: vm0.v1 dedicated pump via PSCI cpu_on)\n");
+    console_puts("  smp:         " PLAT_SMP_SUMMARY "\n");
     console_puts("  guest-linux: Linux 6.6 LTS + busybox PID 1 userland (slot 2)\n");
 }
 

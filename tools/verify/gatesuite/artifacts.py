@@ -32,6 +32,7 @@ class Env:
     busybox: str
     version: str
     banner: bytes
+    profile: str = "4c"
 
     def ensure_dirs(self) -> None:
         os.makedirs(self.run_dir, exist_ok=True)
@@ -50,16 +51,21 @@ def _build_env(environ: Mapping[str, str]) -> Env:
     linux_dir = environ.get("ESHINE_LINUX_DIR", os.path.join(work, "linux"))
     with open(os.path.join(REPO, "VERSION"), encoding="utf-8") as vf:
         version = vf.read().strip()
+    profile = environ.get("ESHINE_PROFILE", "4c")
+    if profile not in ("4c", "8c"):
+        raise ValueError(f"unsupported QEMU profile {profile}")
+    images = REPO if profile == "4c" else os.path.join(REPO, "build", "qemu_virt", profile)
     return Env(
+        profile=profile,
         repo=REPO,
         work=work,
         run_dir=run_dir,
         log_dir=log_dir,
         qemu=qemu,
         gdb=environ.get("ESHINE_GDB", "gdb-multiarch"),
-        elf=os.path.join(REPO, "eshine.elf"),
-        rtos_bin=os.path.join(REPO, "rtos.bin"),
-        guest2=os.path.join(REPO, "guest2.bin"),
+        elf=os.path.join(images, "eshine.elf"),
+        rtos_bin=os.path.join(images, "rtos.bin"),
+        guest2=os.path.join(images, "guest2.bin"),
         linux_img=environ.get(
             "ESHINE_LINUX_IMAGE",
             os.path.join(linux_dir, "linux-6.6", "arch/arm64/boot/Image")),

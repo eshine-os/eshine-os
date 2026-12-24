@@ -7,6 +7,7 @@
 #include "kernel/include/util.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/types.h"
+#include "platform/platform.h"
 
 extern char el2_vector_table[];
 
@@ -18,24 +19,27 @@ void secondary_main(u32 cpu)
     __asm__ volatile("isb");
     el2_mmu_init();
     gicv3_secondary_init(cpu);
-    timer_init();
+    /* Static pinning: unassigned CPUs need no periodic scheduling tick. */
+    const int assigned = (PLAT_GUEST_CPU_MASK & (1UL << cpu)) != 0;
+    if (assigned)
+        timer_init();
     {
-        char rep[32];
-        unsigned int r = 0, i;
-        u32 v = cpu;
+        char rep[48] = "cpu0";
+        const char *status = assigned ? ": online (psci cpu_on)\n"
+                                      : ": online (psci cpu_on) idle\n";
+        unsigned int r = 4;
 
-        rep[r++] = 'c'; rep[r++] = 'p'; rep[r++] = 'u';
-        for (i = 0; i < 3 && (v >> (8 * (2 - i))) == 0; i++)
-            ;
-        for (; i < 3; i++)
-            rep[r++] = (char)('0' + ((v >> (8 * (2 - i))) & 0xFu));
-        for (i = 0; i < 23; i++)
-            rep[r++] = ": online (psci cpu_on)\n"[i];
+        rep[3] = (char)('0' + cpu);
+        while (*status)
+            rep[r++] = *status++;
         rep[r] = '\0';
         console_puts(rep);
     }
     /* Signal readiness only after the secondary has printed its banner. */
     __atomic_store_n(&sched_cpu_up[cpu], 1UL, __ATOMIC_RELEASE);
     __asm__ volatile("msr daifclr, #2");
-    pump_cpu(cpu);
+    if (assigned)
+        pump_cpu(cpu);
+    for (;;)
+        __asm__ volatile("wfi");
 }
