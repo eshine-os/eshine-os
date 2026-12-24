@@ -38,7 +38,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--keep-on-fail", action="store_true",
                    help="keep the failing QEMU alive for manual gdb")
     p.add_argument("--strict-artifacts", action="store_true",
-                   help="missing artifact groups are BLOCKED (CI), not SKIP")
+                   help="label missing artifacts BLOCKED instead of SKIP (both fail)")
     p.add_argument("--list", action="store_true", help="list gates and exit")
     p.add_argument("--count", action="store_true",
                    help="print active/namespace/retired counts and exit")
@@ -157,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             "duration_s": report.duration_s,
             "env": report.env,
             "counts": report.counts(),
+            "coverage_error": report.coverage_error(),
             "red": [r.gate_id for r in report.red()],
             "results": [r.as_dict() for r in report.results],
         }
@@ -168,4 +169,4 @@ def main(argv: list[str] | None = None) -> int:
                         exist_ok=True)
             with open(args.json, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")
-    return report.exit_code(allow_skip=not args.strict_artifacts)
+    return report.exit_code()

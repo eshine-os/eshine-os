@@ -137,16 +137,16 @@ run-lite: $(TARGET) rtos.bin guest2.bin
 	./scripts/run_qemu.sh
 
 verify: $(TARGET) rtos.bin guest2.bin
-	python3 tools/verify/gate_suite.py --suite green
+	python3 tools/verify/gate_suite.py --strict-artifacts --suite green
 
 verify-fast: $(TARGET) rtos.bin guest2.bin
-	python3 tools/verify/gate_suite.py --suite smoke
+	python3 tools/verify/gate_suite.py --strict-artifacts --suite smoke
 
 verify-heavy: $(TARGET) rtos.bin guest2.bin
-	python3 tools/verify/gate_suite.py --suite heavy
+	python3 tools/verify/gate_suite.py --strict-artifacts --suite heavy
 
 verify-all: $(TARGET) rtos.bin guest2.bin
-	python3 tools/verify/gate_suite.py --suite all
+	python3 tools/verify/gate_suite.py --strict-artifacts --suite all
 
 ci-smoke: $(TARGET) rtos.bin guest2.bin
 	CI_NO_BUILD=1 bash scripts/ci/ci-smoke.sh

@@ -172,7 +172,7 @@ jobs:
         if: always()
         run: python3 tools/verify/ci_report.py
       - uses: actions/upload-artifact@v4
-        if: always() && steps.summary.outcome == 'success'
+        if: always() && steps.summary.outputs.name != ''
         with:
           name: ${{ steps.summary.outputs.name }}
           path: verification.json

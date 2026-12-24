@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import dataclasses
 import time
 from typing import Callable, Iterable
@@ -66,6 +67,18 @@ class GateResult:
         return dataclasses.asdict(self)
 
 
+def coverage_error(expected: Iterable[str], actual: Iterable[str]) -> str:
+    wanted = set(expected)
+    counts = Counter(actual)
+    if not wanted:
+        return "empty gate selection"
+    if counts == Counter(wanted):
+        return ""
+    return "missing=%s unexpected=%s duplicate=%s" % (
+        sorted(wanted - counts.keys()), sorted(counts.keys() - wanted),
+        sorted(gid for gid, count in counts.items() if count > 1))
+
+
 @dataclasses.dataclass
 class RunReport:
     results: list[GateResult] = dataclasses.field(default_factory=list)
@@ -74,6 +87,7 @@ class RunReport:
     duration_s: float = 0.0
     env: dict = dataclasses.field(default_factory=dict)
     partial: bool = False
+    expected_ids: tuple[str, ...] = ()
 
     def counts(self) -> dict[str, int]:
         out = {PASS: 0, FAIL: 0, SKIP: 0, BLOCKED: 0, FLAKY: 0}
@@ -82,25 +96,23 @@ class RunReport:
         return out
 
     def red(self) -> list[GateResult]:
-        return [r for r in self.results
-                if r.status in (FAIL, BLOCKED)]
+        return [r for r in self.results if r.status != PASS or r.attempts != 1]
 
-    def exit_code(self, *, allow_skip: bool = True) -> int:
-        if self.red():
-            return 1
-        if not allow_skip and any(r.status == SKIP for r in self.results):
-            return 1
-        return 0
+    def coverage_error(self) -> str:
+        return coverage_error(self.expected_ids, (r.gate_id for r in self.results))
 
-    def summary_line(self, *, allow_skip: bool = True) -> str:
+    def exit_code(self) -> int:
+        return int(bool(self.red() or self.coverage_error()))
+
+    def summary_line(self) -> str:
         c = self.counts()
         red = "[" + ",".join(r.gate_id for r in self.red()) + "]"
         kind = "PARTIAL-PASS" if self.partial else "PASS"
-        if self.exit_code(allow_skip=allow_skip):
+        if self.exit_code():
             kind = "FAIL"
         return ("RESULT %s gates=%d pass=%d fail=%d skip=%d blocked=%d "
                 "flaky=%d red=%s duration=%.1fs"
-                % (kind, len(self.results), c.get(PASS, 0) + c.get(FLAKY, 0),
+                % (kind, len(self.results), c.get(PASS, 0),
                    c.get(FAIL, 0), c.get(SKIP, 0), c.get(BLOCKED, 0),
                    c.get(FLAKY, 0), red, self.duration_s))
 
@@ -158,7 +170,6 @@ class ScenarioContext(GateContext):
             status=PASS, duration_s=time.monotonic() - t0,
             scenario=self.gate.scenario)
         self.results.append(result)
-        self._stream(result)
 
     def emit(self, gate_id: str, name: str):
         if gate_id in self.selected:
@@ -166,13 +177,6 @@ class ScenarioContext(GateContext):
                 gate_id=gate_id, name=name, fixture=self.fixture_name,
                 status=PASS, duration_s=0.0, scenario=self.gate.scenario)
             self.results.append(result)
-            self._stream(result)
-
-    @staticmethod
-    def _stream(result: GateResult) -> None:
-        from .report import print_result
-        result.streamed = True
-        print_result(result)
 
 
 def mark_selected(gates: Iterable[Gate], selected: set[str]) -> None:

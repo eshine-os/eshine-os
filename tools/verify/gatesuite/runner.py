@@ -88,6 +88,8 @@ class _Attempts:
             self.first_failure = ("attempt 1 log=%s %s: %s"
                                   % (os.path.basename(log),
                                      type(error).__name__, error))[:2000]
+            # Preserve the original cause even if a later attempt aborts.
+            print("  retry after %s" % self.first_failure, flush=True)
         return retry
 
     def detail(self, last: BaseException | None = None) -> str:
@@ -194,11 +196,6 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
             session.gate_deadline = time.monotonic() + opts.scenario_cap_s
             ctx = ScenarioContext(session, rep, sc.fixture, selected, results)
             sc.fn(ctx)
-            for r in results:
-                r.attempts = attempt
-                if attempt > 1 and r.status == PASS:
-                    r.status = FLAKY
-                    r.detail = budget.first_failure
             return results
         except (FloodError, FixtureError) as e:
             last = e
@@ -232,6 +229,10 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 print("  scenario %s failed: %s\n--- output tail ---\n%s"
                       % (key, e, session.tail(4000).decode(errors="replace")))
             done = {r.gate_id for r in results}
+            if selected <= done:
+                # An exception after the final check still invalidates the run.
+                results[-1].status = FAIL
+                results[-1].detail = budget.detail(e)
             for g in gates:
                 if g.id not in done:
                     results.append(GateResult(
@@ -241,6 +242,13 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                         log_path=log, scenario=key, attempts=attempt))
             return results
         finally:
+            # Emit only the final attempt, after its retry status is known.
+            for r in results:
+                r.attempts = attempt
+                r.log_path = log
+                if attempt > 1 and r.status == PASS:
+                    r.status = FLAKY
+                    r.detail = budget.first_failure
             session.close(keep=keep)
     return [GateResult(g.id, g.name, sc.fixture, BLOCKED,
                        detail="fixture: %s" % budget.detail(last),
@@ -366,6 +374,14 @@ def build_groups(gates, order_map: dict[str, int] | None = None):
     return groups
 
 
+def group_gates(groups):
+    for _, _, kind, payload in groups:
+        if kind == "gate":
+            yield payload
+        else:
+            yield from payload[1]
+
+
 def run(selection, env: artifacts.Env | None = None,
         opts: RunOptions | None = None) -> RunReport:
     env = env or artifacts.load_env()
@@ -377,36 +393,36 @@ def run(selection, env: artifacts.Env | None = None,
                        env={"version": env.version, "work": env.work,
                             "qemu": env.qemu})
 
-    # Artifact gate: missing groups skip their gates, never the whole run.
-    runnable: list[Gate] = []
-    for gate in selection.gates:
-        problems = _missing_artifacts(gate, env)
-        if problems:
-            status = BLOCKED if opts.strict_artifacts else SKIP
-            report.results.append(GateResult(
-                gate.id, gate.name, gate.fixture or "static", status,
-                detail="; ".join(problems)))
-        else:
-            runnable.append(gate)
-
-    # Group scenario gates and shared-boot batches; everything else runs
-    # on its own fixture.
+    # Assign ownership before checking machine-specific dependencies.
     order_map = {g.id: idx for idx, g in enumerate(selection.gates)}
-    groups = build_groups(runnable, order_map)
+    groups = build_groups(selection.gates, order_map)
     if opts.shard:
         k, n = opts.shard
         groups = shard_groups(groups, k, n)
         print("shard %d/%d: %d of the selected groups run here (weight=%d)"
               % (k, n, len(groups), sum(g[1] for g in groups)))
 
-    for _, _, kind, payload in groups:
+    owned = sorted(group_gates(groups), key=lambda g: order_map[g.id])
+    report.expected_ids = tuple(g.id for g in (owned if opts.shard else selection.gates))
+    runnable = []
+    for gate in owned:
+        problems = _missing_artifacts(gate, env)
+        if problems:
+            status = BLOCKED if opts.strict_artifacts else SKIP
+            result = GateResult(gate.id, gate.name, gate.fixture or "static",
+                                status, detail="; ".join(problems))
+            report.results.append(result)
+            print_result(result)
+        else:
+            runnable.append(gate)
+
+    for _, _, kind, payload in build_groups(runnable, order_map):
         if kind == "scenario":
             key, gates = payload
             rs = _run_scenario(key, gates, env, opts)
             report.results.extend(rs)
             for r in rs:
-                if not r.streamed:
-                    print_result(r)
+                print_result(r)
         elif kind == "batch":
             key, gates = payload
             for r in _run_batch(key, gates, env, opts):
@@ -423,5 +439,5 @@ def run(selection, env: artifacts.Env | None = None,
 
     report.results.sort(key=lambda r: order_map.get(r.gate_id, 999999))
     report.duration_s = time.monotonic() - t0
-    print_summary(report, allow_skip=not opts.strict_artifacts)
+    print_summary(report)
     return report

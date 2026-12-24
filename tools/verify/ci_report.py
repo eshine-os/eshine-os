@@ -7,7 +7,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from gatesuite.runner import build_groups, shard_groups
+from gatesuite.model import PASS, coverage_error
+from gatesuite.runner import build_groups, group_gates, shard_groups
 from gatesuite.selection import select
 
 STATES = ("PASS", "FAIL", "SKIP", "BLOCKED", "FLAKY")
@@ -16,8 +17,7 @@ STATES = ("PASS", "FAIL", "SKIP", "BLOCKED", "FLAKY")
 def expected():
     groups = build_groups(select(suite="green").gates)
     for index in range(1, 4):
-        yield {gate.id for _, _, kind, item in shard_groups(groups, index, 3)
-               for gate in ([item] if kind == "gate" else item[1])}
+        yield {g.id for g in group_gates(shard_groups(groups, index, 3))}
 
 
 def collect(root, attempt):
@@ -27,9 +27,14 @@ def collect(root, attempt):
         try:
             data = json.loads(path.read_text())
             rows = data["results"]
+            if not isinstance(rows, list) or any(
+                    type(row["attempts"]) is not int or row["attempts"] < 1
+                    or (row["status"] == PASS and row["attempts"] != 1)
+                    for row in rows):
+                raise ValueError("invalid attempts")
             actual = {row["gate_id"]: row["status"] for row in rows}
             if (data["suite"] != "green" or data["partial"] is not False
-                    or len(rows) != len(actual) or not ids or ids != actual.keys()
+                    or coverage_error(ids, (row["gate_id"] for row in rows))
                     or gates.keys() & ids or set(actual.values()) - set(STATES)
                     or data["counts"] != dict.fromkeys(STATES, 0) | dict(Counter(actual.values()))):
                 raise ValueError("inconsistent evidence")
@@ -42,7 +47,7 @@ def collect(root, attempt):
             "counts": {key: counts[key] for key in STATES}, "gates": gates}
 
 
-if __name__ == "__main__":
+def main():
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     report = collect(Path("evidence"), attempt)
     version = Path("VERSION").read_text().strip()
@@ -62,3 +67,9 @@ if __name__ == "__main__":
         for gid, status in sorted(report["gates"].items()):
             if status != "PASS":
                 print(f"\n- {gid} · {status}", file=out)
+    return int(bool(report["invalid_shards"]) or
+               any(status != PASS for status in report["gates"].values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
