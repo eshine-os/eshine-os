@@ -24,6 +24,17 @@ static long now_ns(void)
     return ts[0] * 1000000000L + ts[1];
 }
 
+static void decimal(long value)
+{
+    char digits[24];
+    char *p = digits + sizeof(digits);
+    do {
+        *--p = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    call(SYS_write, 1, (long)p, digits + sizeof(digits) - p);
+}
+
 static void measure(void)
 {
     long delay[] = {0, 1000000};
@@ -38,14 +49,8 @@ static void measure(void)
         if (elapsed > worst)
             worst = elapsed;
     }
-    char digits[24];
-    char *p = digits + sizeof(digits);
-    do {
-        *--p = '0' + worst % 10;
-        worst /= 10;
-    } while (worst);
     say("max_ns=");
-    call(SYS_write, 1, (long)p, digits + sizeof(digits) - p);
+    decimal(worst);
     say(" done\n");
     return;
 error:
@@ -57,24 +62,35 @@ static volatile unsigned char ram[8 * 1024 * 1024];
 void _start(void)
 {
     char line[32];
-    int busy = 0;
+    enum { IDLE, TIMER, MEMORY } mode = IDLE;
+    long interval[] = {0, 100000};
+    long wakes = 0;
     say("probe online\n");
     for (;;) {
-        if (busy)
+        if (mode == TIMER) {
+            if (call(SYS_nanosleep, (long)interval, 0, 0))
+                break;
+            wakes++;
+        }
+        if (mode == MEMORY)
             for (unsigned i = 0; i < sizeof(ram); i += 64)
                 ram[i]++;
         long n = call(SYS_read, 0, (long)line, sizeof(line));
-        if (busy && n == -11) /* EAGAIN */
+        if (mode != IDLE && n == -11) /* EAGAIN */
             continue;
         if (n <= 0)
             break;
         if (line[0] == 'm')
             measure();
-        else if (line[0] == 'b') {
+        else if (line[0] == 'b' || line[0] == 't') {
             if (call(SYS_fcntl, 0, 4 /* F_SETFL */, 2048 /* O_NONBLOCK */))
                 break;
-            busy = 1;
-        } else if (busy) {
+            mode = line[0] == 'b' ? MEMORY : TIMER;
+        } else if (mode == TIMER) {
+            say("wakes=");
+            decimal(wakes);
+            say(" timer\n");
+        } else if (mode == MEMORY) {
             say("busy\n");
         } else {
             say("idle\n");

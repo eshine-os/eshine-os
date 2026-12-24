@@ -37,6 +37,19 @@ def experiment(s, rounds):
         s.expect(marker, 30, start=p)
         return p
 
+    def snapshot(line, pattern):
+        p = command(line, 'hypervisor> ')
+        match = re.search(pattern, s.buf[p:])
+        if not match:
+            raise ValueError(f'{line}: unexpected response {s.buf[p:][-400:]!r}')
+        return match.groups()
+
+    def pool(vm):
+        return tuple(map(int, snapshot(f'vms2 {vm}', rb'tables=(\d+) pool=(\d+)/')))
+
+    def irq():
+        return int(snapshot('vmstat 1', rb'traps: .*? irq=0x([0-9a-fA-F]+)')[0], 16)
+
     def boot(vm):
         command(f'vmcreate {vm}', f'vm{vm}: CREATED')
         p = command(f'vmrun {vm}', 'Booting Linux on physical CPU')
@@ -48,13 +61,15 @@ def experiment(s, rounds):
         recipes.escape_pump(s)
 
     def measure(phase):
+        before = irq()
         recipes.attach_vm(s, 2, 'idle', timeout_s=10)
         p = command('m', ' done')
         result = re.search(rb'max_ns=(\d+) done', s.buf[p:])
         if not result:
             raise ValueError('missing wake measurement')
-        print(f'round={cycle} peer={phase} max_ns={int(result[1])}', flush=True)
         recipes.escape_pump(s)
+        print(f'round={cycle} peer={phase} max_ns={int(result[1])} '
+              f'peer_irq_delta={irq() - before}', flush=True)
 
     s.start(b'eshine-os ', retries=1)
     s.expect('hypervisor> ', 10)
@@ -62,20 +77,37 @@ def experiment(s, rounds):
     command('vmrun 0', 'rtos: up')
     boot(2)
     boot(1)
+    baseline = {vm: pool(vm) for vm in (1, 2)}
     for cycle in range(1, rounds + 1):
         check(1, 'idle')
         measure('idle')
         recipes.attach_vm(s, 1, 'idle', timeout_s=10)
+        start = command('t\n', ' timer')
+        recipes.escape_pump(s)
+        measure('timer')
+        recipes.attach_vm(s, 1, ' timer', timeout_s=10)
+        wakes = re.findall(rb'wakes=(\d+) timer', s.buf[start:])
+        if len(wakes) < 2 or int(wakes[-1]) <= int(wakes[0]):
+            raise AssertionError(f'timer workload stalled: {wakes}')
+        print(f'round={cycle} peer_wakes={int(wakes[-1]) - int(wakes[0])}', flush=True)
         command('b\n', 'busy')
         recipes.escape_pump(s)
         measure('busy')
         check(1, 'busy')
         for vm, state in ((2, 'busy'), (1, 'idle')):
             command(f'vmkill {vm}', 'killed (host authority)')
+            tables, used = baseline[vm]
+            remaining = pool(3 - vm)
+            if not tables or remaining != (baseline[3 - vm][0], used - tables):
+                raise AssertionError(f'vm{vm} release: {remaining=} {baseline=}')
             check(3 - vm, state)
             boot(vm)
+            restored = pool(vm)
+            if restored != baseline[vm]:
+                raise AssertionError(f'vm{vm} recreate: {restored=} {baseline=}')
             check(3 - vm, state)
-            print(f'round={cycle} rebuilt={vm} peer={state}', flush=True)
+            print(f'round={cycle} rebuilt={vm} peer={state} '
+                  f'pool={used}->{remaining[1]}->{restored[1]}', flush=True)
 
 
 def main():
