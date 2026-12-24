@@ -375,7 +375,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
     timer_owner[cpu_id()] = (id << VTIMER_VI_BITS) | vi;
     sched_frt_enter(id);
     obs_enter_guest(cpu_id(), id, vi);
-    reason = vcpu_run(v, vm->space.vttbr);
+    reason = vcpu_run(v, vm->space.vttbr, vm->space.vtcr);
     obs_leave_guest(cpu_id(), id, vi);
     vm_quanta[id]++;
 

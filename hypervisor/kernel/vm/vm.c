@@ -41,15 +41,43 @@ struct eshine_vm *vm_of_vcpu(struct vcpu *v)
 
 void vm_s2_ram_dump(u32 id)
 {
-    const struct eshine_vm *vm = &vm_table[id];
+    struct eshine_vm *vm = &vm_table[id];
+    struct stage2_pool_info pool;
+    enum vm_state state;
+    u64 desc = 0ULL, vtcr = 0ULL;
+    u32 ipa_bits = 0U, nr_tables = 0U;
+    u64 flags;
+
+    flags = vm_slot_lock(id);
+    state = vm->state;
+    if (state != VM_INIT && state != VM_DEAD) {
+        desc = stage2_walk(&vm->space, vm->mem[0].ipa);
+        ipa_bits = vm->space.ipa_bits;
+        vtcr = vm->space.vtcr;
+        nr_tables = vm->space.nr_tables;
+    }
+    stage2_pool_stats(&pool);
+    vm_slot_unlock(id, flags);
 
     console_lock();
     vm_id_label(id);
-    if (vm->state == VM_INIT || vm->state == VM_DEAD) {
+    if (state == VM_INIT || state == VM_DEAD) {
         console_puts("no live stage-2 table\n");
     } else {
         console_puts("s2 ram l2=0x");
-        console_puthex(vm->space.l2_ram[0]);
+        console_puthex(desc);
+        console_puts("\n  ipa=");
+        util_putdec(ipa_bits);
+        console_puts("b vtcr=0x");
+        console_puthex(vtcr);
+        console_puts(" tables=");
+        util_putdec(nr_tables);
+        console_puts(" pool=");
+        util_putdec(pool.used);
+        console_puts("/");
+        util_putdec(pool.total);
+        console_puts(" peak=");
+        util_putdec(pool.peak);
         console_puts("\n");
     }
     console_unlock();

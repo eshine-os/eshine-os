@@ -454,6 +454,7 @@ static u64 retire_slot(u32 id, u64 reason)
         reason = err_drain_locked(id, reason);
         if (reason != VCPU_YIELD) {
             revoke_con_event_locked(id, vm_life[id].generation);
+            stage2_destroy(&vm->space);
             vm_transition(vm, VM_DEAD);
         }
     }

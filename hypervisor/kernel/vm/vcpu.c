@@ -27,14 +27,14 @@ void vcpu_init(void)
     __asm__ volatile("msr cptr_el2, xzr");
 }
 
-u64 vcpu_run(struct vcpu *v, u64 vttbr)
+u64 vcpu_run(struct vcpu *v, u64 vttbr, u64 vtcr)
 {
     cur_vcpu = v;
 
     /*
      * Preserve guest stage-1 state across exits. Linux enables its own MMU.
      */
-    __asm__ volatile("msr vtcr_el2, %0" :: "r"(VTCR_VALUE));
+    __asm__ volatile("msr vtcr_el2, %0" :: "r"(vtcr));
     __asm__ volatile("msr vttbr_el2, %0" :: "r"(vttbr));
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_GUEST));
     __asm__ volatile("msr mdcr_el2, %0" :: "r"(MDCR_GUEST));
@@ -58,6 +58,9 @@ void vcpu_exit(void)
 void vcpu_flush_tables(u64 target)
 {
     u64 saved, daif;
+
+    if (target == 0UL)
+        return;
 
     __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(daif) :: "memory");
     __asm__ volatile("mrs %0, vttbr_el2\n\t"

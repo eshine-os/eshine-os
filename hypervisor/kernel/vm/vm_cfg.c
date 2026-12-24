@@ -44,7 +44,7 @@
                    VM_ALIGNED((ram_sz), VM_BLOCK_SIZE), \
                    "VM" #id " RAM IPA/PA/size must be 4KB and 2MB aligned"); \
     _Static_assert(VM_IN_WINDOW((ram_ipa), (ram_sz), \
-                                PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_END), \
+                                PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_LIMIT), \
                    "VM" #id " RAM IPA out of guest RAM window"); \
     _Static_assert(VM_IN_WINDOW((ram_pa), (ram_sz), \
                                 PLAT_RAM_BASE, PLAT_RAM_BASE + PLAT_RAM_SIZE), \
@@ -220,7 +220,7 @@ _Static_assert(PLAT_XVM_SHM_SIZE == VM_BLOCK_SIZE &&
                VM_ALIGNED(PLAT_XVM_SHM_PA | PLAT_XVM_SHM_IPA, VM_BLOCK_SIZE),
                "XVM requires one aligned stage-2 block");
 _Static_assert(VM_IN_WINDOW(PLAT_XVM_SHM_IPA, PLAT_XVM_SHM_SIZE,
-                            PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_END) &&
+                            PLAT_GUEST_RAM_IPA, PLAT_GUEST_RAM_IPA_LIMIT) &&
                VM_IN_WINDOW(PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE,
                             PLAT_RAM_BASE, PLAT_RAM_BASE + PLAT_RAM_SIZE),
                "XVM window must fit inside host RAM and guest RAM IPA bounds");
