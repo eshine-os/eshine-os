@@ -62,8 +62,9 @@ enum rt_user_table { UBLK_USER, UBLK_MMAP, UBLK_XSPACE, UBLK_COUNT };
 struct rt_proc {
     u32 used;
     u32 state;
+    /* Set at reservation, detached on parent reap before PID reuse. */
+    _Atomic int parent;
     int pid;
-    int parent;
     int exit_code;
     bool console_shell;
     bool console_waited; /* session root or exact blocking wait4(pid) */

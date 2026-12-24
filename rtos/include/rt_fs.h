@@ -17,7 +17,6 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len);
 long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode, u32 *size);
 long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd);
 long rt_proc_child_alive(struct rt_proc *p, int pid);
-u32  rt_proc_child_count(struct rt_proc *p);
 void rt_srv_boot(rt_task_t *shell);
 /* FD table operations shared by the file, socket, and pipe clients. */
 void fd_zero(void *dst, u32 n);

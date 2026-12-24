@@ -195,9 +195,7 @@ long sys_fork(u64 *frame)
         return -ES_EPERM;
     if (!(pp->caps & CAP_SPAWN))
         return -1;
-    if (rt_proc_child_count(pp) >= pp->max_child)
-        return -ES_EAGAIN;
-    if (rt_proc_create(NULL, &cp) < 0)
+    if (rt_proc_create(pp, NULL, &cp) < 0)
         return -ES_EAGAIN;
     if (rt_proc_fork_as(pp, cp) < 0) {
         rt_proc_exit(cp, 0);
@@ -221,7 +219,6 @@ long sys_fork(u64 *frame)
         rt_proc_reap(cp);
         return -ES_EAGAIN;
     }
-    cp->parent = pp->pid;
     cp->clone_child = FR(8) == ES_NR_clone;
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
@@ -411,8 +408,8 @@ long sys_rlimit_self(u64 *frame)
     if (!rt_cur->proc)
         return -ES_EINVAL;
     rt_fd_lower_limit(rt_cur->proc, fd);
-    if (ch && ch < rt_cur->proc->max_child)
-        rt_cur->proc->max_child = ch;
+    if (ch)
+        rt_proc_lower_child_limit(rt_cur->proc, ch);
     return 0;
 }
 

@@ -394,13 +394,36 @@ static void as_build_tables(struct rt_proc *p)
     p->l1[9] = AS_BLOCK_EL1_DESC(RT_XVM_BASE) | AS_PXN;
 }
 
-int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
+void rt_proc_lower_child_limit(struct rt_proc *p, u32 limit)
+{
+    u64 d = rt_spin_lock(&proc_slot_lock);
+
+    if (limit && limit < p->max_child)
+        p->max_child = limit;
+    rt_spin_unlock(&proc_slot_lock, d);
+}
+
+int rt_proc_create(struct rt_proc *parent, rt_task_t *leader, struct rt_proc **out)
 {
     u32 slot;
     struct rt_proc *p;
-    u32 asid;
+    u32 asid, limit = RT_PROC_CHILD_MAX;
     u64 d = rt_spin_lock(&proc_slot_lock);
 
+    /* Charge CREATE through zombie, including concurrent unpublished forks.
+     * The slot itself owns the charge, so abort and reap release it once. */
+    if (parent) {
+        u32 children = 0;
+
+        limit = parent->max_child;
+        for (u32 i = 0; i < RT_PROC_MAX; i++)
+            if (procs[i].used && procs[i].parent == parent->pid)
+                children++;
+        if (proc_state(parent) != RT_PROC_RUN || children >= limit) {
+            rt_spin_unlock(&proc_slot_lock, d);
+            return -1;
+        }
+    }
     for (slot = 0; slot < RT_PROC_MAX; slot++)
         if (!procs[slot].used)
             break;
@@ -409,10 +432,11 @@ int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
         return -1;
     }
     p = &procs[slot];
-    p->used = 1;
     asid = as_alloc_asid();
-    if (!asid)
-        p->used = 0;
+    if (asid) {
+        p->parent = parent ? parent->pid : 0;
+        p->used = 1;
+    }
     rt_spin_unlock(&proc_slot_lock, d);
     if (!asid)
         return -1;
@@ -437,7 +461,7 @@ int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
             p->uuid = (u64)p->pid << 32 | 0xA41;
     }
     p->max_fd = RT_FD_MAX;
-    p->max_child = RT_PROC_CHILD_MAX;
+    p->max_child = limit;
     p->pgid = p->pid;
     p->sid = p->pid;
     p->mpart = -1;
@@ -558,7 +582,7 @@ void rt_proc_boot_shell(rt_task_t *shell)
     struct rt_proc *p;
     u64 va, end = ((u64)__user_end + AS_PAGE - 1) & ~(AS_PAGE - 1);
 
-    if (rt_proc_create(shell, &p) < 0)
+    if (rt_proc_create(NULL, shell, &p) < 0)
         rt_panic("proc: no slot for shell", 0);
     p->caps = CAP_ALL;
     rt_as_declare(p, (u64)__user_start & ~(AS_PAGE - 1), end);
@@ -580,7 +604,6 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     child->mmap_next = parent->mmap_next;
     child->mpart = parent->mpart;
     child->caps = __atomic_load_n(&parent->caps, __ATOMIC_ACQUIRE) & CAP_USER;
-    child->max_child = parent->max_child;
     child->pgid = parent->pgid;
     child->sid = parent->sid;
     {
@@ -986,11 +1009,15 @@ void rt_proc_reap(struct rt_proc *p)
     u64 d = rt_spin_lock(&proc_slot_lock);
 
     __atomic_store_n(&p->state, RT_PROC_CREATE, __ATOMIC_RELEASE);
+    /* A reused PID must not inherit children or reservations. */
+    for (u32 i = 0; i < RT_PROC_MAX; i++)
+        if (procs[i].used && procs[i].parent == p->pid)
+            procs[i].parent = 0;
     p->used = 0;
     rt_spin_unlock(&proc_slot_lock, d);
 }
 
-u32 rt_proc_child_count(struct rt_proc *p)
+static u32 rt_proc_child_count(struct rt_proc *p)
 {
     u32 i, n = 0;
 

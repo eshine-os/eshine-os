@@ -5,6 +5,7 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <signal.h>
 #include <stdio.h>
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -41,6 +42,60 @@ static int check_nice(void)
     return 0;
 }
 
+static pthread_barrier_t fork_start;
+
+static long fork_once(void)
+{
+    long pid = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+
+    if (!pid)
+        syscall(SYS_exit, 0);
+    return pid < 0 ? -errno : pid;
+}
+
+static void *fork_worker(void *result)
+{
+    pthread_barrier_wait(&fork_start);
+    *(long *)result = fork_once();
+    return NULL;
+}
+
+static int reap(long pid)
+{
+    int status = -1;
+
+    return pid > 0 && syscall(SYS_wait4, pid, &status, 0, 0) == pid && !status;
+}
+
+static int check_fork_quota(void)
+{
+    pthread_t worker;
+    long a, b;
+    const int es_nr_rlimit_self = 583;
+
+    if (syscall(es_nr_rlimit_self, 0, 1) ||
+        pthread_barrier_init(&fork_start, NULL, 2) ||
+        pthread_create(&worker, NULL, fork_worker, &b))
+        return 1;
+    pthread_barrier_wait(&fork_start);
+    a = fork_once();
+    pthread_join(worker, NULL);
+    pthread_barrier_destroy(&fork_start);
+
+    /* Keep both results outstanding: even a zombie still owns its slot. */
+    int ok = (a > 0 && b == -EAGAIN) || (b > 0 && a == -EAGAIN);
+    if (a > 0 && !reap(a))
+        ok = 0;
+    if (b > 0 && !reap(b))
+        ok = 0;
+    if (!ok || !reap(fork_once())) {
+        printf("fork quota: failed results=%ld,%ld\n", a, b);
+        return 1;
+    }
+    puts("fork quota: one winner, reap restores slot");
+    return 0;
+}
+
 int main(void)
 {
     pthread_t th[4];
@@ -60,5 +115,5 @@ int main(void)
                counter);
         printf("pthread: self=%p\n", (void *)pthread_self());
     }
-    return (!bad && counter == 10) ? check_nice() : 1;
+    return bad || counter != 10 || check_fork_quota() || check_nice();
 }

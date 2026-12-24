@@ -64,6 +64,7 @@ def gate_user_musl_pthread(ctx):
     p = recipes.shell_line(ctx.s, "/bin/pt; echo status=$?")
     s.expect("pthread: 4 threads joined, counter=10 (want 10)", 180.0, start=p)
     s.expect("pthread: self=", 60.0, start=p)
+    s.expect("fork quota: one winner, reap restores slot", 30.0, start=p)
     s.expect("nice: 40 round trips OK", 30.0, start=p)
     s.expect("\nstatus=0\r\n", 60.0, start=p)
 
