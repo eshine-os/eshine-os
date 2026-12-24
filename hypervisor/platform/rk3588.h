@@ -11,7 +11,10 @@
 #define PLAT_BOARD_ID            "rk3588"
 #define PLAT_NAME                "RK3588"
 
-#define PLAT_EL2_DEV_WINDOWS PLAT_GICD_BASE, PLAT_UART_BASE
+#define PLAT_EL2_DEV_WINDOWS \
+    { PLAT_GICD_BASE, 0x10000UL }, \
+    { PLAT_GICR_RD_BASE, (unsigned long)PLAT_GICR_FRAMES * PLAT_GICR_STRIDE }, \
+    { PLAT_UART_BASE, 0x1000UL }
 
 /* GIC-600 (GICv3) distributor and redistributor MMIO frames (L1 slot 3) */
 #define PLAT_GICD_BASE           0xFE600000UL

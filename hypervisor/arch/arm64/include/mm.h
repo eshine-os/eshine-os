@@ -6,7 +6,20 @@
 #include "kernel/include/types.h"
 
 /* Use a 4 KiB granule and start the 32-bit IPA walk at level 1. */
-#define VTCR_VALUE  (0x2UL<<16 | 0x1UL<<6 | 0x3UL<<12 | 0x3UL<<10 | 0x3UL<<8 | 32UL)
+#define VTCR_RES1       (1UL << 31)
+#define VTCR_PS(ps)     (((u64)(ps) & 7UL) << 16)
+#define VTCR_TG0_4K     (0UL << 14)
+#define VTCR_SH0_IS     (3UL << 12)
+#define VTCR_ORGN0_WB   (3UL << 10)
+#define VTCR_IRGN0_WB   (3UL << 8)
+#define VTCR_SL0_L1     (1UL << 6)
+#define VTCR_T0SZ(t0sz) ((u64)(t0sz) & 0x3FUL)
+#define VTCR_VALUE      (VTCR_PS(2UL) | VTCR_SL0_L1 | VTCR_SH0_IS | \
+                         VTCR_ORGN0_WB | VTCR_IRGN0_WB | VTCR_T0SZ(32UL))
+
+#define S2_POOL_PAGES   64U
+#define S2_MIN_IPA_BITS 32U
+#define S2_MAX_IPA_BITS 39U
 
 #define S2_ATTR_NORMAL   0xFUL
 #define S2_ATTR_DEVICE   0x1UL
@@ -18,18 +31,32 @@ struct mem_region { u64 ipa, pa, size, attr; };
 struct vm_device  { u64 ipa, pa, size, attr, dev; };
 
 struct vm_space {
-    u64 pgd[512]    __attribute__((aligned(4096)));
-    u64 l2_dev[512] __attribute__((aligned(4096)));
-    u64 l2_ram[512] __attribute__((aligned(4096)));
-    u64 l3_dev[512] __attribute__((aligned(4096)));
-    u64 vttbr;
+    u64 *pgd;
+    u64  vttbr;
+    u64  vtcr;
+    u32  ipa_bits;
+    u32  nr_tables;
+};
+
+struct stage2_pool_info {
+    u32 total;
+    u32 used;
+    u32 peak;
 };
 
 int stage2_window_toggle(struct vm_space *sp, const struct mem_region *window,
                          int on);
+int stage2_build_ipa(struct vm_space *sp, u64 vmid, u32 min_ipa_bits,
+                     const struct mem_region *mem, u32 n_mem,
+                     const struct vm_device *dev, u32 n_dev);
 int stage2_build(struct vm_space *sp, u64 vmid,
                  const struct mem_region *mem, u32 n_mem,
                  const struct vm_device *dev, u32 n_dev);
+void stage2_destroy(struct vm_space *sp);
+u64 stage2_walk(const struct vm_space *sp, u64 ipa);
+void stage2_pool_stats(struct stage2_pool_info *out);
+
+#define EL2_PT_POOL_PAGES      16U
 
 #define EL2_MAIR_NORMAL_WBWA   0xFFUL
 #define EL2_MAIR_DEVICE_nGnRnE 0x00UL
@@ -41,7 +68,9 @@ int stage2_build(struct vm_space *sp, u64 vmid,
 #define EL2_TCR_ORGN0_WBWA     (1UL << 10)
 #define EL2_TCR_SH0_IS         (3UL << 12)
 #define EL2_TCR_TG0_4K         (0UL << 14)
-#define EL2_TCR_PS_40BIT       (2UL << 16)
+#define EL2_TCR_PS_SHIFT       16U
+#define EL2_TCR_PS_MASK        (7UL << EL2_TCR_PS_SHIFT)
+#define EL2_TCR_PS_40BIT       (2UL << EL2_TCR_PS_SHIFT)
 #define EL2_TCR_RES1           ((1UL << 23) | (1UL << 31))
 #define EL2_TCR_VALUE          (EL2_TCR_RES1 | EL2_TCR_PS_40BIT | \
                                 EL2_TCR_TG0_4K | EL2_TCR_SH0_IS | \

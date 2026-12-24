@@ -7,7 +7,11 @@
 #define PLAT_BOARD_ID            "qemu_virt"
 #define PLAT_NAME                "QEMU virt"
 
-#define PLAT_EL2_DEV_WINDOWS PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE
+#define PLAT_EL2_DEV_WINDOWS \
+    { PLAT_GICD_BASE, 0x10000UL }, \
+    { PLAT_GICR_RD_BASE, (unsigned long)PLAT_GICR_FRAMES * PLAT_GICR_STRIDE }, \
+    { PLAT_UART_BASE, 0x1000UL }, \
+    { PLAT_VIRTIO_MMIO_BASE, 0x200000UL }
 
 /* GICv3 distributor and redistributor MMIO frames */
 #define PLAT_GICD_BASE           0x08000000UL

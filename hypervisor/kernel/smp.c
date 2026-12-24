@@ -26,12 +26,14 @@ void secondary_main(u32 cpu)
         timer_init();
     obs_cpu_init(cpu);
     {
-        char rep[48] = "cpu0";
+        char rep[48] = "cpu";
         const char *status = assigned ? ": online (psci cpu_on)\n"
                                       : ": online (psci cpu_on) idle\n";
-        unsigned int r = 4;
+        unsigned int r = 3;
 
-        rep[3] = (char)('0' + cpu);
+        if (cpu >= 10U)
+            rep[r++] = (char)('0' + cpu / 10U);
+        rep[r++] = (char)('0' + cpu % 10U);
         while (*status)
             rep[r++] = *status++;
         rep[r] = '\0';

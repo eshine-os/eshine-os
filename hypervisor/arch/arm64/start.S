@@ -64,7 +64,7 @@ secondary_entry:
     b.hs    1b
     cmp     x9, #PLAT_BOOT_CPU
     b.eq    1b
-    mov     x2, #PLAT_ONLINE_MASK
+    ldr     x2, =PLAT_ONLINE_MASK
     lsrv    x2, x2, x9
     tbz     x2, #0, 1b
     mrs     x1, mpidr_el1
