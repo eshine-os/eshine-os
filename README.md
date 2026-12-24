@@ -121,6 +121,8 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
+Build-time resource definitions in [resources.py](scripts/build/resources.py) generate the platform and domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB. The same source builds both the default four-core configuration and an isolated eight-core QEMU profile (`ESHINE_PROFILE=8c`), waking idle secondary cores via directed GICv3 SGIs. At EL2, the hypervisor preserves full guest EL1/EL0 register context across vCPU switches, decouples console focus from scheduling eligibility, reserves hardware VMID 0 to avoid redundant switch-time TLB invalidations, and reports per-pCPU and per-vCPU runtime counters through `cpustat`.
+
 VM0 runs on two vCPUs with BusyBox `ash` as its default shell, controlled `rtctl`/`rttest` admin requests gated by per-request operator confirmation, and a minimal `rescue>` fallback when BusyBox is absent. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 
 The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board boot and latency measurements remain open.
