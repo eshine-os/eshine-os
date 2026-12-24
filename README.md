@@ -64,7 +64,7 @@ Leave VM0 running for the [Stage-2 test](#stage-2-fault-isolation), or exit QEMU
 
 <details><summary>Console shortcuts and interactive shell</summary>
 
-- At `hypervisor>`, run `vmstat 0` for CPU bindings, budget and exit counters.
+- At `hypervisor>`, run `vmstat 0` for CPU bindings, budget and exit counters, or `cpustat` for per-pCPU and per-vCPU runtime, ready-wait, exit, TLBI and wakeup counters.
 - At `ash>`, run `rtctl` for runtime queries/control (e.g. `rtctl ps`, `rtctl rescue`) and `rttest` for built-in tests; privileged requests require explicit **Ctrl+G** confirmation (**Ctrl+C** denies).
 - `hypervisor>` and `rescue>` support `help` and `help keys` for history, Tab completion, cursor movement and the **Ctrl+C** safe-point interrupt.
 - Press **Ctrl-^**, then **0**, **1**, **2** or **h** to switch consoles.
