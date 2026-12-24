@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+/dts-v1/;
+
+/include/ "eshine-vm.dts"
+
+&{/cpus} {
+    /delete-node/ cpu@1;
+};
+
+&{/intc@8000000} {
+    reg = <0 0x8000000 0 0x10000
+           0 0x80a0000 0 0x20000>;
+};

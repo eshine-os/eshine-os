@@ -174,7 +174,7 @@ static int create_reserved(u32 id)
             v->tpidr_el1 = vi;
             if (vi == 0) {
                 v->pc = vm_descs[id].entry;
-                v->sp = 0x40200000UL;
+                v->sp = VM_RAM_IPA + PLAT_BOOT_SP_OFF;
                 v->pstate = 0x3C5UL;
                 v->gprs[0] = VM_RAM_IPA + vm_descs[id].dtb_off;
             } else {

@@ -1,4 +1,6 @@
 5ff4ab09e0ec17141924cead3f70c0ccba93e989ca6cd98d0b6bec52a211efcb  tools/dtb/eshine-linux.dtb
 da91dcc859da7ffe2d1995c31e489ec063442c7ebbae83ded845fd63143527fc  tools/dtb/eshine-linux.dts
-fdadbcb9c6be1a392692229723eac261d6156f00ccb8dc5084b45cbccd86c68e  tools/dtb/eshine-vm.dtb
-f9abf8365ad43456862b547d2fa0efeeaf9ea76d2cd783850ace5d9921d5a926  tools/dtb/eshine-vm.dts
+50c6c41bc7b42275e417b6a5e228e221b502494f84c1d5c635b16fb0e9808485  tools/dtb/eshine-vm.dtb
+835badfb70729afa2381b08b4fbd390688084c6deaf1b60da9244d2b663d888b  tools/dtb/eshine-vm.dts
+dc0dba245a4ae8575636a0d0690a54af95c3ffca21d777774ff105f4c4355e5e  tools/dtb/eshine-vm1.dtb
+73166d1d52a9f5ad1c98d756efae8a7c3772b814903984af3943a45cc25e3f06  tools/dtb/eshine-vm1.dts

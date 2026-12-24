@@ -12,7 +12,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x40000000;
+    . = GUEST_IPA;
     .text : { KEEP(*(.text.boot)) *(.text .text.*) } :text
     .vectors ALIGN(0x800) : { KEEP(*(.vectors)) } :text
     .rodata : { *(.rodata .rodata.*) } :rodata
@@ -23,5 +23,6 @@ SECTIONS
     . = ALIGN(8);
     __bss_end = .;
     .stack (NOLOAD) : { . = ALIGN(16); . += 0x2000; __stack_top = .; } :data
+    ASSERT(_start == GUEST_IPA && . <= VM1_DTB, "VM1 entry or DTB overlap")
     /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }

@@ -22,6 +22,16 @@ def qemu_args(env: Env, sock: str, *,
     with open(path, encoding="ascii") as config:
         machine = config.readline().split()
         rtos_pa, guest_pa, image_pa, initrd_pa = config.readline().split()
+        limits = list(map(int, config.readline().split()))
+    files = [env.rtos_bin, env.guest2]
+    if with_linux:
+        files.extend([env.linux_img, env.initramfs])
+    for i, file in enumerate(files):
+        if i >= 2 and not os.path.exists(file):
+            continue
+        size = os.path.getsize(file)
+        if not 0 < size <= limits[i]:
+            raise ValueError(f"{file}: {size} bytes outside loader limit {limits[i]}")
     args = [
         env.qemu,
         "-M", "virt,virtualization=on,gic-version=3",

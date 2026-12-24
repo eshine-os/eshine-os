@@ -10,7 +10,18 @@ QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
 {
   read -r -a MACHINE
   read -r RTOS_PA GUEST_PA IMAGE_PA INITRD_PA
+  read -r -a LIMITS
 } < "$D/build/qemu_virt/resources/4c/qemu.args"
+files=("$D/rtos.bin" "$D/guest2.bin" "$IMG" "$INITRD")
+for i in "${!files[@]}"; do
+  file=${files[i]}
+  if (( i >= 2 )) && [[ ! -f $file ]]; then continue; fi
+  size=$(wc -c < "$file")
+  (( size > 0 && size <= LIMITS[i] )) || {
+    echo "$file: $size bytes outside loader limit ${LIMITS[i]}" >&2
+    exit 1
+  }
+done
 EXTRA=()
 if [ -f "$IMG" ]; then
   EXTRA+=(-device "loader,file=$IMG,addr=$IMAGE_PA,force-raw=on")
@@ -19,7 +30,6 @@ else
   echo "         vm2 will refuse to start; run scripts/bootstrap.sh --fetch" >&2
   echo "         (or --adopt --from ...), then restart make run." >&2
 fi
-# The guest sees this slot at IPA 0x44000000.
 if [ -f "$INITRD" ]; then
   EXTRA+=(-device "loader,file=$INITRD,addr=$INITRD_PA,force-raw=on")
 else

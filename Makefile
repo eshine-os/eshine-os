@@ -51,7 +51,7 @@ TARGET := eshine.elf
 
 GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
 
-GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-linux.dtb)
+GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-vm1.dtb eshine-linux.dtb)
 
 all: $(TARGET) rtos.bin guest2.bin
 
@@ -60,7 +60,7 @@ all: $(TARGET) rtos.bin guest2.bin
 resources: scripts/build/resources.py
 	@python3 $< $(BOARD) $(RESOURCE_DIR)
 
-$(RESOURCE_DIR)/resources.h $(RESOURCE_DIR)/domains.h: resources
+$(RESOURCE_DIR)/resources.h $(RESOURCE_DIR)/domains.h $(RESOURCE_DIR)/layout.ld: resources
 	@test -f $@
 
 $(OBJS): $(RESOURCE_DIR)/resources.h
@@ -98,11 +98,11 @@ $(BOARD_DIR)/common/shell_core_rt.o: common/shell_core.c common/shell_core.h
 # Keep the public entry point valid even when switching back to an older ELF.
 .PHONY: FORCE
 FORCE:
-$(TARGET) guest2.elf rtos.elf: %: $(BOARD_DIR)/% FORCE
+$(TARGET) guest2.elf rtos.elf guest2.bin rtos.bin: %: $(BOARD_DIR)/% FORCE
 	@cmp -s $< $@ || { cp $< $@.$$$$ && mv -f $@.$$$$ $@; }
 
-$(BOARD_DIR)/$(TARGET): $(OBJS) linker.ld
-	$(CC) $(EL2_CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
+$(BOARD_DIR)/$(TARGET): $(OBJS) linker.ld $(RESOURCE_DIR)/layout.ld
+	$(CC) $(EL2_CFLAGS) -T $(RESOURCE_DIR)/layout.ld $(LDFLAGS) -o $@ $(OBJS)
 
 $(BOARD_DIR)/%.o: %.c
 	@mkdir -p $(@D)
@@ -120,7 +120,7 @@ $(BOARD_DIR)/guest/%.o: guest/%.S
 $(OBJS): VERSION Makefile
 
 # Dependency generation misses blobs included by the assembler.
-# Recheck the pair even when checkout timestamps are identical. Preserve
+# Recheck the blobs even when checkout timestamps are identical. Preserve
 # the output timestamp if the embedded bytes have not changed.
 ifeq ($(strip $(DTC)),)
 .PHONY: check-prebuilt-dtb
@@ -128,10 +128,11 @@ check-prebuilt-dtb:
 	sha256sum --check tools/dtb/dtb.sha256
 $(GUEST_DTBS): check-prebuilt-dtb
 endif
-$(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE
+$(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE | resources
 	@mkdir -p $(@D)
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
 	$(if $(strip $(DTC)),$(DTC) -q -I dts -O dtb -o "$$tmp" $<,cp tools/dtb/$(@F) "$$tmp"); \
+	python3 scripts/build/check_dtb.py $(RESOURCE_DIR)/report.json $(@F) "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: private EL2_CFLAGS += -Wa,-I$(BOARD_DIR)
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: $(GUEST_DTBS)
@@ -180,10 +181,10 @@ $(BOARD_DIR)/guest/vm1/main1.o: guest/vm1/main.c guest/include/hvc.h guest/inclu
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
 
-$(BOARD_DIR)/guest2.elf: $(GOBJS) guest/vm1/linker.ld
-	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T guest/vm1/linker.ld -o $@ $(GOBJS)
+$(BOARD_DIR)/guest2.elf: $(GOBJS) guest/vm1/linker.ld $(RESOURCE_DIR)/layout.ld
+	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T $(RESOURCE_DIR)/layout.ld -T guest/vm1/linker.ld -o $@ $(GOBJS)
 
-guest2.bin: guest2.elf
+$(BOARD_DIR)/guest2.bin: $(BOARD_DIR)/guest2.elf | guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
 RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
@@ -242,16 +243,17 @@ $(BOARD_DIR)/rtos/%.o: rtos/%.c rtos/rtos.h
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
 
 # Resolve the exact EL0 object selectors relative to this board's tree.
-$(BOARD_DIR)/rtos.elf: $(RTOBJS) rtos/linker.ld
+$(BOARD_DIR)/rtos.elf: $(RTOBJS) rtos/linker.ld $(RESOURCE_DIR)/layout.ld
 	cd $(BOARD_DIR) && $(CC) -nostdlib -Wl,--build-id=none,--no-warn-rwx-segments \
-		-T $(abspath rtos/linker.ld) -o rtos.elf $(RT_INPUTS)
-rtos.bin: rtos.elf
+		-T $(abspath $(RESOURCE_DIR)/layout.ld) -T $(abspath rtos/linker.ld) -o rtos.elf $(RT_INPUTS)
+$(BOARD_DIR)/rtos.bin: $(BOARD_DIR)/rtos.elf | rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(addprefix $(RESOURCE_DIR)/,resources.h domains.h report.json qemu.args)
+	rm -f $(addprefix $(RESOURCE_DIR)/,resources.h domains.h layout.ld report.json qemu.args rk3588.args)
+	rm -f $(BOARD_DIR)/rtos.bin $(BOARD_DIR)/guest2.bin
 	rm -f $(GUEST_DTBS) $(BOARD_DIR)/vm0-profile.h $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
 	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo $(RAMFS_TOOLS)
 

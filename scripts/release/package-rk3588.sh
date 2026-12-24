@@ -16,10 +16,16 @@ if (( $# != 0 && $# != 2 )); then
     exit 2
 fi
 board=build/rk3588
-files=("$board/eshine.elf" "$board/eshine-rk3588.dtb" rtos.bin guest2.bin "$@")
+files=("$board/eshine.elf" "$board/eshine-rk3588.dtb" "$board/rtos.bin" "$board/guest2.bin" "$@")
 names=(eshine.elf eshine-rk3588.dtb rtos.bin guest2.bin Image initrd)
 # Keep guest DTB slots and the Linux initrd window clear.
-limits=(0 0 0xf00000 0xf00000 0x3f80000 0x800000)
+{
+    read -r entry
+    read -r rtos guest image initrd
+    read -r -a sizes
+} < "$board/resources/4c/rk3588.args"
+(( ${#sizes[@]} == 4 )) || exit 1
+limits=(0 0 "${sizes[@]}")
 for i in "${!files[@]}"; do
     file=${files[i]}
     [[ -f $file && -s $file ]] || { echo "missing ${names[i]}" >&2; exit 1; }
@@ -27,12 +33,12 @@ for i in "${!files[@]}"; do
     (( !limits[i] || size <= limits[i] )) || { echo "oversize ${names[i]}" >&2; exit 1; }
 done
 manifest() {
-    echo 'bootelf -p eshine.elf (stage ELF outside destination segments, entry 0x40200000)'
-    echo 'rtos.bin 0x50000000'
-    echo 'guest2.bin 0x51000000'
+    echo "bootelf -p eshine.elf (stage ELF outside destination segments, entry $entry)"
+    echo "rtos.bin $rtos"
+    echo "guest2.bin $guest"
     if (( ${#files[@]} == 6 )); then
-        echo 'Image 0x58080000'
-        echo 'initrd 0x5c000000 (zero-fill to 8 MiB)'
+        echo "Image $image"
+        echo "initrd $initrd (zero-fill to $((sizes[3] / 1048576)) MiB)"
     fi
 }
 manifest
@@ -43,7 +49,7 @@ trap 'rm -rf -- "$out"' EXIT
 for i in "${!files[@]}"; do
     cp -- "${files[i]}" "$out/${names[i]}"
 done
-if (( ${#files[@]} == 6 )); then truncate -s 8M "$out/initrd"; fi
+if (( ${#files[@]} == 6 )); then truncate -s "${sizes[3]}" "$out/initrd"; fi
 manifest > "$out/load.txt"
 (cd "$out" && sha256sum -- * > SHA256SUMS)
 trap - EXIT

@@ -5,6 +5,8 @@
 
 extern const unsigned char eshine_dtb[];
 extern const unsigned char eshine_dtb_end[];
+extern const unsigned char eshine_vm1_dtb[];
+extern const unsigned char eshine_vm1_dtb_end[];
 extern const unsigned char eshine_linux_dtb[];
 extern const unsigned char eshine_linux_dtb_end[];
 

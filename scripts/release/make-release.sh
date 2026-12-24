@@ -130,7 +130,11 @@ with open(os.path.join(img, "manifest.json"), "w", encoding="utf-8") as f:
     f.write("\n")
 PYEOF
 
-# Keep the loader addresses in sync with the Yocto machine definition.
+# Bake the isolated build's loader values into the standalone launcher.
+{
+    read -r machine
+    read -r rtos guest _ _
+} < "$SRC/build/qemu_virt/resources/4c/qemu.args"
 cat > "$IMG/run.sh" <<'RUNEOF'
 #!/bin/sh
 # Usage: ./run.sh [serial-socket-path]
@@ -140,14 +144,15 @@ SOCK="${1:-$DIR/eshine-release.sock}"
 rm -f "$SOCK"
 exec "${ESHINE_QEMU:-qemu-system-aarch64}" \
     -M virt,virtualization=on,gic-version=3 \
-    -cpu cortex-a57 -m 512 -smp 4 \
+    @machine@ \
     -nic none -display none -monitor none \
     -kernel "$DIR/boot/eshine.elf" \
-    -device loader,file="$DIR/boot/rtos.bin",addr=0x50000000,force-raw=on \
-    -device loader,file="$DIR/boot/guest2.bin",addr=0x51000000,force-raw=on \
+    -device loader,file="$DIR/boot/rtos.bin",addr=@rtos@,force-raw=on \
+    -device loader,file="$DIR/boot/guest2.bin",addr=@guest@,force-raw=on \
     -chardev socket,id=ser0,path="$SOCK",server=on,wait=on \
     -serial chardev:ser0
 RUNEOF
+sed -i "s/@machine@/$machine/;s/@rtos@/$rtos/;s/@guest@/$guest/" "$IMG/run.sh"
 chmod 0755 "$IMG/run.sh"
 
 echo "== pack staged release/eshine-os-$VER.tar.gz =="

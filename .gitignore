@@ -6,6 +6,7 @@
 /build/*/resources/
 /build/*/vm0-profile.h
 /build/*/eshine-vm.dtb
+/build/*/eshine-vm1.dtb
 /build/*/eshine-linux.dtb
 /build/rk3588/eshine-rk3588.dtb
 /build/rk3588/eshine-rk3588-vm.dtb

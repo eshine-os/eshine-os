@@ -34,6 +34,14 @@ ESHINE_QEMU_GUEST2_ADDR ??= "0x51000000"
 ARTIFACTS = "eshine.elf rtos.bin guest2.bin eshine-ramfs.cpio"
 
 do_deploy () {
+    {
+        read -r cpu_flag cpu mem_flag mem smp_flag cpus
+        read -r rtos guest image initrd
+    } < "${DEPLOY_DIR_IMAGE}/eshine-qemu.args"
+    [ "${ESHINE_QEMU_MACHINE}" = "virt,virtualization=on,gic-version=3" ] &&
+    [ "$cpu_flag $cpu $mem_flag $mem $smp_flag $cpus" = "-cpu ${ESHINE_QEMU_CPU} -m ${ESHINE_QEMU_MEMORY} -smp ${ESHINE_QEMU_CPUS}" ] &&
+        [ "$rtos $guest" = "${ESHINE_QEMU_KERNEL_ADDR} ${ESHINE_QEMU_GUEST2_ADDR}" ] ||
+        bbfatal "Machine overrides conflict with eshine-qemu.args"
     IMG="${DEPLOYDIR}/eshine-image"
     install -d "$IMG/boot" "$IMG/LICENSES" "$IMG/3rd/notices" "$IMG/source"
     for a in ${ARTIFACTS}; do
@@ -94,11 +102,11 @@ SOCK="\${1:-\$DIR/eshine-release.sock}"
 rm -f "\$SOCK"
 exec "\${ESHINE_QEMU:-qemu-system-aarch64}" \\
     -M "${ESHINE_QEMU_MACHINE}" \\
-    -cpu "${ESHINE_QEMU_CPU}" -m "${ESHINE_QEMU_MEMORY}" -smp "${ESHINE_QEMU_CPUS}" \\
+    -cpu "$cpu" -m "$mem" -smp "$cpus" \\
     -nic none -display none -monitor none \\
     -kernel "\$DIR/boot/eshine.elf" \\
-    -device loader,file="\$DIR/boot/rtos.bin",addr=${ESHINE_QEMU_KERNEL_ADDR},force-raw=on \\
-    -device loader,file="\$DIR/boot/guest2.bin",addr=${ESHINE_QEMU_GUEST2_ADDR},force-raw=on \\
+    -device loader,file="\$DIR/boot/rtos.bin",addr=$rtos,force-raw=on \\
+    -device loader,file="\$DIR/boot/guest2.bin",addr=$guest,force-raw=on \\
     -chardev socket,id=ser0,path="\$SOCK",server=on,wait=on \\
     -serial chardev:ser0
 RUNEOF

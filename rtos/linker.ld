@@ -15,7 +15,7 @@ PHDRS
 SECTIONS
 {
     /* Separate executable and writable user pages at a page boundary. */
-    .user 0x40200000 : {
+    .user BOOT_SP : {
         __user_start = .;
         rtos/user/rt_shell.o(.text* .rodata*)
         rtos/user/rt_init.o(.text* .rodata*)
@@ -54,7 +54,8 @@ SECTIONS
         __user_bss_end = .;
         __user_end = .;
     } :user_data
-    . = 0x40000000;
+    ASSERT(__user_end <= VM0_DTB, "user image overlaps DTB")
+    . = GUEST_IPA;
     .text : { KEEP(*(.text.boot)) *(.text .text.*) } :text
     .vectors ALIGN(0x800) : { KEEP(*(.vectors)) } :text
     .rodata : { *(.rodata .rodata.*) } :rodata
@@ -75,8 +76,9 @@ SECTIONS
     __bss_end = .;
     .stack (NOLOAD) : { . = ALIGN(16); . += 0x2000; __stack_top = .; } :data
     .cpu1stack (NOLOAD) : { . = ALIGN(16); . += 0x1000; __cpu1_stack_top = .; } :data
-    ASSERT(. <= 0x401ff000, "kernel overlaps retained panic page")
-    .kdump 0x401ff000 (NOLOAD) : {
+    ASSERT(_start == GUEST_IPA, "invalid RTOS entry")
+    ASSERT(. <= VM0_RECORD, "kernel overlaps retained panic page")
+    .kdump VM0_RECORD (NOLOAD) : {
         __kdump = .;
         . += 0x1000;
     } :NONE

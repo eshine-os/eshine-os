@@ -5,6 +5,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import NamedTuple
@@ -17,6 +18,7 @@ CAPACITY = 4
 ONLINE = (0, 1, 2, 3)
 FRAME_MS = 100
 INITRD = (0x4000000, 8 * MIB)  # VM2 offset, reserved size
+BOOT_SP_OFF = 2 * MIB
 DTB_LIMIT = 0x10000
 
 
@@ -40,7 +42,13 @@ GUESTS = (
 )
 
 
-def validate(board):
+def constants(path, prefix):
+    source = (Path(__file__).resolve().parents[2] / path).read_text()
+    return {name: int(value, 0) for name, value in re.findall(
+        rf"^#define +{prefix}(\w+) +(0x[0-9a-fA-F]+|[0-9]+)UL\b", source, re.M)}
+
+
+def validate(board, ipa):
     def require(ok, detail):
         if not ok:
             raise ValueError(f"{board}/4c: {detail}")
@@ -65,6 +73,9 @@ def validate(board):
         require(g.eligible == (i in (0, 1)) and g.allow == g.eligible,
                 f"{name} incompatible shared memory ACL")
         require(g.vnet == (i in (0, 2)), f"{name} network slot mismatch")
+        require(BOOT_SP_OFF < g.dtb and ipa["RAM_IPA"] + g.size <= ipa["RAM_IPA_END"],
+                f"{name} invalid boot SP or IPA window")
+        require(i == 2 or g.entry == 0, f"{name} raw image must start at RAM base")
         regions[name] = (g.pa, g.size)
     for cpu, ids in owners.items():
         require(len(ids) == 1 or (cpu == 0 and ids == [0, 1]),
@@ -87,6 +98,7 @@ def header():
     def define(key, value):
         lines.append(f"#define {key} {value}")
 
+    define("PLAT_BOOT_SP_OFF", hex(BOOT_SP_OFF) + "UL")
     define("PLAT_HOST_CPUS", f"{CAPACITY}U")
     define("PLAT_RAM_BASE", hex(RAM[0]) + "UL")
     define("PLAT_RAM_SIZE", hex(RAM[1]) + "UL")
@@ -133,18 +145,31 @@ def main():
     parser.add_argument("board", choices=("qemu_virt", "rk3588"))
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
-    validate(args.board)
+    ipa = constants("guest/include/ipa.h", "PLAT_GUEST_")
+    irq = constants("hypervisor/drivers/include/gicv3.h", "GIC_SPI_")
+    validate(args.board, ipa)
+    base = ipa["RAM_IPA"]
+    layout = dict(EL2_PA=EL2[0], EL2_RECORD=sum(EL2) - 4096, GUEST_IPA=base,
+                  BOOT_SP=base + BOOT_SP_OFF, VM0_RECORD=base + BOOT_SP_OFF - 4096,
+                  VM0_DTB=base + GUESTS[0].dtb, VM1_DTB=base + GUESTS[1].dtb)
+    loads = [hex(g.pa + g.entry) for g in GUESTS] + [hex(GUESTS[2].pa + INITRD[0])]
+    limits = [GUESTS[0].dtb, GUESTS[1].dtb, INITRD[0] - GUESTS[2].entry, INITRD[1]]
     report = dict(board=args.board, profile="4c", capacity=CAPACITY, online=ONLINE,
                   ram=RAM, el2=EL2, xvm=XVM, frame_ms=FRAME_MS, dtb_limit=DTB_LIMIT,
+                  ipa=ipa, intid=irq, layout=layout, load_pa=loads, load_limit=limits,
                   guests=[g._asdict() for g in GUESTS], initrd=INITRD,
                   checks="topology, sharing, budgets, PA, offsets, ACL, vnet passed")
     args.out.mkdir(parents=True, exist_ok=True)
     if args.board == "qemu_virt":
         machine = ["-cpu", "cortex-a57", "-m", str(RAM[1] // MIB), "-smp", str(len(ONLINE))]
-        loads = [hex(g.pa + g.entry) for g in GUESTS] + [hex(GUESTS[2].pa + INITRD[0])]
-        report.update(machine=machine, load_pa=loads)
-        write(args.out / "qemu.args", " ".join(machine) + "\n" + " ".join(loads) + "\n")
+        report.update(machine=machine)
+        target, boot = "qemu.args", " ".join(machine)
+    else:
+        target, boot = "rk3588.args", hex(EL2[0])
+    write(args.out / target, f"{boot}\n" + " ".join(loads) + "\n" +
+          " ".join(map(str, limits)) + "\n")
     report["config_id"] = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+    write(args.out / "layout.ld", "".join(f"{k} = {v:#x};\n" for k, v in layout.items()))
     write(args.out / "resources.h", header())
     write(args.out / "domains.h", domains())
     write(args.out / "report.json", json.dumps(report, indent=2) + "\n")

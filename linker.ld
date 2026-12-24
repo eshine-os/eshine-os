@@ -12,7 +12,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x40200000;
+    . = EL2_PA;
 
     . = ALIGN(4096);
     __text_start = .;
@@ -62,7 +62,8 @@ SECTIONS
     } :data
 
     . = ALIGN(4096);
-    .reboot_record 0x409ff000 (NOLOAD) : {
+    ASSERT(_start == EL2_PA && . <= EL2_RECORD, "EL2 entry or record overlap")
+    .reboot_record EL2_RECORD (NOLOAD) : {
         __reboot_page = .;
         KEEP(*(.reboot_record))
         . = __reboot_page + 4096;
