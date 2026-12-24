@@ -53,6 +53,10 @@ For dual Linux on QEMU, use `make ESHINE_PROFILE=8c1g run` with `dtc` installed.
 
 With existing images, use `make ESHINE_PROFILE=8c1g run-lite`. Both slots default to `ESHINE_LINUX_IMAGE` and `ESHINE_INITRAMFS`. Override `ESHINE_VM1_LINUX_IMAGE` and `ESHINE_VM1_INITRAMFS` to run a different ARM64 Image and initramfs in VM1, for example when VM2 uses PREEMPT_RT. Use an Image with a zero text offset, loaded at the 2 MiB-aligned RAM base. The Image must fit in 64 MiB. The initramfs slot is 8 MiB.
 
+For an optional interference and recovery run, build with `make ESHINE_PROFILE=8c1g all`, set the Linux Image variables above, then run `python3 tools/verify/dual_soak.py --rounds 1` from the repository root on Linux. This uses `aarch64-linux-gnu-gcc` and replaces both initramfs inputs for this run only. Use kernels with PL011 console and the two-CPU SMP boot message shown by Linux 6.1. Keep the printed serial log directory under `ESHINE_WORK` (default `.work`) and capture stdout for comparisons.
+
+Each round reports VM2's longest monotonic elapsed time across 200 relative 1 ms sleeps, first with VM1 idle and then with one VM1 thread repeatedly updating an 8 MiB buffer at 64-byte intervals. The result includes the requested sleep. Each Linux VM is killed and booted again while the other is queried before and after boot. Increase `--rounds` for repeated recovery. QEMU timings are diagnostic only and establish no hardware latency bound.
+
 At the host prompt, issue `vmcreate 1`, `vmrun 1`, then repeat for VM2. To restart VM1, issue `vmkill 1`, wait for the kill acknowledgement, then repeat its create and run commands. EL2 reloads that slot from a private boot reservation. Check VM2 with `vmconsole 2` and press Ctrl+] to return. Reverse the IDs to restart VM2. Use the original profiles for bare-metal VM1 fault injection.
 
 After cloning, run `cd eshine-os` and `make run-lite`.
