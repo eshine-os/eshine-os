@@ -399,7 +399,12 @@ void rt_aps_demo(void)
     int id;
     rt_task_t *ta, *tb;
     u32 a1, b1, share, ca0, a2, nth, nst;
+    u32 worker_prio = rt_cur->base_prio + 1;
 
+    if (worker_prio >= RT_NPRIO - 1) {
+        rt_puts("aps: caller prio too low\n");
+        return;
+    }
     id = rt_cpart_alloc("demoA", 20);
     if (id < 0) {
         rt_puts("aps: cpart alloc FAIL\n");
@@ -413,8 +418,8 @@ void rt_aps_demo(void)
     aps_a.cnt = 0;
     aps_b.run = 1;
     aps_b.cnt = 0;
-    ta = rt_task_create("apsa", aps_busy, &aps_a, 6);
-    tb = rt_task_create("apsb", aps_busy, &aps_b, 6);
+    ta = rt_task_create("apsa", aps_busy, &aps_a, worker_prio);
+    tb = rt_task_create("apsb", aps_busy, &aps_b, worker_prio);
     if (!ta || !tb) {
         rt_puts("aps: task spawn FAIL\n");
         aps_a.run = 0;
