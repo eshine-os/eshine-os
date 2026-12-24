@@ -279,6 +279,11 @@ static void frt(void)
     CHECK(!frt_charge_locked(&f, 950, 1020, 100, 1000, false));
     CHECK(f.last_used_cycles == 1000 && f.used_cycles == 20);
     CHECK(!f.throttled_frame);
+
+    struct vm_frt dedicated = {0};
+    CHECK(!frt_charge_locked(&dedicated, 0, 900, 100, 1000, true));
+    CHECK(dedicated.used_cycles == 900 && !dedicated.throttled);
+    CHECK(f.used_cycles == 20);
 }
 
 static void hrtimer(void)

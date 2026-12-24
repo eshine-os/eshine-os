@@ -260,20 +260,34 @@ static void cmd_vmstat(void)
     util_putdec((u32)SCHED_MAJOR_FRAME_TICKS);
     console_puts(" ticks)\n");
     for (id = 0; id < ESHINE_MAX_VMS; id++) {
-        struct sched_frt_stat st;
+        u32 count = PLAT_PER_VCPU ? vm_vcpu_count(id) : 1;
 
-        sched_frt_snapshot(id, &st);
-        console_puts("  vm");
-        util_putdec(id);
-        console_puts(": budget=");
-        util_putdec((u32)st.budget_ticks);
-        console_puts(" used=");
-        util_putdec((u32)st.used_ticks);
-        console_puts(" throttled=");
-        util_putdec((u32)st.throttled);
-        console_puts(" load=");
-        util_putdec(st.load_pct);
-        console_puts("%\n");
+        for (u32 vi = 0; vi < count; vi++) {
+            struct sched_frt_stat st;
+
+            sched_frt_snapshot(id, vi, &st);
+            console_puts("  vm");
+            util_putdec(id);
+            if (vi) {
+                console_puts(".vcpu");
+                util_putdec(vi);
+            }
+            console_puts(": budget=");
+            util_putdec((u32)st.budget_ticks);
+            console_puts(" used=");
+            util_putdec((u32)st.used_ticks);
+            console_puts(" throttled=");
+            util_putdec((u32)st.throttled);
+            console_puts(" load=");
+            util_putdec(st.load_pct);
+            console_puts("%");
+            if (PLAT_PER_VCPU) {
+                console_puts(" vcpu=");
+                util_putdec(vi);
+                console_puts(st.budget_ticks ? " budget" : " dedicated");
+            }
+            console_puts("\n");
+        }
     }
 }
 

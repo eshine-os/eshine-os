@@ -45,6 +45,8 @@ class Profile(NamedTuple):
     xvm: tuple
     guests: tuple
     ipa_bits: int
+    # Empty selects VM-wide Legacy FRT. None reserves an exclusive CPU.
+    vcpu_ms: tuple = ()
 
 
 # Tuple index is the VM ID. Entry and DTB offsets are relative to guest RAM.
@@ -66,7 +68,8 @@ PROFILES = {
     ("qemu_virt", "8c"): Profile(
         tuple(range(8)), 8, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
     ("qemu_virt", "12c8g"): Profile(
-        tuple(range(12)), 12, RAM_8G, EL2_DEFAULT, XVM_HIGH, GUESTS_HIGH_PA, 36),
+        tuple(range(12)), 12, RAM_8G, EL2_DEFAULT, XVM_HIGH, GUESTS_HIGH_PA, 36,
+        ((50, None), (40,), (90, 90))),
     ("rk3588", "4c"): Profile(
         (0, 0x100, 0x200, 0x300), 8, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
 }
@@ -122,6 +125,20 @@ def validate(board, profile, spec, online, ipa):
     for cpu, ids in owners.items():
         require(len(ids) == 1 or (cpu == 0 and ids == [0, 1]),
                 f"CPU{cpu} sharing conflict {ids}")
+    if spec.vcpu_ms:
+        require(len(spec.vcpu_ms) == len(spec.guests), "missing VM policy")
+        totals = {}
+        for g, row in zip(spec.guests, spec.vcpu_ms):
+            require(len(row) == len(g.pin), "missing vCPU policy")
+            for cpu, ms in zip(g.pin, row):
+                if ms is None:
+                    require(cpu != BOOT_CPU and len(owners[cpu]) == 1,
+                            f"CPU{cpu} cannot be dedicated")
+                    continue
+                require(type(ms) is int and 0 < ms <= FRAME_MS and ms % 10 == 0,
+                        f"CPU{cpu} invalid vCPU budget {ms}")
+                totals[cpu] = totals.get(cpu, 0) + ms
+                require(totals[cpu] <= FRAME_MS, f"CPU{cpu} overcommitted")
     offset, length = INITRD
     require(spec.guests[2].entry < offset and length > 0 and offset + length <= spec.guests[2].dtb,
             f"VM2 initrd {INITRD} must fit between Image and DTB")
@@ -162,6 +179,10 @@ def header(spec, online):
     define("PLAT_XVM_SHM_SIZE", hex(spec.xvm[1]) + "UL")
     define("PLAT_FRAME_MS", f"{FRAME_MS}UL")
     define("PLAT_DTB_LIMIT", hex(DTB_LIMIT) + "UL")
+    define("PLAT_PER_VCPU", int(bool(spec.vcpu_ms)))
+    rows = spec.vcpu_ms or tuple((g.budget_ms,) for g in spec.guests)
+    values = ["{ " + ", ".join(str(ms or 0) for ms in row) + " }" for row in rows]
+    define("PLAT_SCHED_MS", "{ " + ", ".join(values) + " }")
     shares = []
     for i, g in enumerate(spec.guests):
         vm = f"VM{i}_"
@@ -222,7 +243,7 @@ def main():
                   boot_cpu=BOOT_CPU, affinity=spec.affinity,
                   gicr_frames=spec.frames, secondary_stack_size=SEC_STACK_SIZE,
                   ram=spec.ram, el2=spec.el2, xvm=spec.xvm, ipa_bits=spec.ipa_bits,
-                  frame_ms=FRAME_MS, dtb_limit=DTB_LIMIT,
+                  frame_ms=FRAME_MS, vcpu_ms=spec.vcpu_ms, dtb_limit=DTB_LIMIT,
                   ipa=ipa, intid=irq, layout=layout, load_pa=loads, load_limit=limits,
                   guests=[g._asdict() for g in spec.guests], initrd=INITRD,
                   checks="topology, sharing, budgets, PA, offsets, ACL, vnet passed")

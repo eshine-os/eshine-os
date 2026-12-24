@@ -251,7 +251,7 @@ bool vm_info_dump(u32 id)
     if (!vm_info_snapshot(id, &info))
         return false;
     /* Sample accounting independently, after releasing the slot lock. */
-    sched_frt_snapshot(id, &frt);
+    sched_frt_snapshot(id, 0, &frt);
 
     console_lock();
     vm_id_label(id);
@@ -279,6 +279,8 @@ bool vm_info_dump(u32 id)
     console_puthex(frt.remaining_cycles);
     console_puts(" throttled_frame=");
     util_putdec(frt.throttled_frame);
+    if (PLAT_PER_VCPU)
+        console_puts(" vcpu=0");
     console_puts("\ntraps: hvc=0x");
     console_puthex(info.events[VM_TRAP_HVC]);
     console_puts(" mmio=0x");

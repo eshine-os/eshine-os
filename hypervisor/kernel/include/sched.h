@@ -33,11 +33,11 @@ struct sched_frt_stat {
 
 void sched_frt_init(void);
 void sched_frt_reset_vm(u32 id);
-bool sched_frt_admit(u32 id, u64 *rem_ticks);
-void sched_frt_enter(u32 id);
+bool sched_frt_admit(u32 id, u32 vi, u64 *rem_ticks);
+void sched_frt_enter(u32 id, u32 vi);
 bool sched_frt_charge(struct vcpu *v, bool is_tick);
 void sched_frt_leave(u32 id);
-void sched_frt_snapshot(u32 id, struct sched_frt_stat *out);
+void sched_frt_snapshot(u32 id, u32 vi, struct sched_frt_stat *out);
 
 /* el2_irq_guest returns the preemption decision for this IRQ only. */
 u64 el2_irq_guest(void);

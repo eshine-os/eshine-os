@@ -71,6 +71,9 @@ static inline bool frt_charge_locked(struct vm_frt *f, uint64_t start,
     } else if (cyc_ticks > f->used_ticks) {
         f->used_ticks = cyc_ticks;
     }
+    /* Dedicated slots account runtime without throttling. */
+    if (!f->budget_ticks)
+        return false;
     exhausted = (f->used_ticks >= f->budget_ticks ||
                  f->used_cycles >= f->budget_cycles);
     if (exhausted && !f->throttled_frame) {

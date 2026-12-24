@@ -237,7 +237,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
 
     if (vm->state != VM_RUNNING)
         return false;
-    if (!sched_frt_admit(id, &rem_ticks))
+    if (!sched_frt_admit(id, vi, &rem_ticks))
         return false;
     if (v->wait_state == 1UL) {
         bool ext_virtio_irq =
@@ -373,7 +373,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
      */
     timer_generation[cpu_id()] = vm_life[id].generation;
     timer_owner[cpu_id()] = (id << VTIMER_VI_BITS) | vi;
-    sched_frt_enter(id);
+    sched_frt_enter(id, vi);
     obs_enter_guest(cpu_id(), id, vi);
     reason = vcpu_run(v, vm->space.vttbr, vm->space.vtcr);
     obs_leave_guest(cpu_id(), id, vi);

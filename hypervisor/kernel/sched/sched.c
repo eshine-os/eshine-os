@@ -14,11 +14,18 @@ _Static_assert(SCHED_MAJOR_FRAME_TICKS >= 2UL,
 _Static_assert(SCHED_QUANTUM_TICKS >= 1UL,
                "Quantum must span at least 1 host tick");
 
-static const u32 vm_budget_pct[ESHINE_MAX_VMS] = PLAT_VM_BUDGET_PCT;
+#define ACCOUNT_SLOTS (PLAT_PER_VCPU ? ESHINE_MAX_VCPUS : 1)
+static const u32 budget_ms[ESHINE_MAX_VMS][ACCOUNT_SLOTS] = PLAT_SCHED_MS;
+static struct vm_frt accounts[ESHINE_MAX_VMS][ACCOUNT_SLOTS];
 
-static struct vm_frt vm_frt[ESHINE_MAX_VMS];
+static struct vm_frt *account(u32 id, u32 vi)
+{
+    return &accounts[id][PLAT_PER_VCPU ? vi : 0];
+}
+
 static u64 cpu_acct_start[PLAT_HOST_CPUS];
 static u32 cpu_acct_vmid[PLAT_HOST_CPUS];
+static struct vm_frt *cpu_account[PLAT_HOST_CPUS];
 static bool cpu_acct_active[PLAT_HOST_CPUS];
 
 unsigned long sched_preempts;
@@ -28,14 +35,14 @@ volatile unsigned long sched_wake_pending[PLAT_HOST_CPUS];
 
 volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 
-static u64 frt_lock(u32 id)
+static u64 frt_lock(struct vm_frt *f)
 {
-    return el2_spin_acquire(&vm_frt[id].lock, true, false);
+    return el2_spin_acquire(&f->lock, true, false);
 }
 
-static void frt_unlock(u32 id, u64 flags)
+static void frt_unlock(struct vm_frt *f, u64 flags)
 {
-    el2_spin_release(&vm_frt[id].lock, flags, false);
+    el2_spin_release(&f->lock, flags, false);
 }
 
 void sched_frt_init(void)
@@ -47,24 +54,18 @@ void sched_frt_init(void)
     u32 id;
 
     for (id = 0; id < ESHINE_MAX_VMS; id++) {
-        struct vm_frt *f = &vm_frt[id];
-        u64 bt = (SCHED_MAJOR_FRAME_TICKS * (u64)vm_budget_pct[id]) / 100UL;
+        for (u32 vi = 0; vi < ACCOUNT_SLOTS; vi++) {
+            u64 bt = SCHED_MAJOR_FRAME_TICKS * budget_ms[id][vi] / PLAT_FRAME_MS;
 
-        if (bt == 0UL)
-            bt = 1UL;
-        f->lock = 0UL;
-        f->budget_ticks = bt;
-        f->budget_cycles = bt * tick_cyc;
-        f->used_ticks = 0UL;
-        f->used_cycles = 0UL;
-        f->last_used_cycles = 0UL;
-        f->throttled = 0UL;
-        f->frame_id = cur_frame;
-        f->throttled_frame = false;
+            accounts[id][vi] = (struct vm_frt){
+                .budget_ticks = bt, .budget_cycles = bt * tick_cyc,
+                .frame_id = cur_frame,
+            };
+        }
     }
     for (id = 0; id < PLAT_HOST_CPUS; id++) {
         cpu_acct_start[id] = 0UL;
-        cpu_acct_vmid[id] = 0U;
+        cpu_account[id] = NULL;
         cpu_acct_active[id] = false;
         sched_wake_pending[id] = 0UL;
     }
@@ -81,34 +82,34 @@ void sched_frt_reset_vm(u32 id)
     tick_cyc = timer_tick_cycles();
     frame_cyc = tick_cyc * SCHED_MAJOR_FRAME_TICKS;
     cur_frame = frame_cyc ? (timer_now_cycles() / frame_cyc) : 0UL;
-    f = &vm_frt[id];
-    flags = frt_lock(id);
-    f->used_ticks = 0UL;
-    f->used_cycles = 0UL;
-    f->last_used_cycles = 0UL;
-    f->throttled = 0UL;
-    f->frame_id = cur_frame;
-    f->throttled_frame = false;
-    frt_unlock(id, flags);
+    for (u32 vi = 0; vi < ACCOUNT_SLOTS; vi++) {
+        f = &accounts[id][vi];
+        flags = frt_lock(f);
+        f->used_ticks = f->used_cycles = f->last_used_cycles = 0UL;
+        f->throttled = 0UL;
+        f->frame_id = cur_frame;
+        f->throttled_frame = false;
+        frt_unlock(f, flags);
+    }
 }
 
-bool sched_frt_admit(u32 id, u64 *rem_ticks)
+bool sched_frt_admit(u32 id, u32 vi, u64 *rem_ticks)
 {
     u64 tick_cyc, frame_cyc, now, cur_frame, flags;
     struct vm_frt *f;
     bool ok;
 
-    if (id >= ESHINE_MAX_VMS)
+    if (vi >= vm_vcpu_count(id))
         return false;
     tick_cyc = timer_tick_cycles();
     frame_cyc = tick_cyc * SCHED_MAJOR_FRAME_TICKS;
-    if (!tick_cyc || !frame_cyc) {
+    if (!account(id, vi)->budget_ticks || !tick_cyc || !frame_cyc) {
         if (rem_ticks)
             *rem_ticks = SCHED_QUANTUM_TICKS;
         return true;
     }
-    f = &vm_frt[id];
-    flags = frt_lock(id);
+    f = account(id, vi);
+    flags = frt_lock(f);
     now = timer_now_cycles();
     cur_frame = now / frame_cyc;
     frt_sync_frame_locked(f, cur_frame);
@@ -128,19 +129,20 @@ bool sched_frt_admit(u32 id, u64 *rem_ticks)
             *rem_ticks = rem;
         ok = true;
     }
-    frt_unlock(id, flags);
+    frt_unlock(f, flags);
     if (!ok)
         obs_count_budget_exhausted(id);
     return ok;
 }
 
-void sched_frt_enter(u32 id)
+void sched_frt_enter(u32 id, u32 vi)
 {
     u32 cpu = cpu_id();
 
     if (cpu >= PLAT_HOST_CPUS || id >= ESHINE_MAX_VMS)
         return;
     cpu_acct_vmid[cpu] = id;
+    cpu_account[cpu] = account(id, vi);
     cpu_acct_start[cpu] = timer_now_cycles();
     cpu_acct_active[cpu] = true;
 }
@@ -153,19 +155,17 @@ static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
 
     tick_cyc = timer_tick_cycles();
     frame_cyc = tick_cyc * SCHED_MAJOR_FRAME_TICKS;
-    f = &vm_frt[id];
-    flags = frt_lock(id);
-    if (!cpu_acct_active[cpu]) {
-        frt_unlock(id, flags);
+    if (!cpu_acct_active[cpu])
         return false;
-    }
+    f = cpu_account[cpu];
+    flags = frt_lock(f);
     now = timer_now_cycles();
     start = cpu_acct_start[cpu];
     cpu_acct_start[cpu] = now;
     if (leaving)
         cpu_acct_active[cpu] = false;
     exhausted = frt_charge_locked(f, start, now, tick_cyc, frame_cyc, is_tick);
-    frt_unlock(id, flags);
+    frt_unlock(f, flags);
     if (exhausted)
         obs_count_budget_exhausted(id);
     return exhausted;
@@ -193,21 +193,21 @@ void sched_frt_leave(u32 id)
     (void)frt_account_cpu(cpu, id, false, true);
 }
 
-void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
+void sched_frt_snapshot(u32 id, u32 vi, struct sched_frt_stat *out)
 {
     u64 tick_cyc, frame_cyc, flags, now, cur_frame, eff_cyc, pct;
     struct vm_frt *f;
 
     if (!out)
         return;
-    if (id >= ESHINE_MAX_VMS) {
+    if (vi >= vm_vcpu_count(id)) {
         *out = (struct sched_frt_stat){0};
         return;
     }
     tick_cyc = timer_tick_cycles();
     frame_cyc = tick_cyc * SCHED_MAJOR_FRAME_TICKS;
-    f = &vm_frt[id];
-    flags = frt_lock(id);
+    f = account(id, vi);
+    flags = frt_lock(f);
     if (frame_cyc) {
         now = timer_now_cycles();
         cur_frame = now / frame_cyc;
@@ -228,7 +228,7 @@ void sched_frt_snapshot(u32 id, struct sched_frt_stat *out)
     if (pct > 100UL)
         pct = 100UL;
     out->load_pct = (u32)pct;
-    frt_unlock(id, flags);
+    frt_unlock(f, flags);
 }
 
 /* Latch wakeup before sending a directed SGI so WFI cannot miss it. */
