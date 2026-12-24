@@ -619,26 +619,29 @@ long sys_getcpu(u64 *frame)
 
 long sys_setpriority(u64 *frame)
 {
-    rt_task_t *t = sched_target((long)FR(1), NULL);
-    long n = (long)FR(2);
+    int n = (int)FR(2);
+    rt_task_t *t;
 
-    if ((long)FR(0) != 0)
+    if ((int)FR(0) != 0 || n < -20 || n > 19)
         return -ES_EINVAL;
-    if (!t || n < -20 || n > 19)
-        return -ES_EINVAL;
-    sched_apply_prio(t, (u32)(n < 0 ? 16 - ((-n + 1) >> 1)
-                                    : 16 + (n >> 1) + (n & 1)));
+    t = sched_target((u32)FR(1), NULL);
+    if (!t)
+        return -ES_ESRCH;
+    rt_set_nice(t, n);
     return 0;
 }
 
 long sys_getpriority(u64 *frame)
 {
-    rt_task_t *t = sched_target((long)FR(1), NULL);
+    rt_task_t *t;
 
-    if ((long)FR(0) != 0 || !t)
+    if ((int)FR(0) != 0)
         return -ES_EINVAL;
-    return (long)t->base_prio >= 16 ? ((long)t->base_prio - 16) * 2
-                                    : -((17 - (long)t->base_prio) * 2);
+    t = sched_target((u32)FR(1), NULL);
+    if (!t)
+        return -ES_ESRCH;
+    /* The raw syscall must keep valid negative nice values out of errno. */
+    return 20 - __atomic_load_n(&t->nice, __ATOMIC_RELAXED);
 }
 
 long sys_rt_sigpending(u64 *frame)

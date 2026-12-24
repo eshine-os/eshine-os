@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
+#include <errno.h>
 #include <pthread.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <stdio.h>
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -11,6 +15,29 @@ static void *work(void *arg)
     pthread_mutex_lock(&mu);
     counter += (int)(long)arg;
     pthread_mutex_unlock(&mu);
+    return 0;
+}
+
+static int check_nice(void)
+{
+    int previous = -1;
+
+    for (int n = -20; n <= 19; n++) {
+        int base = -1;
+
+        errno = 0;
+        if (setpriority(PRIO_PROCESS, 0, n) ||
+            syscall(SYS_getpriority, PRIO_PROCESS, 0) != 20 - n ||
+            getpriority(PRIO_PROCESS, 0) != n || errno ||
+            syscall(SYS_sched_getparam, 0, &base) ||
+            base < previous || (n == -20 && base != 6) ||
+            (n == 0 && base != 16) || (n == 19 && base != 26)) {
+            printf("nice: failed n=%d base=%d errno=%d\n", n, base, errno);
+            return 1;
+        }
+        previous = base;
+    }
+    puts("nice: 40 round trips OK");
     return 0;
 }
 
@@ -33,5 +60,5 @@ int main(void)
                counter);
         printf("pthread: self=%p\n", (void *)pthread_self());
     }
-    return (!bad && counter == 10) ? 0 : 1;
+    return (!bad && counter == 10) ? check_nice() : 1;
 }

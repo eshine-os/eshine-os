@@ -55,6 +55,7 @@ struct rt_task {
     u32 wait_src;
     u64 sig_val;
     u32 cpart;
+    int nice; /* Exact user value, independent of PI donations. */
     /* lookup and optional open/accept result */
     struct rt_open_file *fd_pins[2];
     struct rt_mutex *pend_mutex;     /* only while linked on a PI wait queue */
@@ -64,6 +65,16 @@ struct rt_task {
     unsigned long *pend_lock; /* semaphore or queue owning the linked wait */
 };
 typedef struct rt_task rt_task_t;
+
+/* Native priorities outside the nice bands saturate at the ABI limits. */
+static inline int rt_nice_from_base(u32 base)
+{
+    int n = ((int)base - 16) * 2;
+
+    return n < -20 ? -20 : n > 19 ? 19 : n;
+}
+
+void rt_set_nice(rt_task_t *t, int nice);
 _Static_assert(__builtin_offsetof(rt_task_t, usp) == 672, "RT_TASK_USP=672");
 _Static_assert(__builtin_offsetof(rt_task_t, ksp) == 680, "RT_TASK_KSP=680");
 _Static_assert(__builtin_offsetof(rt_task_t, el0) == 688, "RT_TASK_EL0=688");

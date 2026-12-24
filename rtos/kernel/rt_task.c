@@ -98,6 +98,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->arg = arg;
     t->prio = prio < RT_NPRIO ? prio : RT_NPRIO - 1;
     t->base_prio = t->prio;
+    t->nice = rt_nice_from_base(t->prio);
     /* Publish RT_READY only when the task is linked into its ready queue. */
     t->state = RT_CREATING;
     t->wait_mask = 0;

@@ -216,7 +216,7 @@ void rt_rdy_leave(rt_task_t *t, u32 state)
  * Acquire the mutex lock before the run queue lock. Only direct waiters
  * donate priority. Pass RT_NPRIO to preserve the base priority.
  */
-static void pi_refresh_one(rt_task_t *t, u32 base)
+static void pi_refresh_one(rt_task_t *t, u32 base, int nice)
 {
     u32 c = t->cpu;
     u64 d = rt_spin_lock(&rdy_lk[c]);
@@ -224,8 +224,10 @@ static void pi_refresh_one(rt_task_t *t, u32 base)
     u32 prio;
     bool notify = false;
 
-    if (base < RT_NPRIO)
+    if (base < RT_NPRIO) {
         t->base_prio = base;
+        __atomic_store_n(&t->nice, nice, __ATOMIC_RELAXED);
+    }
     prio = t->base_prio;
     for (u32 i = 0; i < RT_POOL_MAX; i++) {
         rt_task_t *w = &pool[i];
@@ -251,15 +253,28 @@ static void pi_refresh_one(rt_task_t *t, u32 base)
 }
 
 /* Never nest ready locks. Bound a cyclic dependency by the task pool. */
-void rt_pi_refresh(rt_task_t *t, u32 base)
+static void pi_refresh_chain(rt_task_t *t, u32 base, int nice)
 {
     for (u32 depth = 0; t && depth < RT_POOL_MAX; depth++) {
         if (t->state == RT_FREE || t->state == RT_DEAD)
             break;
-        pi_refresh_one(t, base);
+        pi_refresh_one(t, base, nice);
         base = RT_NPRIO;
         t = __atomic_load_n(&t->pend_owner, __ATOMIC_ACQUIRE);
     }
+}
+
+void rt_pi_refresh(rt_task_t *t, u32 base)
+{
+    pi_refresh_chain(t, base, rt_nice_from_base(base));
+}
+
+void rt_set_nice(rt_task_t *t, int nice)
+{
+    /* Round away from zero to keep the existing queue assignments. */
+    int offset = nice < 0 ? (nice - 1) / 2 : (nice + 1) / 2;
+
+    pi_refresh_chain(t, 16 + offset, nice);
 }
 
 bool rt_rdy_orphan(rt_task_t *t)
