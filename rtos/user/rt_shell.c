@@ -7,6 +7,7 @@
 
 #define EDIT_CAP 96
 #include "console_edit.h"
+#include "shell_core.h"
 
 static struct console_edit editor;
 
@@ -577,17 +578,10 @@ static const struct shell_demo demos[] = {
     USER_DEMO("System", crash),
 };
 
+static const struct shell_table rt_table;
+
 static const char *rt_candidate(const char *line, unsigned word, unsigned i)
 {
-    static const char *const commands[] = {
-        "help", "demo", "echo ", "run ", "bsh", "host", "exit", "yield",
-        "ps", "spawn ", "sleep ", "hb", "selftest", "utest", "health",
-        "smpstat", "fpstat", "stackcheck", "fp", "fpdual", "fpsmp", "parts",
-        "secprobe", "atrandom", "initrespawn", "calltrace", "crashinfo",
-        "kdump", "gcore ", "overflow", "pscioff", "pscireset", "ham ",
-        "hambeat ", "hamprobe", "loglevel", "logmods", "logdump", "logctrl",
-        NULL
-    };
     static const char *const topics[] = {
         "demo", "run", "bsh", "console", "log", "ham", "debug", "keys", NULL
     };
@@ -595,7 +589,7 @@ static const char *rt_candidate(const char *line, unsigned word, unsigned i)
     static const char *const logctl[] = { "flush", "stat", "echo on", "echo off", NULL };
 
     if (!word)
-        return commands[i];
+        return shell_candidate(&rt_table, i);
     if (word == 5 && ux_starts(line, "demo "))
         return i < sizeof(demos) / sizeof(demos[0]) ? demos[i].name : NULL;
     if (word == 5 && ux_starts(line, "help "))
@@ -694,164 +688,217 @@ static void shell_help(const char *topic)
     }
 }
 
+static void rt_help(struct shell_call call)
+{
+    shell_help(*call.args ? call.args + 1 : call.args);
+}
+
+static void rt_demo(struct shell_call call)
+{
+    if (!*call.args)
+        list_demos();
+    else if (!run_demo(call.args + 1, true))
+        ux_puts("unknown demo (type demo to list)\n");
+}
+
+static void rt_echo(struct shell_call call)
+{
+    ux_puts(call.args);
+    ux_puts("\n");
+}
+
+static void rt_run(struct shell_call call)
+{
+    cmd_run(*call.args ? call.args + 1 : call.args);
+}
+
+static void rt_bsh(struct shell_call call)
+{
+    cmd_bsh(*call.args ? call.args + 1 : NULL);
+}
+
+static void rt_spawn(struct shell_call call)
+{
+    if (!*call.args)
+        ux_puts("usage: spawn <name>\n");
+    else
+        ux_sys3(ES_NR_demo, RT_U_SPAWN, (long)(call.args + 1), 0);
+}
+
+static void rt_yield_cmd(struct shell_call call)
+{
+    (void)call;
+    ux_puts("yielding...\n");
+    ux_sys1(ES_NR_hvc, 1);
+    ux_puts("resumed\n");
+}
+
+static void rt_sleep_cmd(struct shell_call call)
+{
+    const char *suffix = call.args;
+    unsigned int secs = 2;
+
+    if (suffix[0] == ' ' && suffix[1] >= '1' && suffix[1] <= '9'
+        && suffix[2] == '\0')
+        secs = (unsigned int)(suffix[1] - '0');
+    else if (suffix[0] != '\0')
+        secs = 0;
+    if (secs == 0) {
+        ux_puts("usage: sleep [1-9]\n");
+    } else {
+        ux_puts("sleeping...\n");
+        if (ux_sys3(ES_NR_demo, RT_U_SLEEP, (long)secs, 0) == -ES_EINTR)
+            ux_puts("^C\n");
+        else
+            ux_puts("slept (rtos sleep)\n");
+    }
+}
+
+static void rt_unknown(const char *line)
+{
+    if (!run_demo(line, false))
+        ux_puts("unknown command (try help)\n");
+}
+
+static void rt_ham(struct shell_call call)
+{
+    const char *p = call.args;
+    char nm[12];
+    u32 n = 0, per = 0;
+
+    if (ux_streq(p, "ls")) {
+        ux_sys2(ES_NR_demo, RT_U_HAM_LS, 0);
+        return;
+    }
+    if (!ux_starts(p, "add ")) {
+        ux_puts("unknown command (try help)\n");
+        return;
+    }
+    p += 4;
+    while (*p == ' ')
+        p++;
+    while (p[n] && p[n] != ' ' && n < sizeof(nm) - 1) {
+        nm[n] = p[n];
+        n++;
+    }
+    nm[n] = '\0';
+    p += n;
+    while (*p == ' ')
+        p++;
+    while (*p >= '0' && *p <= '9')
+        per = per * 10 + (u32)(*p++ - '0');
+    if (!n || !per) {
+        ux_puts("usage: ham add <name> <period-ticks> | hambeat <name> | ham ls\n");
+        return;
+    }
+    if (ux_sys3(ES_NR_demo, RT_U_HAM_ADD, (long)nm, (long)per))
+        ux_puts("ham: add failed\n");
+    else
+        ux_puts("ham: added\n");
+}
+
+static void rt_hambeat(struct shell_call call)
+{
+    ux_puts(ux_sys3(ES_NR_demo, RT_U_HAM_BEAT, (long)call.args, 0)
+             ? "ham: no such entity\n" : "ham: beat\n");
+}
+
+static void rt_loglevel(struct shell_call call)
+{
+    if (*call.args != ' ')
+        ux_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
+    else
+        ux_sys3(ES_NR_demo, RT_U_LOGLEVEL, (long)(call.args + 1), 0);
+}
+
+static void rt_logctrl(struct shell_call call)
+{
+    if (*call.args && *call.args != ' ')
+        ux_puts("usage: logctrl [flush|stat|echo on|off]\n");
+    else
+        ux_sys3(ES_NR_demo, RT_U_LOGCTRL, (long)(*call.args ? call.args + 1 : ""), 0);
+}
+
+static void rt_gcore(struct shell_call call)
+{
+    cmd_gcore(call.args);
+}
+
+#define RT_SIMPLE(name, action)                 \
+    static void rt_cmd_##name(struct shell_call call) \
+    {                                           \
+        (void)call;                             \
+        action;                                 \
+    }
+
+RT_SIMPLE(host, ux_sys1(ES_NR_hvc, 2))
+RT_SIMPLE(exit, ux_sys1(ES_NR_hvc, 3))
+RT_SIMPLE(utest, cmd_utest())
+RT_SIMPLE(secprobe, cmd_secprobe())
+RT_SIMPLE(atrandom, cmd_atrandom())
+RT_SIMPLE(initrespawn, cmd_initrespawn())
+RT_SIMPLE(hamprobe, ux_svc_govern(1))
+RT_SIMPLE(crashinfo, ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 0))
+RT_SIMPLE(kdump, ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 1))
+RT_SIMPLE(ps, ux_sys2(ES_NR_demo, RT_U_PS, 0))
+RT_SIMPLE(hb, ux_sys2(ES_NR_demo, RT_U_HB, 0))
+RT_SIMPLE(selftest, ux_sys2(ES_NR_demo, RT_U_SELFTEST, 0))
+RT_SIMPLE(health, ux_sys2(ES_NR_demo, RT_U_HEALTH, 0))
+RT_SIMPLE(smpstat, ux_sys2(ES_NR_demo, RT_U_SMPSTAT, 0))
+RT_SIMPLE(fpstat, ux_sys2(ES_NR_demo, RT_U_FPSTAT, 0))
+RT_SIMPLE(stackcheck, ux_sys2(ES_NR_demo, RT_U_STACKCHECK, 0))
+RT_SIMPLE(fp, ux_sys2(ES_NR_demo, RT_U_FP, 0))
+RT_SIMPLE(fpdual, ux_sys2(ES_NR_demo, RT_U_FPDUAL, 0))
+RT_SIMPLE(fpsmp, ux_sys2(ES_NR_demo, RT_U_FPSMP, 0))
+RT_SIMPLE(parts, ux_sys2(ES_NR_demo, RT_U_PARTS, 0))
+RT_SIMPLE(calltrace, ux_sys2(ES_NR_demo, RT_U_CALLTRACE, 0))
+RT_SIMPLE(overflow, ux_sys2(ES_NR_demo, RT_U_OVERFLOW, 0))
+RT_SIMPLE(pscioff, ux_sys2(ES_NR_demo, RT_U_PSCIOFF, 0))
+RT_SIMPLE(pscireset, ux_sys2(ES_NR_demo, RT_U_PSCIRESET, 0))
+RT_SIMPLE(logmods, ux_sys2(ES_NR_demo, RT_U_LOGMODS, 0))
+RT_SIMPLE(logdump, ux_sys2(ES_NR_demo, RT_U_LOGDUMP, 0))
+
+#define SIMPLE(id) { .name = #id, .run = rt_cmd_##id, .syntax = SHELL_EXACT }
+#define TAIL(id, fn, mode, hint) \
+    { .name = id, .run = fn, .syntax = mode, .completion = hint }
+
+/* Preserve the editor's candidate order and literal space rules. */
+static const struct shell_command rt_commands[] = {
+    TAIL("help", rt_help, SHELL_OPTIONAL, NULL),
+    TAIL("demo", rt_demo, SHELL_OPTIONAL, NULL),
+    TAIL("echo", rt_echo, SHELL_REQUIRED, "echo "),
+    TAIL("run", rt_run, SHELL_OPTIONAL, "run "),
+    TAIL("bsh", rt_bsh, SHELL_OPTIONAL, NULL),
+    SIMPLE(host), SIMPLE(exit),
+    TAIL("yield", rt_yield_cmd, SHELL_EXACT, NULL),
+    SIMPLE(ps),
+    TAIL("spawn", rt_spawn, SHELL_OPTIONAL, "spawn "),
+    TAIL("sleep", rt_sleep_cmd, SHELL_PREFIX, "sleep "),
+    SIMPLE(hb), SIMPLE(selftest), SIMPLE(utest), SIMPLE(health),
+    SIMPLE(smpstat), SIMPLE(fpstat), SIMPLE(stackcheck),
+    SIMPLE(fp), SIMPLE(fpdual), SIMPLE(fpsmp), SIMPLE(parts),
+    SIMPLE(secprobe), SIMPLE(atrandom), SIMPLE(initrespawn),
+    SIMPLE(calltrace), SIMPLE(crashinfo), SIMPLE(kdump),
+    TAIL("gcore", rt_gcore, SHELL_REQUIRED, "gcore "),
+    SIMPLE(overflow), SIMPLE(pscioff), SIMPLE(pscireset),
+    TAIL("ham", rt_ham, SHELL_REQUIRED, "ham "),
+    TAIL("hambeat", rt_hambeat, SHELL_REQUIRED, "hambeat "),
+    SIMPLE(hamprobe),
+    TAIL("loglevel", rt_loglevel, SHELL_PREFIX, NULL),
+    SIMPLE(logmods), SIMPLE(logdump),
+    TAIL("logctrl", rt_logctrl, SHELL_PREFIX, NULL),
+};
+
+static const struct shell_table rt_table = {
+    rt_commands, sizeof(rt_commands) / sizeof(rt_commands[0]), NULL, rt_unknown,
+};
+
 static void shell_line(char *line)
 {
-    if (ux_streq(line, "help") || ux_streq(line, "?")) {
+    if (ux_streq(line, "?"))
         shell_help("");
-    } else if (ux_starts(line, "help ")) {
-        shell_help(line + 5);
-    } else if (ux_streq(line, "demo")) {
-        list_demos();
-    } else if (ux_starts(line, "demo ")) {
-        if (!run_demo(line + 5, true))
-            ux_puts("unknown demo (type demo to list)\n");
-    } else if (ux_streq(line, "exit")) {
-        ux_sys1(ES_NR_hvc, 3);
-    } else if (ux_streq(line, "yield")) {
-        ux_puts("yielding...\n");
-        ux_sys1(ES_NR_hvc, 1);
-        ux_puts("resumed\n");
-    } else if (ux_streq(line, "selftest")) {
-        ux_sys2(ES_NR_demo, RT_U_SELFTEST, 0);
-    } else if (ux_streq(line, "ps")) {
-        ux_sys2(ES_NR_demo, RT_U_PS, 0);
-    } else if (ux_streq(line, "fp")) {
-        ux_sys2(ES_NR_demo, RT_U_FP, 0);
-    } else if (ux_streq(line, "fpdual")) {
-        ux_sys2(ES_NR_demo, RT_U_FPDUAL, 0);
-    } else if (ux_streq(line, "smpstat")) {
-        ux_sys2(ES_NR_demo, RT_U_SMPSTAT, 0);
-    } else if (ux_streq(line, "fpsmp")) {
-        ux_sys2(ES_NR_demo, RT_U_FPSMP, 0);
-    } else if (ux_streq(line, "stackcheck")) {
-        ux_sys2(ES_NR_demo, RT_U_STACKCHECK, 0);
-    } else if (ux_streq(line, "overflow")) {
-        ux_sys2(ES_NR_demo, RT_U_OVERFLOW, 0);
-    } else if (ux_streq(line, "fpstat")) {
-        ux_sys2(ES_NR_demo, RT_U_FPSTAT, 0);
-    } else if (ux_streq(line, "hb")) {
-        ux_sys2(ES_NR_demo, RT_U_HB, 0);
-    } else if (ux_streq(line, "utest")) {
-        cmd_utest();
-    } else if (ux_streq(line, "secprobe")) {
-        cmd_secprobe();
-    } else if (ux_streq(line, "run")) {
-        cmd_run(line + 3);
-    } else if (ux_starts(line, "run ")) {
-        cmd_run(line + 4);
-    } else if (ux_streq(line, "bsh")) {
-        cmd_bsh(NULL);
-    } else if (ux_starts(line, "bsh ")) {
-        cmd_bsh(line + 4);
-    } else if (ux_streq(line, "atrandom")) {
-        cmd_atrandom();
-    } else if (ux_streq(line, "initrespawn")) {
-        cmd_initrespawn();
-    } else if (ux_streq(line, "calltrace")) {
-        ux_sys2(ES_NR_demo, RT_U_CALLTRACE, 0);
-    } else if (ux_streq(line, "parts")) {
-        ux_sys2(ES_NR_demo, RT_U_PARTS, 0);
-    } else if (ux_starts(line, "ham add ")) {
-        const char *p = line + 8;
-        char nm[12];
-        u32 n = 0, per = 0;
-
-        while (*p == ' ')
-            p++;
-        while (p[n] && p[n] != ' ' && n < sizeof(nm) - 1)
-            n++;
-        if (!n)
-            goto ham_usage;
-        {
-            u32 i;
-
-            for (i = 0; i < n; i++)
-                nm[i] = p[i];
-            nm[n] = '\0';
-        }
-        p += n;
-        while (*p == ' ')
-            p++;
-        while (*p >= '0' && *p <= '9')
-            per = per * 10 + (u32)(*p++ - '0');
-        if (!per) {
-ham_usage:
-            ux_puts("usage: ham add <name> <period-ticks> | hambeat <name> | ham ls\n");
-            return;
-        }
-        {
-            long r = ux_sys3(ES_NR_demo, RT_U_HAM_ADD, (long)nm, (long)per);
-
-            if (r)
-                ux_puts("ham: add failed\n");
-            else
-                ux_puts("ham: added\n");
-        }
-    } else if (ux_starts(line, "hambeat ")) {
-        ux_puts(ux_sys3(ES_NR_demo, RT_U_HAM_BEAT, (long)(line + 8), 0)
-                 ? "ham: no such entity\n" : "ham: beat\n");
-    } else if (ux_streq(line, "ham ls")) {
-        ux_sys2(ES_NR_demo, RT_U_HAM_LS, 0);
-    } else if (ux_streq(line, "pscioff")) {
-        ux_sys2(ES_NR_demo, RT_U_PSCIOFF, 0);
-    } else if (ux_streq(line, "pscireset")) {
-        ux_sys2(ES_NR_demo, RT_U_PSCIRESET, 0);
-    } else if (ux_streq(line, "hamprobe")) {
-        ux_svc_govern(1);
-    } else if (ux_streq(line, "health")) {
-        ux_sys2(ES_NR_demo, RT_U_HEALTH, 0);
-    } else if (ux_starts(line, "loglevel")) {
-        if (line[8] != ' ')
-            ux_puts("usage: loglevel <lvl> | loglevel <mod> <lvl>\n");
-        else
-            ux_sys3(ES_NR_demo, RT_U_LOGLEVEL, (long)(line + 9), 0);
-    } else if (ux_streq(line, "logmods")) {
-        ux_sys2(ES_NR_demo, RT_U_LOGMODS, 0);
-    } else if (ux_streq(line, "logdump")) {
-        ux_sys2(ES_NR_demo, RT_U_LOGDUMP, 0);
-    } else if (ux_starts(line, "logctrl")) {
-        if (line[7] == '\0')
-            ux_sys3(ES_NR_demo, RT_U_LOGCTRL, (long)"", 0);
-        else if (line[7] == ' ')
-            ux_sys3(ES_NR_demo, RT_U_LOGCTRL, (long)(line + 8), 0);
-        else
-            ux_puts("usage: logctrl [flush|stat|echo on|off]\n");
-    } else if (ux_streq(line, "kdump")) {
-        ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 1);
-    } else if (ux_streq(line, "crashinfo")) {
-        ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 0);
-    } else if (ux_starts(line, "gcore ")) {
-        cmd_gcore(line + 6);
-    } else if (ux_streq(line, "spawn")) {
-        ux_puts("usage: spawn <name>\n");
-    } else if (ux_starts(line, "spawn ")) {
-        ux_sys3(ES_NR_demo, RT_U_SPAWN, (long)(line + 6), 0);
-    } else if (ux_starts(line, "sleep")) {
-        unsigned int secs = 2;
-
-        if (line[5] == ' ' && line[6] >= '1' && line[6] <= '9'
-            && line[7] == '\0')
-            secs = (unsigned int)(line[6] - '0');
-        else if (line[5] != '\0')
-            secs = 0;
-        if (secs == 0) {
-            ux_puts("usage: sleep [1-9]\n");
-        } else {
-            ux_puts("sleeping...\n");
-            if (ux_sys3(ES_NR_demo, RT_U_SLEEP, (long)secs, 0) == -ES_EINTR)
-                ux_puts("^C\n");
-            else
-                ux_puts("slept (rtos sleep)\n");
-        }
-    } else if (ux_streq(line, "host")) {
-        ux_puts("releasing console...\n");
-        ux_sys1(ES_NR_hvc, 2);
-    } else if (ux_starts(line, "echo ")) {
-        ux_puts(line + 5);
-        ux_puts("\n");
-    } else if (line[0] && !run_demo(line, false)) {
-        ux_puts("unknown command (try help)\n");
-    }
+    else
+        shell_dispatch(&rt_table, line, EDIT_CAP, ux_puts);
 }
 
 char rt_shell_ustack[16384] __attribute__((aligned(16)));

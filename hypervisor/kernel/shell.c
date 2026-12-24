@@ -25,6 +25,7 @@
 
 #define EDIT_CAP SHELL_BUF_MAX
 #include "console_edit.h"
+#include "shell_core.h"
 
 static struct console_edit editor;
 
@@ -40,13 +41,6 @@ static const char *const group_labels[] = {
     [CMD_LOGS] = "  Logs:    ",
     [CMD_SYSTEM] = "  System:  ",
 };
-
-struct shell_call {
-    const char *args;
-    const char *usage;
-};
-
-typedef void shell_handler(struct shell_call);
 
 static shell_handler run_help;
 static shell_handler run_version;
@@ -77,14 +71,6 @@ static shell_handler run_logdump;
 static shell_handler run_vmkill;
 static shell_handler run_echo;
 
-struct shell_command {
-    enum command_group group;
-    const char *name;
-    u8 min_args, max_args;
-    shell_handler *run;
-    const char *text;
-};
-
 static const struct shell_command command_help[] = {
     { CMD_VM, "vmstat", 0, 1, run_vmstat, "Usage: vmstat [id]\n"
       "  Without an ID, list VM slots, states and scheduling counters.\n"
@@ -93,61 +79,66 @@ static const struct shell_command command_help[] = {
       "  Show current frame budget, accounted and remaining cycles, and throttle flag.\n"
       "  The tick limit can throttle a VM even when cycles remain.\n"
       "  Traps and exits sum all vCPUs this generation. MMIO counts dispatch attempts.\n"
-      "  Software DMA rejects count failed private RAM translations this generation.\n" },
-    { CMD_VM, "vmcreate", 1, 1, run_vmcreate, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n" },
-    { CMD_VM, "vmrun", 1, 1, run_vmrun, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n" },
+      "  Software DMA rejects count failed private RAM translations this generation.\n", SHELL_WORDS, NULL },
+    { CMD_VM, "vmcreate", 1, 1, run_vmcreate, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n", SHELL_WORDS, NULL },
+    { CMD_VM, "vmrun", 1, 1, run_vmrun, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n", SHELL_WORDS, NULL },
     { CMD_VM, "vmpause", 1, 1, run_vmpause, "Usage: vmpause 1\n"
       "  Pause running VM1 between slices with idle devices and no armed timers.\n"
-      "  Resume with vmrun 1.\n" },
+      "  Resume with vmrun 1.\n", SHELL_WORDS, NULL },
     { CMD_VM, "vmreset", 1, 1, run_vmreset, "Usage: vmreset 1\n"
-      "  Rebuild paused VM1 and start a new generation.\n" },
-    { CMD_VM, "vmkill", 1, 1, run_vmkill, "Usage: vmkill <id>\n  Stop and tear down a VM.\n" },
+      "  Rebuild paused VM1 and start a new generation.\n", SHELL_WORDS, NULL },
+    { CMD_VM, "vmkill", 1, 1, run_vmkill, "Usage: vmkill <id>\n  Stop and tear down a VM.\n", SHELL_WORDS, NULL },
     { CMD_VM, "vmconsole", 1, 1, run_vmconsole, "Usage: vmconsole <id|host>\n"
         "  Attach to a running VM or select the host console.\n"
         "  Ctrl-] returns to the hypervisor from a guest.\n"
         "  Ctrl-^ then 0, 1, or 2 switches VM consoles.\n"
-        "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n" },
+        "  Ctrl-^ then h selects the host. Press Ctrl-^ twice to send it.\n", SHELL_WORDS, NULL },
     { CMD_CONFIG, "xvmacl", 2, 2, run_xvmacl, "Usage: xvmacl <id> <on|off>\n"
-        "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n" },
+        "  Grant or revoke access to the shared-memory window for VM 0 or 1.\n", SHELL_WORDS, NULL },
     { CMD_CONFIG, "vmnet", 1, 1, run_vmnet, "Usage: vmnet <on|off>\n"
-        "  Configure the private VM0-VM2 Ethernet link before creating either VM.\n" },
-    { CMD_INSPECT, "vmrx", 0, 0, run_vmrx, "Usage: vmrx\n  Show console owner, UART RX queues and interrupt state.\n" },
+        "  Configure the private VM0-VM2 Ethernet link before creating either VM.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "vmrx", 0, 0, run_vmrx, "Usage: vmrx\n  Show console owner, UART RX queues and interrupt state.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "vmtrail", 0, 2, run_vmtrail, "Usage: vmtrail [N] [cpu0-3]\n"
         "  Show the latest scheduler trace entries, optionally filtered by CPU.\n"
-        "  N defaults to 512. Use 0 to show the full trace buffer.\n" },
-    { CMD_INSPECT, "vmdbg", 0, 0, run_vmdbg, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n" },
-    { CMD_INSPECT, "cntpstat", 0, 0, run_cntpstat, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n" },
-    { CMD_INSPECT, "vgicstat", 0, 0, run_vgicstat, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n" },
-    { CMD_INSPECT, "vms2", 1, 1, run_vms2, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n" },
-    { CMD_INSPECT, "el2mmu", 0, 0, run_el2mmu, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n" },
+        "  N defaults to 512. Use 0 to show the full trace buffer.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "vmdbg", 0, 0, run_vmdbg, "Usage: vmdbg\n  Show MDSCR for each vCPU.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "cntpstat", 0, 0, run_cntpstat, "Usage: cntpstat\n  Show CNTP virtualization and hardware isolation state.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "vgicstat", 0, 0, run_vgicstat, "Usage: vgicstat\n  Show vGIC list register, SPI bank, and overflow queue counters.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "vms2", 1, 1, run_vms2, "Usage: vms2 <id>\n  Show the Stage-2 RAM descriptor for a VM.\n", SHELL_WORDS, NULL },
+    { CMD_INSPECT, "el2mmu", 0, 0, run_el2mmu, "Usage: el2mmu\n  Show EL2 Stage-1 MMU settings and mappings.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "gdump", 1, 2, run_gdump, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
-        "  Length defaults to 0x40 bytes and is capped at 0x400.\n" },
+        "  Length defaults to 0x40 bytes and is capped at 0x400.\n", SHELL_WORDS, NULL },
     { CMD_INSPECT, "vdev", 0, 4, run_vdev, "Usage: vdev [test|con <vm> <port> <msg>]\n"
-        "  Show VirtIO RNG, Console and vsock statistics.\n  Use test for self-tests or con to queue console input.\n" },
-    { CMD_RECOVERY, "vwdg", 0, 1, run_vwdg, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n" },
-    { CMD_RECOVERY, "rebootlog", 0, 0, run_rebootlog, "Usage: rebootlog\n  Show checked recovery records.\n" },
+        "  Show VirtIO RNG, Console and vsock statistics.\n  Use test for self-tests or con to queue console input.\n", SHELL_WORDS, NULL },
+    { CMD_RECOVERY, "vwdg", 0, 1, run_vwdg, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n", SHELL_WORDS, NULL },
+    { CMD_RECOVERY, "rebootlog", 0, 0, run_rebootlog, "Usage: rebootlog\n  Show checked recovery records.\n", SHELL_WORDS, NULL },
     { CMD_LOGS, "loglevel", 0, 2, run_loglevel, "Usage: loglevel [[<module>] <level>]\n"
         "  With no arguments, list module and global log levels.\n"
-        "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n" },
-    { CMD_LOGS, "logdump", 0, 0, run_logdump, "Usage: logdump\n  Print the hypervisor log buffer.\n" },
-    { CMD_LOGS, "logdemo", 0, 0, run_logdemo, "Usage: logdemo\n  Exercise log levels and rate limiting.\n" },
+        "  Set the global or module level: off, err, wrn, inf, dbg, trc (0-5).\n", SHELL_WORDS, NULL },
+    { CMD_LOGS, "logdump", 0, 0, run_logdump, "Usage: logdump\n  Print the hypervisor log buffer.\n", SHELL_WORDS, NULL },
+    { CMD_LOGS, "logdemo", 0, 0, run_logdemo, "Usage: logdemo\n  Exercise log levels and rate limiting.\n", SHELL_WORDS, NULL },
     { CMD_SYSTEM, "help", 0, 1, run_help, "Usage: help [command]\n"
-        "  List commands or show usage for a single command.\n" },
-    { CMD_SYSTEM, "version", 0, 0, run_version, "Usage: version\n  Show build and platform information.\n" },
-    { CMD_SYSTEM, "board", 0, 0, run_board, "Usage: board\n  Show active Board HAL platform descriptor.\n" },
-    { CMD_SYSTEM, "echo", 0, SHELL_BUF_MAX, run_echo, "Usage: echo [text]\n  Print text back to the console.\n" },
-    { CMD_SYSTEM, "tick", 0, 0, run_tick, "Usage: tick\n  Show the hypervisor timer tick count.\n" },
+        "  List commands or show usage for a single command.\n", SHELL_WORDS, NULL },
+    { CMD_SYSTEM, "version", 0, 0, run_version, "Usage: version\n  Show build and platform information.\n", SHELL_WORDS, NULL },
+    { CMD_SYSTEM, "board", 0, 0, run_board, "Usage: board\n  Show active Board HAL platform descriptor.\n", SHELL_WORDS, NULL },
+    { CMD_SYSTEM, "echo", 0, SHELL_BUF_MAX, run_echo, "Usage: echo [text]\n  Print text back to the console.\n", SHELL_VERBATIM, NULL },
+    { CMD_SYSTEM, "tick", 0, 0, run_tick, "Usage: tick\n  Show the hypervisor timer tick count.\n", SHELL_WORDS, NULL },
 };
 
-static const struct shell_command *find_command(const char *name)
+static bool normalize_separator(char *p);
+
+static void host_unknown(const char *name)
 {
-    for (u32 i = 0; i < sizeof(command_help) / sizeof(command_help[0]); i++) {
-        if (strncmp(name, command_help[i].name, SHELL_BUF_MAX) == 0)
-            return &command_help[i];
-    }
-    return NULL;
+    console_puts("unknown command: ");
+    console_puts(name);
+    console_puts(" (try help)\n");
 }
+
+static const struct shell_table host_table = {
+    command_help, sizeof(command_help) / sizeof(command_help[0]),
+    normalize_separator, host_unknown,
+};
 
 static const char *host_candidate(const char *line, unsigned word, unsigned i)
 {
@@ -157,26 +148,16 @@ static const char *host_candidate(const char *line, unsigned word, unsigned i)
     }
     if (word && (word != 5 || strncmp(line, "help ", 5)))
         return NULL;
-    if (word && i == sizeof(command_help) / sizeof(command_help[0]))
+    if (word && i == host_table.count)
         return "keys";
-    return i < sizeof(command_help) / sizeof(command_help[0]) ?
-           command_help[i].name : NULL;
+    return shell_candidate(&host_table, i);
 }
 
 static void cmd_help(const char *args)
 {
     if (!*args) {
         console_puts("Hypervisor commands");
-        for (u32 i = 0; i < sizeof(command_help) / sizeof(command_help[0]); i++) {
-            const struct shell_command *entry = &command_help[i];
-
-            if (!i || entry->group != command_help[i - 1].group) {
-                console_putc('\n');
-                console_puts(group_labels[entry->group]);
-            }
-            console_puts("  ");
-            console_puts(entry->name);
-        }
+        shell_list(&host_table, group_labels, console_puts);
         console_puts("\n"
             "  help <command>  Up/Down: history  Tab: complete  help keys: editing shortcuts\n"
             "  Console: Ctrl-^ (Ctrl-Shift-6), then 0/1/2 switches to a running VM.\n"
@@ -189,7 +170,7 @@ static void cmd_help(const char *args)
         console_puts("Interruptible dumps: vmtrail, gdump, logdump. VM lifecycle operations cannot be interrupted.\n");
         return;
     }
-    const struct shell_command *cmd = find_command(args);
+    const struct shell_command *cmd = shell_find(&host_table, args);
     if (cmd) {
         console_puts(cmd->text);
         return;
@@ -773,50 +754,6 @@ static void run_echo(struct shell_call call)
     cmd_echo(args);
 }
 
-static void dispatch(char *line)
-{
-    while (normalize_separator(line))
-        line++;
-    if (!*line)
-        return;
-    char *args = line;
-    while (*args && !normalize_separator(args))
-        args++;
-    if (*args)
-        *args++ = '\0';
-    while (normalize_separator(args))
-        args++;
-
-    const struct shell_command *cmd = find_command(line);
-    if (!cmd) {
-        console_puts("unknown command: ");
-        console_puts(line);
-        console_puts(" (try help)\n");
-        return;
-    }
-    if (cmd->run == run_echo) {
-        cmd->run((struct shell_call){ args, cmd->text });
-        return;
-    }
-
-    unsigned argc = 0;
-    char *end = args;
-    for (char *p = args; *p; p++) {
-        if (normalize_separator(p))
-            continue;
-        if (p == args || p[-1] == ' ')
-            argc++;
-        end = p + 1;
-    }
-    *end = '\0';
-    if (argc < cmd->min_args || argc > cmd->max_args) {
-        console_puts(cmd->text);
-        return;
-    }
-
-    cmd->run((struct shell_call){ args, cmd->text });
-}
-
 /* Hold typeahead until the command returns. Stop draining at capacity
  * so normal input and console escapes stay in order. */
 static char pending[SHELL_BUF_MAX];
@@ -913,7 +850,7 @@ void shell_run(void)
             }
             /* Keep Tab as a separator after a complete host command. */
             if (c == '\t' && editor.escape == ED_TEXT &&
-                editor.pos == editor.len && find_command(editor.line))
+                editor.pos == editor.len && shell_find(&host_table, editor.line))
                 c = ' ';
             if (edit_key(&editor, c, SHELL_PROMPT, console_puts, host_candidate)) {
                 char cmd[SHELL_BUF_MAX];
@@ -921,7 +858,7 @@ void shell_run(void)
                 edit_copy(cmd, editor.line);
                 edit_reset(&editor);
                 interrupted = 0;
-                dispatch(cmd);
+                shell_dispatch(&host_table, cmd, sizeof(cmd), console_puts);
                 if (interrupted)
                     console_puts("^C\n");
                 if (!sched_console_owner)

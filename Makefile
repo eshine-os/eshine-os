@@ -43,7 +43,7 @@ DRIVERS := $(filter-out hypervisor/drivers/serial/pl011.c hypervisor/drivers/ser
 CSRCS := $(call by_name,$(wildcard hypervisor/kernel/*.c hypervisor/kernel/*/*.c)) $(DRIVERS) \
          $(wildcard hypervisor/arch/arm64/mm/*.c)
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
-OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o)
+OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o common/shell_core_el2.o)
 
 TARGET := eshine.elf
 
@@ -72,6 +72,13 @@ $(BOARD_DIR)/common/elog_core_el2.o: common/eshine_log_core.c common/eshine_log.
 	@mkdir -p $(@D)
 	$(CC) $(EL2_CFLAGS) -c -o $@ $<
 $(BOARD_DIR)/common/elog_core_rt.o: common/eshine_log_core.c common/eshine_log.h
+	@mkdir -p $(@D)
+	$(CC) $(RT_CFLAGS) -c -o $@ $<
+
+$(BOARD_DIR)/common/shell_core_el2.o: common/shell_core.c common/shell_core.h
+	@mkdir -p $(@D)
+	$(CC) $(EL2_CFLAGS) -c -o $@ $<
+$(BOARD_DIR)/common/shell_core_rt.o: common/shell_core.c common/shell_core.h
 	@mkdir -p $(@D)
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
 
@@ -176,7 +183,7 @@ RT_INPUTS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.
           rtos/mm/rt_as.o rtos/ipc/rt_msg.o rtos/fs/rt_fsrv.o rtos/drivers/rt_tty.o rtos/fs/rt_ramfs.o rtos/fs/ramfs.o \
           rtos/kernel/rt_sig.o rtos/ipc/rt_shm.o rtos/ipc/rt_mq.o rtos/ipc/rt_pipe.o rtos/drivers/rt_blk.o \
           rtos/kernel/rt_thr.o rtos/drivers/rt_rng.o rtos/fs/rt_procfs.o rtos/diag/rt_slog.o rtos/kernel/rt_part.o rtos/diag/rt_crash.o rtos/ipc/rt_xvm.o \
-          rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o
+          rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o common/shell_core_rt.o
 RTOBJS := $(addprefix $(BOARD_DIR)/,$(RT_INPUTS))
 
 # Keep demo rebuilds explicit so a clean build can use the shipped binaries
