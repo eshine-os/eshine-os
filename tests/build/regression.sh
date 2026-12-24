@@ -40,7 +40,11 @@ build DTC=
 snapshot > after
 diff -u before after
 make -n verify-all > plan
-grep -F 'gate_suite.py --suite all' plan
+grep -F 'gate_suite.py --strict-artifacts --suite all' plan || {
+    echo 'verify-all must run the full suite with strict artifact checks' >&2
+    cat plan >&2
+    exit 1
+}
 
 # Verify both the no-compiler fallback and actual source/binary correspondence.
 echo '// drift' >> tools/dtb/eshine-vm.dts

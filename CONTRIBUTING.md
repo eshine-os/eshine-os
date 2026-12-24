@@ -53,6 +53,7 @@ make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
    - Cite only public hardware and protocol specifications (ARM ARM, GICv3, OASIS VirtIO, POSIX, Linux ABI).
 3. **Host Independence & Verification:**
    - Keep external artifacts under `.work/` (`ESHINE_WORK`); never hardcode `/home/...` or `$HOME/...` paths in build/CI scripts.
+   - **Update affected gates before merging every change.** Trace changes through CI workflows, scripts, assertions, fixtures and cache keys. Update affected checks in the same change without weakening acceptance criteria. Run the smallest affected CI checks on the final revision and report the results. If no gate needs updating, explain why. Do not merge with outdated or failing checks.
    - Before opening a PR, run:
      ```bash
      scripts/checks/check-host-independence.sh
