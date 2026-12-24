@@ -24,7 +24,7 @@ def gate_smc_trap_deny(ctx):
             raise AssertionError(f"SMC {case} failed: {s.buf[p:][-400:]!r}")
     serial.token_echo(s, "SMC1")
 
-    for vm, prompt in ((0, "\r\nrtos> "), (2, "~ # ")):
+    for vm, prompt in ((0, "\r\nash> "), (2, "~ # ")):
         recipes.escape_to_host(s)
         recipes.attach_vm(s, vm, prompt, wake_retries=6, timeout_s=60.0)
         serial.token_echo(s, f"SMC{vm}")

@@ -46,11 +46,10 @@ def main(src, dst, allowlist=None):
             blob += entry(rel, data, ino)
             ino += 1
     else:
-        # BusyBox is optional for boot tests and is built outside the source
-        # tree.
+        # Keep a bootable recovery path when a development image lacks ash.
         if not os.path.exists(os.path.join(src, "bin", "busybox")):
-            print("gen_ramfs: WARN /bin/busybox missing — bsh/run busybox "
-                  "gates will fail; run tools/deps/build-busybox.sh first")
+            print("gen_ramfs: WARN /bin/busybox missing — VM0 will enter recovery; "
+                  "run tools/deps/build-busybox.sh first")
         for root, dirs, files in os.walk(src):
             dirs.sort()
             for fn in sorted(files):

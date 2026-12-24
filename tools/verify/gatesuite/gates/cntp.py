@@ -68,5 +68,5 @@ def gate_cntp_access(ctx):
         assert int(vm0.group(3)) == 0, (
             f"vm0.v{vidx} unexpected CNTP traps during boot: {vm0.group(3)!r}")
 
-    recipes.attach_vm(s, 0, "\r\nrtos> ", wake_retries=6, timeout_s=60.0)
+    recipes.attach_vm(s, 0, "\r\nash> ", wake_retries=6, timeout_s=60.0)
     serial.token_echo(s, "CNTP0")

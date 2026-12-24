@@ -92,13 +92,13 @@ def gate_vm2_linux_boot(ctx):
         raise AssertionError("spin crossed %d quantum(s) (pe0=%d pe1=%d)"
                              % (pe1 - pe0, pe0, pe1))
 
-    _attach(s, 0, "\r\nrtos> ")
+    _attach(s, 0, "\r\nash> ")
     p_hb = ctx.mark()
     end = time.time() + 3.5
     next_hb = time.time() + 0.5
     while time.time() < end:
         if time.time() >= next_hb:
-            s.send("hb\n")
+            s.send("rtctl hb\n")
             next_hb += 1.5
         try:
             s.recv(0.5)
@@ -110,8 +110,7 @@ def gate_vm2_linux_boot(ctx):
                              % s.buf[p_hb:][-300:])
     if ticks != sorted(ticks) or len(set(ticks)) != len(ticks):
         raise AssertionError("hb tick values not strictly increasing: %r" % ticks)
-    p = _line(s, "host")
-    s.expect("console -> host", 45.0, start=p)
+    recipes.escape_to_host(s, timeout_s=45.0)
 
     for needle, tmo in (
         ("smp: Brought up 1 node, 2 CPUs", 360.0),
@@ -164,11 +163,11 @@ def gate_vm2_multi_world(ctx):
     recipes.hotkey(s, "0", timeout_s=120.0)
     p = ctx.mark()
     s.send("\n")
-    s.expect("rtos> ", 30.0, start=p)
+    s.expect("ash> ", 30.0, start=p)
 
     m0 = None
     for attempt in range(2):
-        p_m = _line(s, "run /bin/busybox md5sum /etc/motd")
+        p_m = _line(s, "/bin/busybox md5sum /etc/motd")
         s.expect("  /etc/motd", 120.0, start=p_m)
         m0 = re.search(rb"([0-9a-f]{32})  /etc/motd", s.buf[p_m:])
         if m0 and m0.group(1) == motd_md5:
@@ -178,7 +177,7 @@ def gate_vm2_multi_world(ctx):
     if m0 is None:
         raise AssertionError("vm0 md5sum output missing")
 
-    p_hb = _line(s, "hb")
+    p_hb = _line(s, "rtctl hb")
     s.expect("rtos: alive", 30.0, start=p_hb)
 
     recipes.hotkey(s, "1", timeout_s=120.0)
@@ -246,8 +245,8 @@ def gate_net_vm0_vm2_udp(ctx):
     s.expect(f"udp vm2 ready {token}", 15.0, start=p)
 
     recipes.escape_to_host(s)
-    recipes.attach_vm(s, 0, "\r\nrtos> ")
-    p = _line(s, f"run /bin/udpdemo client {token}")
+    recipes.attach_vm(s, 0, "\r\nash> ")
+    p = _line(s, f"/bin/udpdemo client {token}")
     s.expect(f"udp vm0 sent {token}", 12.0, start=p)
     recipes.escape_to_host(s)
     for round_no in (1, 2):

@@ -2,22 +2,17 @@
 # Copyright (c) 2026 Julian Chu
 """Temporary WP-11 gates for mmap flags/ramfs W^X and futex PI/requeue."""
 
+from .. import recipes
 from ..registry import gate
-
-
-def _send(ctx, cmd):
-    p = len(ctx.s.buf)
-    ctx.s.send(cmd + "\n")
-    return p
 
 
 @gate("68.rtos.mmap_flags_wx",
       "mmapflagsdemo: MAP_* flags, MAP_FIXED bounds, ramfs RO map, strict W^X",
       fixture="vm0")
 def gate_rtos_mmap_flags_wx(ctx):
-    p = _send(ctx, "mmapflagsdemo")
+    p = recipes.shell_line(ctx.s, "rttest demo mmapflags", approve=True)
     ctx.s.expect("mmapflags: all ok", 60.0, start=p)
-    ctx.s.expect("rtos> ", 30.0, start=p)
+    ctx.s.expect("ash> ", 30.0, start=p)
     output = bytes(ctx.s.buf[p:])
     for proof in (
         b"mmapflags: legacy flags=0 ok",
@@ -36,9 +31,9 @@ def gate_rtos_mmap_flags_wx(ctx):
       "futexpidemo: FUTEX_LOCK_PI/UNLOCK_PI inheritance, owner-died recovery, FUTEX_REQUEUE",
       fixture="vm0")
 def gate_rtos_futex_pi_requeue(ctx):
-    p = _send(ctx, "futexpidemo")
+    p = recipes.shell_line(ctx.s, "rttest demo futexpi", approve=True)
     ctx.s.expect("futexpi: all ok", 60.0, start=p)
-    ctx.s.expect("rtos> ", 30.0, start=p)
+    ctx.s.expect("ash> ", 30.0, start=p)
     output = bytes(ctx.s.buf[p:])
     for proof in (
         b"futexpi: uaccess checks ok",

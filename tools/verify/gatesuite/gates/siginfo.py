@@ -2,13 +2,8 @@
 # Copyright (c) 2026 Julian Chu
 """WP-12 gate: static RT sigqueue, SA_SIGINFO delivery, SA_RESTART, sigreturn hardening."""
 
+from .. import recipes
 from ..registry import gate
-
-
-def _send(ctx, cmd):
-    p = len(ctx.s.buf)
-    ctx.s.send(cmd + "\n")
-    return p
 
 
 @gate("71.rtos.siginfo_rt_queue",
@@ -16,9 +11,9 @@ def _send(ctx, cmd):
       "sigreturn PSTATE/PC/SP sanitization, unwritable-stack termination",
       fixture="vm0", weight=2, timeout_s=300.0)
 def gate_rtos_siginfo_rt_queue(ctx):
-    p = _send(ctx, "siginfodemo")
+    p = recipes.shell_line(ctx.s, "rttest demo siginfo", approve=True)
     ctx.s.expect("siginfo: all ok", 120.0, start=p)
-    ctx.s.expect("rtos> ", 30.0, start=p)
+    ctx.s.expect("ash> ", 30.0, start=p)
     output = bytes(ctx.s.buf[p:])
     for proof in (
         b"siginfo: fifo 111 222 333 ok",

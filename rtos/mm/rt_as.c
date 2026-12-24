@@ -437,7 +437,7 @@ int rt_proc_create(rt_task_t *leader, struct rt_proc **out)
             p->uuid = (u64)p->pid << 32 | 0xA41;
     }
     p->max_fd = RT_FD_MAX;
-    p->max_child = RT_PROC_MAX - 1;
+    p->max_child = RT_PROC_CHILD_MAX;
     p->pgid = p->pid;
     p->sid = p->pid;
     p->mpart = -1;

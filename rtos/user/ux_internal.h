@@ -4,8 +4,7 @@
 #define UX_INTERNAL_H
 
 /*
- * Private contract of the EL0 shell units (rt_init.c, rt_shell.c, ux_elf.c,
- * ux_svc_gov.c). All translation units live in the .user/.user.data
+ * Private contract of the built-in EL0 units. They live in the .user/.user.data
  * sections placed by rtos/linker.ld. Not a public API.
  */
 #include "rtos.h"
@@ -30,8 +29,8 @@ void ux_sleep_ticks(u32 ticks);
 
 /* PID 1 owns the child records and wait operations. */
 void init_poll(void);
-void init_drain(void);
-long init_wait_program(long pid);
+void rt_rescue(void);
+void rt_admin_service(void);
 void cmd_initrespawn(void);
 
 /* ELF loader and exec face (ux_elf.c). */

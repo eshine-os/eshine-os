@@ -102,7 +102,8 @@ unsigned int rt_log_mod_count(void)
 
 static int log_cancel(void)
 {
-    if (rt_cur->proc && rt_cur->proc->console_shell && rt_take_ctrl_c()) {
+    if (rt_cur->proc && (rt_cur->proc->console_shell ||
+                        rt_console_foreground(rt_cur->proc)) && rt_take_ctrl_c()) {
         rt_puts("^C\n");
         return 1;
     }

@@ -6,18 +6,8 @@ from __future__ import annotations
 
 import re
 
+from .. import recipes
 from ..registry import gate
-
-
-def _line(ctx, text: str) -> int:
-    """Send one shell line; return the mark that anchors its output."""
-    data = text if text.endswith("\n") else text + "\n"
-    p = ctx.mark()
-    if len(data) > 16:
-        ctx.s.send_guest(data)
-    else:
-        ctx.s.send(data)
-    return p
 
 
 @gate("67.rtos.hrtimer_subtick",
@@ -25,7 +15,7 @@ def _line(ctx, text: str) -> int:
       fixture="vm0", timeout_s=180.0)
 def gate_rtos_hrtimer_subtick(ctx):
     s = ctx.s
-    p = _line(ctx, "hrtimerdemo")
+    p = recipes.shell_line(ctx.s, "rttest demo hrtimer", approve=True)
     s.expect("hrtimer: done", 60.0, start=p)
     out = bytes(s.buf[p:])
 

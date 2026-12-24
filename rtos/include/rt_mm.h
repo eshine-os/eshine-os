@@ -5,7 +5,8 @@
 
 /* Fragment of rtos.h, included in place; not self-contained. */
 
-#define RT_PROC_MAX 4u
+#define RT_PROC_MAX 6u
+#define RT_PROC_CHILD_MAX 3u
 #define RT_AS_VMA_MAX 32u
 
 /*
@@ -65,7 +66,10 @@ struct rt_proc {
     int parent;
     int exit_code;
     bool console_shell;
-    bool console_waited; /* foreground parent in blocking wait4(pid) */
+    bool console_waited; /* session root or exact blocking wait4(pid) */
+    bool console_root;
+    u32 console_status;
+    u64 console_epoch; /* inherited by fork, never sufficient for tty access */
     bool loaded_program; /* native run, distinct from the interactive shell */
     bool clone_child; /* parent expects a 32-bit encoded wait status */
     u32 asid;

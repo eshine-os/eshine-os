@@ -7,6 +7,53 @@
 static char rrx[RRX_SIZE];
 static volatile unsigned int rrx_h, rrx_t;
 static unsigned long rrx_lk;
+static u64 console_generation, active_epoch;
+
+/* A PID can be reused while descendants of an old shell are still alive.
+ * Serialize session turnover with the actual dequeue, not just a precheck. */
+static bool foreground_locked(struct rt_proc *p)
+{
+    return active_epoch && p && p->console_epoch == active_epoch &&
+           __atomic_load_n(&p->console_waited, __ATOMIC_ACQUIRE);
+}
+
+bool rt_console_foreground(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&rrx_lk);
+    bool foreground = foreground_locked(p);
+
+    rt_spin_unlock(&rrx_lk, d);
+    return foreground;
+}
+
+bool rt_console_bind(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&rrx_lk);
+
+    if (active_epoch || console_generation == ~(u64)0) {
+        rt_spin_unlock(&rrx_lk, d);
+        return false;
+    }
+    p->console_epoch = active_epoch = ++console_generation;
+    p->console_root = true;
+    p->console_waited = true;
+    p->console_status = RT_CONSOLE_NOEXEC;
+    rt_spin_unlock(&rrx_lk, d);
+    return true;
+}
+
+static bool may_read_locked(struct rt_proc *p)
+{
+    /* Only init and its explicitly waited legacy programs may read while
+     * the managed session is down. Never admit a stale session child. */
+    if (!active_epoch)
+        return p && p->leader == rt_cur && !p->console_epoch &&
+               (p->console_shell ||
+                __atomic_load_n(&p->console_waited, __ATOMIC_ACQUIRE));
+    if (rt_admin_rescue())
+        return p && p->console_shell && p->leader == rt_cur;
+    return foreground_locked(p) && p->leader == rt_cur;
+}
 
 void rt_uart_drain_isr(void)
 {
@@ -26,11 +73,9 @@ void rt_uart_drain_isr(void)
 }
 
 /* Discard the cancelled line only through ETX. Leave later input queued. */
-bool rt_take_ctrl_c(void)
+static bool take_ctrl_c_locked(void)
 {
-    u64 d = rt_spin_lock(&rrx_lk);
     unsigned int i = rrx_t;
-    bool found = false;
 
     while (i != rrx_h) {
         char c = rrx[i];
@@ -38,10 +83,29 @@ bool rt_take_ctrl_c(void)
         i = (i + 1u) % RRX_SIZE;
         if (c == 3) {
             rrx_t = i;
-            found = true;
-            break;
+            return true;
         }
     }
+    return false;
+}
+
+void rt_console_revoke(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&rrx_lk);
+
+    if (p->console_root && active_epoch == p->console_epoch) {
+        active_epoch = 0;
+        while (take_ctrl_c_locked())
+            ;
+    }
+    rt_spin_unlock(&rrx_lk, d);
+}
+
+bool rt_take_ctrl_c(void)
+{
+    u64 d = rt_spin_lock(&rrx_lk);
+    bool found = may_read_locked(rt_cur->proc) && take_ctrl_c_locked();
+
     rt_spin_unlock(&rrx_lk, d);
     return found;
 }
@@ -52,9 +116,13 @@ int rt_getc_nb(void)
     unsigned int t = rrx_t;
     int c = -1;
 
-    if (t != rrx_h) {
+    if (!may_read_locked(rt_cur->proc)) {
+        c = -ES_EACCES;
+    } else if (t != rrx_h) {
         c = (unsigned char)rrx[t];
         rrx_t = (t + 1u) % RRX_SIZE;
+        if (rt_cur->proc->console_root)
+            rt_cur->proc->console_status |= RT_CONSOLE_INTERACTED;
     }
     rt_spin_unlock(&rrx_lk, d);
     return c;

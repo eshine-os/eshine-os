@@ -60,6 +60,8 @@ static const rt_sysfn_t table[ES_NR_MAX] = {
     [ES_NR_MPROTECT] = sys_mprotect,
     [ES_NR_wait4] = sys_wait4,
     [ES_NR_fork] = sys_fork,
+    [ES_NR_console_fork] = sys_fork,
+    [ES_NR_admin_request] = sys_admin_request,
     [ES_NR_execve] = sys_execve,
     [ES_NR_exec_setup] = sys_exec_setup,
     [ES_NR_ch_create] = sys_ch_create,
@@ -174,7 +176,7 @@ bool sys_console_program(void)
 {
     struct rt_proc *p = rt_cur->proc;
 
-    return p && !p->console_shell && p->leader == rt_cur &&
+    return p && !p->console_shell && !p->console_root && p->leader == rt_cur &&
            (p->clone_child || p->loaded_program);
 }
 
@@ -215,6 +217,7 @@ void rt_syscall_dispatch(u64 *frame)
         int term = rt_sig_deliver(frame);
 
         if (term) {
+            sys_mark_console_fault();
             rt_crash_record(rt_cur->proc, frame, 0, 0, 0,
                             (u32)term);
             frame[2] = (u64)(long)term;
@@ -250,6 +253,7 @@ void rt_el0_fault(u64 *frame)
     rt_puts_hex("EL0 fault: elr=0x", frame[0], "\n");
     rt_puts_hex("EL0 fault: far=0x", far, "\n");
     rt_crash_record(rt_cur->proc, frame, esr, frame[0], far, 139u);
+    sys_mark_console_fault();
     frame[2] = 139;
     sys_exit(frame);
     __builtin_unreachable();

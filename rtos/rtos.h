@@ -22,6 +22,7 @@ typedef unsigned char u8;
 #define RT_SLICE     4u
 #define RT_HZ        100u
 
+#define RT_ADMIN_BIT 0x0002u
 #define RT_RX_BIT    0x0001u
 #define RT_SIG_BIT    0x0008u
 #define RT_PROC_BIT  0x0004u
@@ -247,6 +248,13 @@ _Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
 #define ES_NR_cap_get    581
 #define ES_NR_uuid_get   582
 #define ES_NR_rlimit_self 583
+#define ES_NR_console_fork 584
+#define ES_NR_admin_request 585
+/* Private wait-any metadata for init's console child. Low 16 bits keep
+ * the normal wait status, including an explicit exit(126) or exit(127). */
+#define RT_CONSOLE_NOEXEC     (1u << 16)
+#define RT_CONSOLE_ABNORMAL   (1u << 17)
+#define RT_CONSOLE_INTERACTED (1u << 18)
 #define ES_NR_socket      198
 #define ES_NR_bind        200
 #define ES_NR_listen      201
@@ -568,12 +576,18 @@ void rt_puts_n(const char *s, u32 len);
 void rt_puts_u64(const char *pfx, u64 v, const char *sfx);
 void rt_puts_hex(const char *pfx, u64 v, const char *sfx);
 void rt_uart_drain_isr(void);
+bool rt_admin_pending(void);
+bool rt_admin_rescue(void);
+void rt_admin_wake(void);
+bool rt_console_sleeping(void);
+bool rt_console_foreground(struct rt_proc *p);
+bool rt_console_bind(struct rt_proc *p);
+void rt_console_revoke(struct rt_proc *p);
 bool rt_take_ctrl_c(void);
 int  rt_getc_nb(void);
 int  rt_rx_pending(void);
 
 void rt_init_task(void *arg);
-void rt_shell_task(void *arg);
 
 void rt_fp_task(void *arg);
 void rt_fp_dual_task(void *arg);

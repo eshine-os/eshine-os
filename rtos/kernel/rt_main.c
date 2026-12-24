@@ -205,7 +205,7 @@ static void heartbeat_task(void *arg)
     (void)arg;
     for (;;) {
         rt_sleep_ticks(50);
-        if (shell_task && shell_task->state == RT_SLEEP && hvc_fg())
+        if (shell_task && (shell_task->state == RT_SLEEP || rt_console_sleeping()) && hvc_fg())
             rt_puts_u64("rtos: alive tick=", rt_ticks, "\n");
     }
 }

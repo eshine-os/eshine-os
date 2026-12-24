@@ -76,6 +76,15 @@ static inline void sys_console_check(u64 *frame)
     sys_console_input(frame, -1);
 }
 long sys_exit(u64 *frame);
+
+/* Keep explicit user exit codes distinct from fatal kernel outcomes. */
+static inline void sys_mark_console_fault(void)
+{
+    struct rt_proc *p = rt_cur->proc;
+
+    if (p && p->console_root && p->leader == rt_cur)
+        p->console_status |= RT_CONSOLE_ABNORMAL;
+}
 long sys_fcntl(u64 *frame);
 long sys_fdclose(u64 *frame);
 long sys_fdcreate(u64 *frame);
@@ -85,6 +94,7 @@ long sys_fdread(u64 *frame);
 long sys_fdunlink(u64 *frame);
 long sys_fdwrite(u64 *frame);
 long sys_fork(u64 *frame);
+long sys_admin_request(u64 *frame);
 long sys_futex(u64 *frame);
 long sys_get_robust_list(u64 *frame);
 long sys_getcpu(u64 *frame);

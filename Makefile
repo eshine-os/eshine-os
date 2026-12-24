@@ -175,9 +175,9 @@ guest2.bin: guest2.elf
 
 RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
 RT_INPUTS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
-	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_mm.o \
+	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_admin.o rtos/syscall/sys_mm.o \
 	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
-          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
+          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/rt_admin.o rtos/user/rt_rescue.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
           rtos/kernel/rt_main.o rtos/arch/arm64/rt_fp.o \
           rtos/kernel/rt_sync.o rtos/ipc/rt_ipc.o rtos/kernel/rt_demo.o rtos/kernel/rt_timer.o \
           rtos/mm/rt_as.o rtos/ipc/rt_msg.o rtos/fs/rt_fsrv.o rtos/drivers/rt_tty.o rtos/fs/rt_ramfs.o rtos/fs/ramfs.o \
@@ -194,14 +194,33 @@ RAMFS_DEMO_BINS := tools/ramfs/bin/jsontest tools/ramfs/bin/ztest \
 RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
                       tools/ramfs/bin/initmark tools/ramfs/bin/pt \
                       tools/ramfs/bin/sockdemo
+# Management tools use the base compiler only. Release images have an explicit allowlist.
+RAMFS_TOOLS := tools/ramfs/bin/rtctl tools/ramfs/bin/rttest
+$(RAMFS_TOOLS): tools/ramfs/bin/%: userland/%/main.c userland/rtctl/start.S \
+                              userland/include/rt-tool.h userland/include/rt-admin.h \
+                              common/rt_admin.h rtos/rtos.h userland/linker.lds Makefile
+	$(CC) $(filter-out -MMD -MP -g,$(RT_CFLAGS)) -Iuserland/include -nostdlib -static \
+		-Wl,--build-id=none,-z,max-page-size=0x1000 -T userland/linker.lds \
+		-o $@ $(filter %.c %.S,$^)
+
+tools/ramfs/bin/rttest: common/shell_demos.def
+
 # Compare deterministic output to cover removals and allowlist switches.
 # Only explicitly requested demo builds may update the shipped binaries.
-rtos/ramfs.cpio: tools/image/gen_ramfs.py tools/image/cpio_newc.py $(RAMFS_ALLOWLIST) FORCE
+rtos/ramfs.cpio: tools/image/gen_ramfs.py tools/image/cpio_newc.py $(RAMFS_ALLOWLIST) FORCE \
+                 $(if $(strip $(RAMFS_ALLOWLIST)),,$(RAMFS_TOOLS))
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
 	python3 $< $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 
 $(BOARD_DIR)/rtos/fs/ramfs.o: rtos/ramfs.cpio
+# Keep the boot profile in sync even when reusing an existing build tree.
+$(BOARD_DIR)/rtos/user/rt_init.o: $(BOARD_DIR)/vm0-profile.h
+$(BOARD_DIR)/rtos/user/rt_init.o: private RT_CFLAGS += -include $(BOARD_DIR)/vm0-profile.h
+$(BOARD_DIR)/vm0-profile.h: FORCE
+	@mkdir -p $(@D)
+	@echo '#define VM0_RECOVERY_IMAGE $(if $(filter tools/ramfs-release.allowlist,$(RAMFS_ALLOWLIST)),1,0)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 $(BOARD_DIR)/rtos/%.o: rtos/%.S
 	@mkdir -p $(@D)
 	$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
@@ -219,8 +238,8 @@ rtos.bin: rtos.elf
 $(GOBJS) $(RTOBJS): Makefile
 
 clean:
-	rm -f $(GUEST_DTBS) $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
-	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo
+	rm -f $(GUEST_DTBS) $(BOARD_DIR)/vm0-profile.h $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
+	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo $(RAMFS_TOOLS)
 
 ESHINE_WORK ?= $(CURDIR)/.work
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\

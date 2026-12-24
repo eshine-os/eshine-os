@@ -11,51 +11,41 @@ from .. import recipes
 from ..registry import gate
 
 
-def _line(s, text: str) -> int:
-    data = text if text.endswith("\n") else text + "\n"
-    p = len(s.buf)
-    if len(data) > 16:
-        s.send_guest(data)
-    else:
-        s.send(data)
-    return p
-
-
 @gate("43.obs.log_slog", "vm0 slog dual-source, rotation (/var/log/slog.1), klog flush, logdemo & loglevel",
       fixture="vm0", isolated=True, artifacts=("elf", "busybox"), timeout_s=300.0)
 def gate_obs_log_slog(ctx):
     s = ctx.s
 
-    p1 = _line(s, "slogdemo")
+    p1 = recipes.shell_line(s, "rttest demo slog", approve=True)
     s.expect("slog: dumped 3 lines", 120.0, start=p1)
     s.expect("slog: [W] slog-two-warn", 30.0, start=p1)
-    _line(s, "logctrl flush")
+    recipes.shell_line(s, "rtctl logctrl flush")
     s.expect("logctrl: flushed, kcursor ", 120.0, start=p1)
-    _line(s, "run /bin/busybox cat /var/log/slog")
+    recipes.shell_line(s, "/bin/busybox cat /var/log/slog")
     s.expect("S [E] slog-three-err", 120.0, start=p1)
 
-    p2 = _line(s, "logdemo 16")
+    p2 = recipes.shell_line(s, "rttest demo log 16")
     s.expect("ratelimit pass=3 suppressed=7", 120.0, start=p2)
-    _line(s, "logctrl flush")
+    recipes.shell_line(s, "rtctl logctrl flush")
     s.expect("logctrl: flushed, kcursor ", 120.0, start=p2)
-    _line(s, "logctrl stat")
+    recipes.shell_line(s, "rtctl logctrl stat")
     s.expect("/var/log/slog.1", 120.0, start=p2)
 
-    p3 = _line(s, "logdemo")
+    p3 = recipes.shell_line(s, "rttest demo log")
     s.expect("logdemo err line 1", 120.0, start=p3)
     s.expect("ratelimit pass=3 suppressed=7", 120.0, start=p3)
     if b"logdemo dbg line" in s.buf[p3:]:
         raise AssertionError("vm0 logdemo: dbg visible at default INF: %r"
                              % s.buf[p3:][-300:])
-    _line(s, "logctrl flush")
+    recipes.shell_line(s, "rtctl logctrl flush")
     s.expect("logctrl: flushed, kcursor ", 120.0, start=p3)
-    _line(s, "run /bin/busybox cat /var/log/slog")
+    recipes.shell_line(s, "/bin/busybox cat /var/log/slog")
     s.expect("logdemo err line 1", 120.0, start=p3)
     s.expect("log core up, mods=3", 60.0, start=p3)
 
-    p4 = _line(s, "loglevel elog dbg")
+    p4 = recipes.shell_line(s, "rtctl loglevel elog dbg")
     s.expect("loglevel: elog dbg", 60.0, start=p4)
-    _line(s, "logmods")
+    recipes.shell_line(s, "rtctl logmods")
     s.expect("elog: dbg", 60.0, start=p4)
 
 
@@ -65,7 +55,7 @@ def gate_obs_svc_governor(ctx):
     s = ctx.s
     if b"svc: marker start" not in s.buf or b"svc: gated gate open" not in s.buf:
         raise AssertionError("boot governor chain absent")
-    p = _line(s, "svcdemo")
+    p = recipes.shell_line(s, "rttest demo svc", approve=True)
     s.expect("svc: marker start", 120.0, start=p)
     s.expect("svc: gated gate /tmp/init40", 60.0, start=p)
     s.expect("svc: gated gate open", 60.0, start=p)
@@ -79,25 +69,25 @@ def gate_obs_svc_governor(ctx):
       fixture="vm0", isolated=True, artifacts=("elf", "busybox"), weight=4, timeout_s=300.0)
 def gate_obs_ham(ctx):
     s = ctx.s
-    p1 = _line(s, "ham add hb1 100")
-    _line(s, "hambeat hb1")
-    _line(s, "ham ls")
+    p1 = recipes.shell_line(s, "rtctl ham add hb1 100", approve=True)
+    recipes.shell_line(s, "rtctl hambeat hb1", approve=True)
+    recipes.shell_line(s, "rtctl ham ls", approve=True)
     s.expect("ham: added", 120.0, start=p1)
     s.expect("ham: beat", 120.0, start=p1)
     s.expect("hb1: HEALTHY", 120.0, start=p1)
 
-    p2 = _line(s, "sleep 4")
-    _line(s, "ham ls")
-    _line(s, "hambeat hb1")
-    _line(s, "ham ls")
+    p2 = recipes.shell_line(s, "rtctl sleep 4")
+    recipes.shell_line(s, "rtctl ham ls", approve=True)
+    recipes.shell_line(s, "rtctl hambeat hb1", approve=True)
+    recipes.shell_line(s, "rtctl ham ls", approve=True)
     s.expect("ham: hb1 MISSED", 120.0, start=p2)
     s.expect("hb1: MISSED", 120.0, start=p2)
     s.expect("ham: hb1 recovered", 120.0, start=p2)
     s.expect("hb1: HEALTHY", 120.0, start=p2)
 
-    p3 = _line(s, "logctrl flush")
+    p3 = recipes.shell_line(s, "rtctl logctrl flush")
     s.expect("logctrl: flushed", 120.0, start=p3)
-    _line(s, "run /bin/busybox cat /var/log/slog")
+    recipes.shell_line(s, "/bin/busybox cat /var/log/slog")
     s.expect("ham hb1 missed", 120.0, start=p3)
 
 
@@ -105,10 +95,10 @@ def gate_obs_ham(ctx):
       fixture="vm0", isolated=True, weight=1, timeout_s=420.0)
 def gate_obs_coredump(ctx):
     s = ctx.s
-    p_sig = _line(s, "sigqdemo")
+    p_sig = recipes.shell_line(s, "rttest demo sigq", approve=True)
     s.expect("sigq: default terminate 140 ok", 60.0, start=p_sig)
 
-    p_crash = _line(s, "crashdemo")
+    p_crash = recipes.shell_line(s, "rttest demo crash", approve=True)
     s.expect("crashdemo: child running", 120.0, start=p_crash)
     s.expect("crash: core dumped /var/core/core.", 120.0, start=p_crash)
     m = re.search(rb"core dumped /var/core/core\.(\d+)", s.buf[p_crash:])
@@ -118,19 +108,19 @@ def gate_obs_coredump(ctx):
     s.expect("crash: reaped code=139 ok", 60.0, start=p_crash)
     s.expect("crashdemo: done", 45.0, start=p_crash)
 
-    p_info = _line(s, "crashinfo")
+    p_info = recipes.shell_line(s, "rtctl crashinfo", approve=True)
     s.expect("crash: ", 45.0, start=p_info)
     s.expect("far 0x4f000000", 60.0, start=p_info)
     s.expect("pc=0x", 45.0, start=p_info)
 
-    p_cp = _line(s, "run /bin/coreparse /var/core/core.%s" % core_pid)
+    p_cp = recipes.shell_line(s, "/bin/coreparse /var/core/core.%s" % core_pid)
     s.expect(("coredump: pid=%s cursig=11 pc=0x" % core_pid).encode(),
              60.0, start=p_cp)
     s.expect("coredump: threads=2 auxv=4096 loads=1", 45.0, start=p_cp)
     s.expect("far=0x4f000000", 45.0, start=p_cp)
     s.expect("coredump: frames=1 0x", 45.0, start=p_cp)
 
-    p_gc = _line(s, "gcore /var/core/core.%s" % core_pid)
+    p_gc = recipes.shell_line(s, "rtctl gcore /var/core/core.%s" % core_pid)
     s.expect("gcore: done ", 90.0, start=p_gc)
     core = bytearray()
     for ln in s.buf[p_gc:].split(b"\n"):
@@ -198,7 +188,7 @@ def gate_obs_coredump(ctx):
     if not any(core[end:]):
         raise AssertionError("empty stack image")
 
-    p_h = _line(s, "health")
+    p_h = recipes.shell_line(s, "rtctl health")
     s.expect("health: uptime ", 60.0, start=p_h)
     s.expect("tick, tasks ", 30.0, start=p_h)
     s.expect(", procs ", 30.0, start=p_h)
@@ -208,9 +198,9 @@ def gate_obs_coredump(ctx):
     s.expect("crashes 2", 30.0, start=p_h)
     s.expect("xvm seq ", 30.0, start=p_h)
 
-    p = _line(s, "logdemo 16")
+    p = recipes.shell_line(s, "rttest demo log 16")
     s.expect("logdemo err line 1", 60.0, start=p)
-    p = _line(s, "overflow")
+    p = recipes.shell_line(s, "rttest overflow", approve=True)
     s.expect("kdump: magic=0x504d444b crc32=ok", 60.0, start=p)
     s.expect("tail=0x400", 10.0, start=p)
     s.expect("rtos panic: stack overflow", 10.0, start=p)
@@ -219,10 +209,10 @@ def gate_obs_coredump(ctx):
     if not saved:
         raise AssertionError("missing panic registers or checksum")
     recipes.escape_pump(s, "console -> host (escape)", timeout_s=30.0)
-    p = _line(s, "vmkill 0")
+    p = recipes.shell_line(s, "vmkill 0")
     s.expect("killed (host authority)", 45.0, start=p)
     recipes.vm0_ready(s, ctx.env, attach=True)
-    p = _line(s, "kdump")
+    p = recipes.shell_line(s, "rtctl kdump", approve=True)
     s.expect("kdump: magic=0x504d444b crc32=ok", 45.0, start=p)
     s.expect(saved.group(0), 10.0, start=p)
     s.expect("kdump: task name=overflower", 10.0, start=p)
@@ -234,25 +224,25 @@ def gate_obs_coredump(ctx):
       fixture="vm0", isolated=True, timeout_s=300.0)
 def gate_obs_psci_lifecycle(ctx):
     s = ctx.s
-    p = _line(s, "pscidemo")
+    p = recipes.shell_line(s, "rttest demo psci", approve=True)
     s.expect("psci: aff vcpu0=0 vcpu1=0 invalid=4294967293", 120.0, start=p)
 
     recipes.escape_pump(s, "hypervisor> ", timeout_s=25.0)
-    p = _line(s, "vmstat")
+    p = recipes.shell_line(s, "vmstat")
     s.expect("quanta: vm0=", 60.0, start=p)
 
-    recipes.attach_vm(s, 0, "\r\nrtos> ", wake_retries=6, timeout_s=25.0)
-    p_reset = _line(s, "pscireset")
+    recipes.attach_vm(s, 0, "\r\nash> ", wake_retries=6, timeout_s=25.0)
+    p_reset = recipes.shell_line(s, "rttest pscireset", approve=True)
     s.expect("psci: resetting", 120.0, start=p_reset)
     s.expect("vm0: system reset (psci)", 120.0, start=p_reset)
     s.expect("cpu1: online (rtos psci)", 120.0, start=p_reset)
 
-    recipes.attach_vm(s, 0, "\r\nrtos> ", wake_retries=6, timeout_s=25.0)
-    p_off = _line(s, "pscioff")
+    recipes.attach_vm(s, 0, "\r\nash> ", wake_retries=6, timeout_s=25.0)
+    p_off = recipes.shell_line(s, "rttest pscioff", approve=True)
     s.expect("psci: powering off", 120.0, start=p_off)
     s.expect("vm0: system off (psci)", 120.0, start=p_off)
     recipes.wake_host(s, timeout_s=25.0)
-    p_stat = _line(s, "vmstat")
+    p_stat = recipes.shell_line(s, "vmstat")
     s.expect("VM_DEAD", 60.0, start=p_stat)
 
 
@@ -260,26 +250,26 @@ def gate_obs_psci_lifecycle(ctx):
       fixture="vm0", isolated=True, weight=1, timeout_s=240.0)
 def gate_obs_vm0_teardown(ctx):
     s = ctx.s
-    p = _line(s, "exit")
+    p = recipes.shell_line(s, "rtctl vm-exit", approve=True)
     s.expect("vm0: VM_DEAD", 45.0, start=p)
 
     recipes.wake_host(s, timeout_s=25.0)
     recipes.vm0_ready(s, ctx.env, attach=True)
 
-    p = _line(s, "smpstat")
+    p = recipes.shell_line(s, "rtctl smpstat")
     s.expect("smp: cpu1 gicr1_en=", 30.0, start=p)
     m = re.search(rb"smp: cpu1 gicr1_en=(\d+)", s.buf[p:])
     if not m or int(m.group(1)) != 0x08000001:
         raise AssertionError("reboot secondary readback bad: %r"
                              % s.buf[p:][-200:])
-    p = _line(s, "overflow")
+    p = recipes.shell_line(s, "rttest overflow", approve=True)
     s.expect("rtos panic: stack overflow", 60.0, start=p)
     s.expect("context: tick scan", 5.0, start=p)
     if b"task: overflower" not in s.buf[p:]:
         raise AssertionError("panic did not name overflower: %r"
                              % s.buf[p:][-200:])
     recipes.escape_pump(s, "console -> host (escape)", timeout_s=30.0)
-    p = _line(s, "vmkill 0")
+    p = recipes.shell_line(s, "vmkill 0")
     s.expect("killed (host authority)", 45.0, start=p)
 
 
@@ -287,11 +277,11 @@ def gate_obs_vm0_teardown(ctx):
       fixture="vm0", timeout_s=400.0)
 def gate_obs_af_unix_sock(ctx):
     s = ctx.s
-    p = _line(s, "run /bin/sockdemo")
+    p = recipes.shell_line(s, "/bin/sockdemo")
     s.expect("sockdemo: echo ok <ESHINE57>", 120.0, start=p)
-    p = _line(s, "run /bin/sockdemo")
+    p = recipes.shell_line(s, "/bin/sockdemo")
     s.expect("sockdemo: echo ok <ESHINE57>", 120.0, start=p)
-    p = _line(ctx.s, "run /bin/hello")
+    p = recipes.shell_line(ctx.s, "/bin/hello")
     s.expect("musl: hello from /bin/hello", 120.0, start=p)
 
 
@@ -299,17 +289,17 @@ def gate_obs_af_unix_sock(ctx):
       fixture="vm0", timeout_s=400.0)
 def gate_obs_third_party(ctx):
     s = ctx.s
-    p = _line(s, "run /bin/jsontest")
+    p = recipes.shell_line(s, "/bin/jsontest")
     s.expect("jsontest: services=4", 120.0, start=p)
     s.expect("jsontest: beater mode=respawn max=2", 120.0, start=p)
     s.expect("jsontest: probe mode=probe max=1", 120.0, start=p)
 
-    p = _line(s, "logctrl flush")
+    p = recipes.shell_line(s, "rtctl logctrl flush")
     s.expect("logctrl: flushed, kcursor ", 120.0, start=p)
-    p = _line(s, "run /bin/ztest")
+    p = recipes.shell_line(s, "/bin/ztest")
     s.expect("ztest: inflate match", 120.0, start=p)
 
-    p = _line(s, "dbgdemo")
+    p = recipes.shell_line(s, "rttest demo dbg")
     s.expect("dbg: mdscr quiescent (tcg stub, no trap)", 120.0, start=p)
     s.expect("dbg: pmu id readable (tcg, counters inert)", 120.0, start=p)
     s.expect("dbg: probe mdscr=", 120.0, start=p)
@@ -319,7 +309,7 @@ def gate_obs_third_party(ctx):
       fixture="vm0", weight=3, timeout_s=400.0)
 def gate_obs_cyclictest(ctx):
     s = ctx.s
-    p = _line(s, "run /bin/cyclictest")
+    p = recipes.shell_line(s, "/bin/cyclictest")
     s.expect("cyclictest: 200 loops period=10ms", 120.0, start=p)
     s.expect("cyclictest: 9-10ms: ", 300.0, start=p)
     m = re.search(rb"cyclictest: 9-10ms: (\d+)", s.buf[p:])

@@ -82,5 +82,5 @@ def gate_vgic_overflow_spi(ctx):
         assert int(vm0.group(4)) == 0 and int(vm0.group(5)) == 0, (
             f"vm0.v{vidx} unexpected pend/drop: {vm0.groups()!r}")
 
-    recipes.attach_vm(s, 0, "\r\nrtos> ", wake_retries=6, timeout_s=60.0)
+    recipes.attach_vm(s, 0, "\r\nash> ", wake_retries=6, timeout_s=60.0)
     serial.token_echo(s, "VGIC0")

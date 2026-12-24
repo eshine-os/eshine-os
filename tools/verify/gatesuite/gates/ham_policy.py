@@ -15,8 +15,7 @@ def gate_ham_policy_tree(ctx):
     fail_if = b"pm: stdio bind failed"
     try:
         recipes.vm0_ready(s, ctx.env)
-        start = len(s.buf)
-        s.send("hamprobe\n")
+        start = recipes.shell_line(s, "rttest hamprobe", approve=True)
         s.expect("svc: governed", 60.0, start=start)
     except Exception as exc:
         if fail_if in s.buf:

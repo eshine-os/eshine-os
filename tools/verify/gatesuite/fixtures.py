@@ -106,9 +106,7 @@ class DualFixture(Fixture):
     def prepare(self, s, env: Env) -> None:
         recipes.boot_host(s, env)
         recipes.vm0_ready(s, env, attach=True)
-        p = s.mark()
-        s.send("host\n")
-        s.expect("console -> host", 30.0, start=p)
+        recipes.escape_to_host(s)
         recipes.vm1_boot(s, env)
 
 

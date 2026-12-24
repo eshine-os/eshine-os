@@ -38,6 +38,8 @@ long sys_read(u64 *frame)
         rt_fd_put(file);
     for (;;) {
         c = rt_getc_nb();
+        if (c == -ES_EACCES)
+            return c;
         sys_console_input(frame, c);
         if (c >= 0)
             break;

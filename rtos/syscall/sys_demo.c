@@ -36,13 +36,28 @@ static int syscall_fault_probe(void)
     return 0;
 }
 
+/* Keep the diagnostic heartbeat tied to an explicit console sleep.
+ * The line editor also sleeps internally while waiting for input. */
+static unsigned console_sleepers;
+static unsigned long console_sleep_lock;
+
+bool rt_console_sleeping(void)
+{
+    u64 d = rt_spin_lock(&console_sleep_lock);
+    bool sleeping = console_sleepers != 0;
+
+    rt_spin_unlock(&console_sleep_lock, d);
+    return sleeping;
+}
+
 static void k_selftest(void)
 {
     u64 sum = 0;
     unsigned int i;
 
     for (i = 0; i < 100; i++) {
-        if (rt_cur->proc && rt_cur->proc->console_shell && rt_take_ctrl_c()) {
+        if (rt_cur->proc && (rt_cur->proc->console_shell ||
+                            rt_console_foreground(rt_cur->proc)) && rt_take_ctrl_c()) {
             rt_puts("^C\n");
             return;
         }
@@ -245,14 +260,27 @@ long sys_demo(u64 *frame)
         rt_puts_u64("rtos: alive tick=", rt_ticks, "\n");
         break;
     case RT_U_SLEEP:
-        if (rt_cur->proc && rt_cur->proc->console_shell) {
+        if (rt_cur->proc && (rt_cur->proc->console_shell ||
+                            rt_console_foreground(rt_cur->proc))) {
             u64 end = rt_ticks + FR(1) * RT_HZ;
 
+            long rc = 0;
+
+            u64 d = rt_spin_lock(&console_sleep_lock);
+
+            console_sleepers++;
+            rt_spin_unlock(&console_sleep_lock, d);
             while ((s64)(end - rt_ticks) > 0) {
-                if (rt_take_ctrl_c())
-                    return -ES_EINTR;
+                if (rt_take_ctrl_c()) {
+                    rc = -ES_EINTR;
+                    break;
+                }
                 rt_sleep_ticks(1);
             }
+            d = rt_spin_lock(&console_sleep_lock);
+            console_sleepers--;
+            rt_spin_unlock(&console_sleep_lock, d);
+            return rc;
         } else {
             rt_sleep_ticks((u64)FR(1) * RT_HZ);
         }

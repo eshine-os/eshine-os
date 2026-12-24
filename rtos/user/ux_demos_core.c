@@ -364,17 +364,25 @@ static void exe_phase2(void *arg)
     ux_puts("exec: phase2 entered arg=");
     ux_put_dec((u64)arg);
     ux_puts("\n");
-    ux_sys3(ES_NR_exec_setup, (u64)rt_shell_task,
-         (u64)(rt_shell_ustack + sizeof(rt_shell_ustack)), 0);
+    ux_sys1(ES_NR_exit, 0);
 }
 
 void cmd_exedemo(void)
 {
     volatile u64 anchor = 0;
 
+    long pid = ux_sys0(ES_NR_fork);
+    if (pid != (long)RT_FORK_MAGIC) {
+        long status = 0;
+
+        if (pid < 0 || ux_sys3(ES_NR_wait4, pid, (long)&status, 0) != pid || status)
+            ux_puts("exec: phase2 failed\n");
+        return;
+    }
     ux_sys3(ES_NR_exec_setup, (u64)exe_phase2,
          ((u64)&anchor - 256) & ~15UL, 0x2A);
     ux_puts("exec: NOT REACHED\n");
+    ux_sys1(ES_NR_exit, 1);
 }
 
 static long ipc_open_wait(const char *path)

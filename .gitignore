@@ -3,6 +3,7 @@
 # Build artifacts
 *.o
 *.elf
+/build/*/vm0-profile.h
 /build/*/eshine-vm.dtb
 /build/*/eshine-linux.dtb
 /build/rk3588/eshine-rk3588.dtb
@@ -27,3 +28,5 @@ docs/baseline-deviations.md
 .work/
 
 /tools/ramfs/bin/udpdemo
+/tools/ramfs/bin/rtctl
+/tools/ramfs/bin/rttest

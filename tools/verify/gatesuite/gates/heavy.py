@@ -52,21 +52,22 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
         p = session.mark()
         session.send("vmrun 0\n")
         session.expect("rtos: up", 30.0, start=p)
+        session.expect("init: minimal recovery image", 20.0, start=p)
         p = session.mark()
         session.send("vmconsole 0\n")
         session.expect("console -> vm", 10.0, start=p)
         p = session.mark()
         session.send("\n")
-        session.expect("rtos> ", 20.0, start=p)
+        session.expect("rescue> ", 20.0, start=p)
         p = session.mark()
-        session.send("run /bin/hello\n")
+        session.send("hello\n")
         session.expect("musl: hello from /bin/hello", 60.0, start=p)
         session.expect("run: exited code=0", 15.0, start=p)
     finally:
         session.close()
 
 
-@gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + run.sh boots musl hello",
+@gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + recovery shell boots musl hello",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("yocto",), timeout_s=1800.0)
 def gate_heavy_yocto_image(ctx):

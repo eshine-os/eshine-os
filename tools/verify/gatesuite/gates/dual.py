@@ -60,13 +60,13 @@ def gate_dual_basic(ctx):
         raise AssertionError("vmstat preempts line missing: %r"
                              % s.buf[p:][-120:])
 
-    _attach(ctx, 0, "\r\nrtos> ", pre_sleep=0.0)
+    _attach(ctx, 0, "\r\nash> ", pre_sleep=0.0)
     p2 = ctx.mark()
     serial.token_echo(s, "GOKA%d" % os.getpid())
     if re.search(rb"rtos: alive", s.buf[p2:]):
         raise AssertionError("spontaneous heartbeat at interactive prompt: %r"
                              % s.buf[p2:][-200:])
-    _release_host(ctx)
+    _escape(ctx)
 
 
 @gate("21.dual.sleep_fairness", "dual sleep: vm1 WAIT fairness, rtos 2s beats vm1 4s, both alive",
@@ -81,9 +81,9 @@ def gate_dual_sleep_fairness(ctx):
 
     serial.token_echo(s, "FAIR%d" % os.getpid())
 
-    _attach(ctx, 0, "\r\nrtos> ", pre_sleep=0.0)
+    _attach(ctx, 0, "\r\nash> ", pre_sleep=0.0)
     p = ctx.mark()
-    s.send("sleep 2\n")
+    s.send("rtctl sleep 2\n")
     s.expect("sleeping...", 30.0, start=p)
     _escape(ctx)
 
@@ -91,9 +91,9 @@ def gate_dual_sleep_fairness(ctx):
     p_ord = s.buf.index(b"[vm0] slept (rtos sleep)") + 1
     s.expect("[vm1] slept (vtimer irq)", 45.0, start=p_ord)
 
-    _attach(ctx, 0, "\r\nrtos> ", pre_sleep=0.0)
+    _attach(ctx, 0, "\r\nash> ", pre_sleep=0.0)
     serial.token_echo(s, "DUAL%d" % os.getpid())
-    _release_host(ctx)
+    _escape(ctx)
 
 
 @gate("22.dual.virtio_persist", "virtio-blk R/W IRQ, vmkill deny after exit, data persists across recreate",

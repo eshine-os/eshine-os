@@ -80,6 +80,8 @@ long sys_exit(u64 *frame)
             rt_thr_exit();
             __builtin_unreachable();
         }
+        if (p->console_root)
+            rt_console_revoke(p);
         rt_robust_exit_walk(p, rt_cur);
         /* cancel task pins before dropping the table */
         rt_thr_group_kill(p);
@@ -97,6 +99,14 @@ long sys_exit(u64 *frame)
     __builtin_unreachable();
 }
 
+void rt_admin_wake(void)
+{
+    u64 d = rt_spin_lock(&proc_wait_lock);
+
+    rt_task_wake_all(RT_PROC_BIT);
+    rt_spin_unlock(&proc_wait_lock, d);
+}
+
 long sys_wait4(u64 *frame)
 {
     struct rt_proc *parent = rt_cur->proc;
@@ -108,7 +118,13 @@ long sys_wait4(u64 *frame)
         return -ES_EINVAL;
     for (;;) {
         u64 d = rt_spin_lock(&proc_wait_lock);
-        struct rt_proc *z = rt_proc_zombie_find(parent, (int)pid);
+        struct rt_proc *z;
+
+        if (pid == -1 && parent->console_shell && rt_admin_pending()) {
+            rt_spin_unlock(&proc_wait_lock, d);
+            return -ES_EINTR;
+        }
+        z = rt_proc_zombie_find(parent, (int)pid);
 
         if (z) {
             int child = z->pid;
@@ -121,6 +137,8 @@ long sys_wait4(u64 *frame)
             if (z->clone_child || pid == -1) {
                 status = (status & 255u) << 8;
                 bytes = sizeof(u32);
+                if (pid == -1 && parent->console_shell && z->console_root)
+                    status |= z->console_status;
             }
 
             if (ust) {
@@ -169,9 +187,12 @@ long sys_fork(u64 *frame)
 {
     struct rt_proc *pp = rt_cur->proc, *cp;
     rt_task_t *ct;
+    bool console = FR(8) == ES_NR_console_fork;
 
     if (!pp)
         return -ES_EINVAL;
+    if (console && (!pp->console_shell || pp->leader != rt_cur))
+        return -ES_EPERM;
     if (!(pp->caps & CAP_SPAWN))
         return -1;
     if (rt_proc_child_count(pp) >= pp->max_child)
@@ -183,9 +204,19 @@ long sys_fork(u64 *frame)
         rt_proc_reap(cp);
         return -ES_ENOMEM;
     }
+    /* Bind before the child can run. Ordinary fork inherits the session
+     * generation only, never its parent's foreground or manager rights. */
+    cp->console_epoch = pp->console_epoch;
+    if (console && !rt_console_bind(cp)) {
+        rt_proc_exit(cp, 0);
+        rt_proc_reap(cp);
+        return -ES_EAGAIN;
+    }
     ct = rt_task_prepare_el0("child", NULL, NULL, rt_cur->prio + 1,
                              (void *)rt_cur->usp);
     if (!ct) {
+        if (console)
+            rt_console_revoke(cp);
         rt_proc_exit(cp, 0);
         rt_proc_reap(cp);
         return -ES_EAGAIN;
@@ -271,6 +302,7 @@ long sys_rt_sigreturn(u64 *frame)
 
     if (fault) {
         /* Forged or unreadable ucontext: terminate with a fault record. */
+        sys_mark_console_fault();
         rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, 139u);
         frame[2] = 139;
         sys_exit(frame);

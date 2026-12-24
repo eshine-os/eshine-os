@@ -300,6 +300,7 @@ long sys_execve(u64 *frame)
         rc = rt_as_exec_install(p, &w->image);
     if (!rc) {
         exec_reset(p);
+        p->console_status &= ~RT_CONSOLE_NOEXEC;
         sys_exec_setup_impl(frame, w->eh.entry, EXEC_ARG_BASE, 0, 0, 0, 0);
     } else {
         for (u32 i = 0; i < AS_BLOCK / AS_PAGE; i++)

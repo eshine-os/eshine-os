@@ -28,6 +28,7 @@ else
         --exclude='.git' --exclude='.work' --exclude='release' \
         --exclude='*.o' --exclude='*.d' --exclude='*.elf' --exclude='*.bin' \
         --exclude='rtos/ramfs.cpio' --exclude='tools/ramfs/bin/busybox' \
+        --exclude='tools/ramfs/bin/rtctl' --exclude='tools/ramfs/bin/rttest' \
         -cf - . | tar -C "$SRC" -xf -
     tar -C "$STAGE" --transform="s|^src|eshine-os-$VER|" -czf "$SRC_TAR" src
 fi
@@ -175,15 +176,17 @@ try:
     p = session.mark()
     session.send("vmrun 0\n")
     session.expect("rtos: up", 30.0, start=p)
+    session.expect("init: minimal recovery image", 20.0, start=p)
     p = session.mark()
     session.send("vmconsole 0\n")
     session.expect("console -> vm", 10.0, start=p)
     p = session.mark()
     session.send("\n")
-    session.expect("rtos> ", 20.0, start=p)
+    session.expect("rescue> ", 20.0, start=p)
     p = session.mark()
-    session.send("run /bin/hello\n")
+    session.send("hello\n")
     session.expect("musl: hello from /bin/hello", 60.0, start=p)
+    session.expect("run: exited code=0", 15.0, start=p)
 finally:
     session.close()
 print("release: unpacked tar boots end-to-end (musl hello) — RELEASE OK")
