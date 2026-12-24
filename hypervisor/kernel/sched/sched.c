@@ -135,6 +135,14 @@ bool sched_frt_admit(u32 id, u32 vi, u64 *rem_ticks)
     return ok;
 }
 
+/* The periodic comparator covers longer intervals. Recheck the remaining
+ * fraction on entry and after each timer interrupt. */
+static void arm_budget(struct vm_frt *f, u64 now)
+{
+    if (PLAT_PER_VCPU && f->budget_cycles > f->used_cycles)
+        timer_request_deadline(now + f->budget_cycles - f->used_cycles);
+}
+
 void sched_frt_enter(u32 id, u32 vi)
 {
     u32 cpu = cpu_id();
@@ -145,6 +153,13 @@ void sched_frt_enter(u32 id, u32 vi)
     cpu_account[cpu] = account(id, vi);
     cpu_acct_start[cpu] = timer_now_cycles();
     cpu_acct_active[cpu] = true;
+    if (PLAT_PER_VCPU) {
+        struct vm_frt *f = cpu_account[cpu];
+        u64 flags = frt_lock(f);
+
+        arm_budget(f, cpu_acct_start[cpu]);
+        frt_unlock(f, flags);
+    }
 }
 
 static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
@@ -165,6 +180,8 @@ static bool frt_account_cpu(u32 cpu, u32 id, bool is_tick, bool leaving)
     if (leaving)
         cpu_acct_active[cpu] = false;
     exhausted = frt_charge_locked(f, start, now, tick_cyc, frame_cyc, is_tick);
+    if (!leaving && !exhausted)
+        arm_budget(f, now);
     frt_unlock(f, flags);
     if (exhausted)
         obs_count_budget_exhausted(id);
@@ -234,7 +251,7 @@ void sched_frt_snapshot(u32 id, u32 vi, struct sched_frt_stat *out)
 /* Latch wakeup before sending a directed SGI so WFI cannot miss it. */
 void sched_poke_cpu(u32 cpu)
 {
-    if (cpu > 0 && cpu < PLAT_HOST_CPUS) {
+    if (cpu < PLAT_HOST_CPUS && cpu != cpu_id()) {
         obs_count_wakeup_sent(cpu_id());
         __atomic_store_n(&sched_wake_pending[cpu], 1UL, __ATOMIC_RELEASE);
         gicv3_send_sgi(cpu, (u32)GIC_SGI_WAKE);

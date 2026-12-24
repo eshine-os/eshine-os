@@ -502,8 +502,9 @@ bool virtio_con_push_rx(struct eshine_vm *vm, u32 port,
     bool pending = (vm->vcon.int_pend & 1u) != 0u;
     virtio_spin_unlock(&con_lock[vm->vmid], flags);
 
-    if (pending && vm->vmid == 2)
-        sched_poke_cpu(1);
+    /* Queue events are bound to vCPU0 at VM startup. */
+    if (pending && vm_vcpu(vm->vmid) == &vm->vcpus[0])
+        sched_poke_cpu(vm_host_cpu(vm->vmid, 0));
     return pushed == len;
 }
 

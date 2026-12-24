@@ -876,8 +876,7 @@ void shell_run(void)
                     __asm__ volatile("mrs %0, icc_pmr_el1" : "=r"(pmr));
                     trail_add(9, rpr, (ctl << 32) | (pmr << 16) | v->wait_reason);
                 }
-                if (vm->vmid == 2)
-                    sched_poke_cpu(1);
+                sched_poke_cpu(vm_host_cpu(vm->vmid, v->idx));
                 continue;
             }
             /* Keep Tab as a separator after a complete host command. */

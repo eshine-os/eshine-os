@@ -192,8 +192,12 @@ u32 sched_vtimer_sweep(void)
                 continue;
             if (v->wait_state != 1UL || v->wait_reason != VCPU_WAIT_TIMER)
                 continue;
-            if (!(v->vtimer_ctl & 1UL) || v->vtimer_cval > now)
+            if (!(v->vtimer_ctl & 1UL))
                 continue;
+            if (v->vtimer_cval > now) {
+                timer_request_deadline(v->vtimer_cval + v->cntvoff_el2);
+                continue;
+            }
             v->wait_state = 2UL;
             /*
              * Keep the saved timer enabled. The guest checks ISTATUS before
@@ -270,8 +274,10 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
             u64 now_pump;
 
             __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now_pump));
-            if (v->vtimer_cval > now_pump)
+            if (v->vtimer_cval > now_pump) {
+                timer_request_deadline(v->vtimer_cval + v->cntvoff_el2);
                 return false;
+            }
             u16 slot = (u16)(id * ESHINE_MAX_VCPUS + vi);
 
             if (vm_wake_retries_cval[slot] != v->vtimer_cval) {
@@ -413,6 +419,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
             trail_add(16, ((u64)id << 4) | vi, v->wait_reason);
         } else {
             obs_vcpu_park(id, vi);
+            if (v->wait_reason == VCPU_WAIT_TIMER)
+                timer_request_deadline(v->vtimer_cval + v->cntvoff_el2);
         }
     } else {
         obs_vcpu_park(id, vi);
@@ -532,8 +540,11 @@ bool sched_pump(void)
         else
             rr_next = lid;
     }
+    /* Updating the next start must not select the same VM twice this pass. */
+    u32 start = rr_next;
+
     for (n = 0; n < ESHINE_MAX_VMS; n++) {
-        u32 id = (rr_next + n) % ESHINE_MAX_VMS;
+        u32 id = (start + n) % ESHINE_MAX_VMS;
 
         if (!vm_on_cpu(id, cpu_id()))
             continue;

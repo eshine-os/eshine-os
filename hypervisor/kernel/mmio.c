@@ -89,13 +89,8 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
                             struct vcpu *tv = &vm->vcpus[spi_target];
 
                             vgic_vcpu_inject_spi(tv, spi_id, spi_prio);
-                            if (tv != v) {
-                                if (tv->wait_state == 1UL) {
-                                    tv->wait_state = 0UL;
-                                    tv->wait_reason = 0UL;
-                                }
+                            if (tv != v)
                                 sched_poke_cpu(vm_host_cpu(vm->vmid, spi_target));
-                            }
                         }
                     }
                 } else if (srt != 31) {

@@ -6,7 +6,9 @@
 #include "kernel/include/types.h"
 
 void timer_init(void);
-void timer_handler(void);
+/* Return nonzero only for a periodic tick, not an earlier deadline. */
+u32 timer_handler(void);
+void timer_request_deadline(u64 cycles);
 u64  timer_ticks(void);
 u64  timer_hz(void);
 u64  timer_tick_cycles(void);

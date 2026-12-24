@@ -43,19 +43,22 @@ static bool handle_host_tick(bool guest)
 {
     bool preempt = false;
 
-    timer_handler();
-    trail_add(guest ? 13 : 11, timer_ticks(), cur_vcpu ? 1 : 0);
+    bool tick = timer_handler();
+    u32 woke = sched_vtimer_sweep();
+
+    if (tick)
+        trail_add(guest ? 13 : 11, timer_ticks(), cur_vcpu ? 1 : 0);
     if (cur_vcpu) {
-        if (cur_vcpu->slice_left)
+        if (tick && cur_vcpu->slice_left)
             cur_vcpu->slice_left--;
-        if (sched_frt_charge(cur_vcpu, true))
+        if (sched_frt_charge(cur_vcpu, tick))
             cur_vcpu->slice_left = 0;
-        if (guest && !cur_vcpu->slice_left) {
+        if (guest && (woke || !cur_vcpu->slice_left)) {
             cur_vcpu->exit_reason = VCPU_PREEMPT;
             preempt = true;
         }
     }
-    if (sched_vtimer_sweep() && !guest)
+    if (woke && !guest)
         __atomic_store_n(&sched_wake_pending[cpu_id()], 1UL, __ATOMIC_RELEASE);
     gicv3_eoi_dir(GIC_PPI_HPTIMER);
     return preempt;
@@ -128,7 +131,10 @@ static u64 dispatch_irq(bool guest)
         vm_count_event(cur_vcpu, VM_TRAP_IRQ);
     if (intid == GIC_SGI_WAKE) {
         gicv3_eoi_dir(intid);
-        return 0;
+        /* Re-enter the local pump to drain queued virtual interrupts. */
+        if (guest)
+            cur_vcpu->exit_reason = VCPU_PREEMPT;
+        return guest;
     }
     if (intid == GIC_PPI_HPTIMER)
         return handle_host_tick(guest);
@@ -382,15 +388,8 @@ void el1_sync(struct vcpu *v)
             u32 f;
 
             for (f = 0; f < ESHINE_MAX_VCPUS; f++) {
-                if ((hits >> f) & 1u) {
-                    struct vcpu *tv = &vm->vcpus[f];
-
-                    if (tv->wait_state == 1UL) {
-                        tv->wait_state = 0UL;
-                        tv->wait_reason = 0UL;
-                    }
+                if ((hits >> f) & 1u)
                     sched_poke_cpu(vm_host_cpu(vm->vmid, f));
-                }
             }
             v->pc += 4UL;
             resume_or_preempt(v);

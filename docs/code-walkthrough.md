@@ -177,7 +177,9 @@ void main(void)
 
 ### 4.4 宿主定时器（`drivers/timer.c`）
 
-`timer_init()`（`:23`）读 `CNTFRQ_EL0`，`tick_cycles = freq / 100`，写 `CNTHP_CVAL_EL2 = now + tick_cycles` 与 `CNTHP_CTL_EL2=1`。`timer_handler()`（`:35`）只有 CPU0 递增全局 `ticks`，随后排下一拍。
+每个参与调度的核用 `CNTHP_CVAL_EL2` 选择最近的周期 Tick、等待中的 vCPU 定时器和独立预算截止点。周期 Tick 与 FRT 帧共用物理计数器原点，仅 CPU0 的周期 Tick 推进全局 `ticks`。提前触发只重新检查当前有效状态，不持有旧 VM 的指针。
+
+`4c` 和 `8c` 沿用每 VM 一份 Legacy FRT 预算。`12c8g` 中 VM0.vCPU0 与 VM1.vCPU0 共享 CPU0，每 100 ms 分别分配 50、40 ms。VM0.vCPU1 独占 CPU3，只记账不限流。VM2 的两个 vCPU 各分配 90 ms。`vmstat` 的 `vmN:` 行在该配置表示 vCPU0，其他 vCPU 单列，`dedicated` 行的零预算表示不限流。
 
 ---
 
@@ -239,9 +241,9 @@ void main(void)
 
 - `sched_pump()`（`vm_sched.c:475`）负责 CPU0（shell 空闲时驱动）；`pump_cpu()`（`:560`）跑在 CPU1/2/3。二者都以 `pump_run_vcpu()`（`:422`）为核心。
 - `run_admitted()`（`vm_sched.c:220`）：
-  1. 检查 VM 状态与 `sched_frt_admit()` 预算。FRT 参数：**100 ms 大帧、20 ms 时间片、预算比例 VM0=50% / VM1=40% / VM2=90%**（`sched.c:19`）；VM0 与 VM1 共享 pCPU0（50+40=90%，留 10% 给宿主 EL2）。
+  1. 检查 VM 状态和 `sched_frt_admit(id, vi, ...)` 的准入结果。时间片为 20 ms，Legacy FRT 按 VM 记账，独立预算按 vCPU 记账，独占核跳过预算限制。
   2. 若 vCPU 在 `wait_state==1`，检查待注入中断（SGI/SPI/vGIC LR/UART RX/virtio/net/timer 到期）；无事件则返回 false。
-  3. 设 `slice_left = min(剩余预算, 20 ms)`；关 IRQ 后 `vgic_vcpu_load(v)`、注入挂起中断、装 `VMPIDR/FP/VBAR/CPACR/TCR/TTBR0/SCTLR_EL1`、最后装 `CNTV_CVAL_EL0/CNTV_CTL_EL0`，发布 `sched_vtimer_last[cpu]` 与 `generation`，`sched_frt_enter(id)`，再调 `vcpu_run()`。
+  3. 设 `slice_left = min(剩余预算, 20 ms)`；关 IRQ 后 `vgic_vcpu_load(v)`、注入挂起中断、装 `VMPIDR/FP/VBAR/CPACR/TCR/TTBR0/SCTLR_EL1`、最后装 `CNTV_CVAL_EL0/CNTV_CTL_EL0`，发布 `timer_owner[cpu]` 与 `generation`，`sched_frt_enter(id, vi)`，再调 `vcpu_run()`。
 - `vcpu_run()`（`vcpu.c:28`）：写 `VTCR_EL2`（4 KiB 粒度、32 位 IPA）、`VTTBR_EL2`（变化时 `tlbi vmalls12e1is`）、`HCR_EL2 = RW|TSC|TWI|AMO|IMO|VM`、`MDCR_EL2 = 0x200`，再 `vcpu_enter_guest(v)`。
 - `vcpu_enter_guest()`（`vcpu_entry.S:131`）把宿主 `x19-x28/sp/lr` 存入 `vcpu.host_ctx`（偏移 272..352），跳 `trap_resume`（`:84`）：恢复 `SP_EL1`、`SP_EL0`、`TPIDR_EL1`、`ELR_EL2`、`SPSR_EL2`、`x1-x30`、最后 `x0`，`eret` 进入 EL1 `0x40000000`。
 
@@ -285,10 +287,10 @@ void main(void)
 ## 7. 中断、定时器与 vGIC
 
 - **宿主 IRQ**（`exceptions.c:40` `el2_irq_host`）：
-  - PPI 26 = `CNTHP` 宿主 tick：`timer_handler` + `sched_frt_charge`（每 10 ms 扣时间片）+ `sched_vtimer_sweep`；
+  - PPI 26 = `CNTHP`，按实际周期记账并检查本核等待者，只有周期 Tick 扣时间片；
   - PPI 27 = `VTIMER`：虚拟定时器注入/回收（`sched_vtimer_recall`）；
   - PPI 25 = 维护中断：`vgic_mi_disarm`。
-- **guest IRQ**（`exceptions.c:95` `el2_irq_guest`）：PPI 26 同样扣 `slice_left`，归零即 `VCPU_PREEMPT`；PPI 27 把定时器中断注入当前或目标 vCPU 的 list register；IRQ 后若 VM 状态非 `RUNNING` 也抢占退出。
+- **guest IRQ**（`exceptions.c:95` `el2_irq_guest`）：定向唤醒 SGI 使目标核返回调度器处理待注入中断。PPI 26 在时间片用尽、预算耗尽或有等待者到期时触发 `VCPU_PREEMPT`；PPI 27 把定时器中断注入当前或目标 vCPU 的 list register；IRQ 后若 VM 状态非 `RUNNING` 也抢占退出。
 - **vGIC**（`drivers/vgic.c`）：软件模拟 GICD/GICR 寄存器、每 vCPU list registers 与软件 pending 队列（SGI/SPI），通过 `ICH_*_EL2` 注入。SPI 号表见 `drivers/include/gicv3.h`：33 UART、35 virtio、36 vnet、37 ext、38 rng、39 vcon、40 vsock。
 - **模拟设备**：`vuart.c` 把 guest PL011 写转成宿主控制台输出（非 console owner 时加 `[vm0] ` 前缀；`vmconsole` 接管后为裸字节），RX 走环形队列并注入 SPI 33；`virtio.c` 系提供块设备、网络、RNG、console、vsock；`vwdg.c` 看门狗；`cntp.c` 模拟每-vCPU 物理定时器。
 - **轨迹环**（`vm_sched.c:82-162` 一带）：16384 项静态环，`trail_add()` 记录事件/CPU/时间戳；shell `vmtrail` 查看。
@@ -388,6 +390,6 @@ VM0 内部链路：
 
 1. **ABI 契约**：`vcpu.h` 的 `_Static_assert` 偏移、`preempt_save_frame` 对 `tpidr_el1` 的补存、`rtos/arch/arm64/vec.S` 的 272 字节帧布局——修改 `struct vcpu`、`struct rt_task` 或 vCPU 中断路径时必须同步检查汇编偏移。
 2. **状态机默认拒绝**：`vm_life.c` 的 `allowed[][]` 与 `vm_transition()` 对非法迁移直接 panic；`stage2_window_toggle()` 对窗口状态做前置校验（只允许预期态翻转），失败返回 -1。
-3. **调度与计费**：`sched.c` 的 FRT 预算按 `CNTPCT` 周期记账并跨帧边界归因；`vm_sched.c` 的 `run_admitted()` 是唤醒谓词、预算准入、中断注入与 vGIC 装载交织最密的地方，修改时重点关注 `wait_state` 转换与 `sched_vtimer_last`/`generation` 的发布顺序。
+3. **调度与计费**：`sched.c` 的 FRT 预算按 `CNTPCT` 周期记账并跨帧边界归因；`vm_sched.c` 的 `run_admitted()` 是唤醒谓词、预算准入、中断注入与 vGIC 装载交织最密的地方，修改时重点关注 `wait_state` 转换与 `timer_owner`/`generation` 的发布顺序。
 4. **系统寄存器陷阱放行面**：`exceptions.c` 对 `op0=2,op1=0,crn<=2` 与 `op0=3,op1=3,crn=9/14` 统一 RAZ/WI，覆盖调试与 PMU 寄存器；新增陷阱或扩展放行范围时需逐一核对读写方向。
 5. **保持文档同步**：`hypervisor/AGENTS.md`、`rtos/AGENTS.md`、`tools/verify/AGENTS.md` 与 `LICENSING.md` 中的许可分层是本仓库的机器可读约束说明，修改能力边界或门禁编号时请同批更新。

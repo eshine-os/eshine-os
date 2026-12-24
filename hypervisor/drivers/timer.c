@@ -11,13 +11,24 @@ static u64 ticks;
 static u64 freq;
 static u64 tick_cycles;
 
-static void timer_arm_next(void)
-{
-    u64 now;
+static u64 next_tick[PLAT_HOST_CPUS];
 
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
-    __asm__ volatile("msr cnthp_cval_el2, %0" :: "r"(now + tick_cycles));
-    __asm__ volatile("msr cnthp_ctl_el2, %0" :: "r"(1UL));
+static void timer_arm(u64 cycles)
+{
+    __asm__ volatile("msr cnthp_cval_el2, %0\n\tisb" :: "r"(cycles) : "memory");
+}
+
+/* Local comparator only. A stale request just causes a fresh scheduler
+ * check, never a direct injection into a possibly recycled VM slot. */
+void timer_request_deadline(u64 cycles)
+{
+    u64 flags, armed;
+
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(flags) :: "memory");
+    __asm__ volatile("mrs %0, cnthp_cval_el2" : "=r"(armed));
+    if (cycles < armed)
+        timer_arm(cycles);
+    __asm__ volatile("msr daif, %0" :: "r"(flags) : "memory");
 }
 
 void timer_init(void)
@@ -29,15 +40,27 @@ void timer_init(void)
             tick_cycles = 1UL;
         __asm__ volatile("dsb ishst" ::: "memory");
     }
-    timer_arm_next();
+    u64 now = timer_now_cycles();
+
+    /* Align ticks to the same counter origin as FRT frame replenishment. */
+    next_tick[cpu_id()] = now - now % tick_cycles + tick_cycles;
+    timer_arm(next_tick[cpu_id()]);
+    __asm__ volatile("msr cnthp_ctl_el2, %0\n\tisb" :: "r"(1UL));
 }
 
-void timer_handler(void)
+u32 timer_handler(void)
 {
-    /* Only CPU 0 advances the shared host tick counter. */
-    if (cpu_id() == 0U)
-        ticks++;
-    timer_arm_next();
+    u32 cpu = cpu_id();
+    u64 now = timer_now_cycles();
+    u32 tick = now >= next_tick[cpu];
+
+    if (tick) {
+        next_tick[cpu] = now - now % tick_cycles + tick_cycles;
+        if (cpu == 0U)
+            ticks++;
+    }
+    timer_arm(next_tick[cpu]);
+    return tick;
 }
 
 u64 timer_ticks(void)
