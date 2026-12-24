@@ -105,11 +105,18 @@ def gate_host_boot(ctx):
     s.expect("line too long, discarded", 30.0, start=p)
     s.expect("hypervisor> ", 30.0, start=p)
 
-    p = ctx.mark()
-    s.send("logdump\n\x03")
-    s.expect("logdump: --- ring start ---", 30.0, start=p)
-    s.expect("^C", 30.0, start=p)
-    s.expect("hypervisor> ", 30.0, start=p)
+    # A boot-only ring can finish before the UART delivers Ctrl-C.
+    # Seed several KiB and interrupt only once the dump is in progress.
+    for _ in range(16):
+        p = _line(s, "logdemo")
+        s.expect("suppressed=7\r\nhypervisor> ", 30.0, start=p, drain=False)
+
+    p = _line(s, "logdump")
+    s.expect("logdump: --- ring start ---", 30.0, start=p, drain=False)
+    s.expect("logdemo err line 1", 30.0, start=p, drain=False)
+    interrupt = ctx.mark()
+    s.send("\x03")
+    s.expect("^C\r\nhypervisor> ", 30.0, start=interrupt)
     assert b"logdump: --- ring end ---" not in s.buf[p:], s.buf[p:]
     p = ctx.mark()
     s.send("echo int-alive\n")
