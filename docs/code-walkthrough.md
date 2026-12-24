@@ -293,6 +293,8 @@ void main(void)
 - **guest IRQ**（`exceptions.c:95` `el2_irq_guest`）：定向唤醒 SGI 使目标核返回调度器处理待注入中断。PPI 26 在时间片用尽、预算耗尽或有等待者到期时触发 `VCPU_PREEMPT`；PPI 27 把定时器中断注入当前或目标 vCPU 的 list register；IRQ 后若 VM 状态非 `RUNNING` 也抢占退出。
 - **vGIC**（`drivers/vgic.c`）：软件模拟 GICD/GICR 寄存器、每 vCPU list registers 与软件 pending 队列（SGI/SPI），通过 `ICH_*_EL2` 注入。SPI 号表见 `drivers/include/gicv3.h`：33 UART、35 virtio、36 vnet、37 ext、38 rng、39 vcon、40 vsock。
 - **模拟设备**：`vuart.c` 把 guest PL011 写转成宿主控制台输出（非 console owner 时加 `[vm0] ` 前缀；`vmconsole` 接管后为裸字节），RX 走环形队列并注入 SPI 33；`virtio.c` 系提供块设备、网络、RNG、console、vsock；`vwdg.c` 看门狗；`cntp.c` 模拟每-vCPU 物理定时器。
+- **VM2 外设回收**（`virtio_host.c`）：QEMU legacy virtio-mmio 磁盘和外网卡归 EL2，VM2 通过模拟前端收 SPI 35/37。EL2 轮询物理队列，DMA 只使用 EL2 静态队列和缓冲区。最后一个 vCPU 退出且槽位仍被保留时，断开私网、清外网前端并复位两个后端，读回设备状态和中断状态均为零后才允许复用队列。暂停保留设备。复位未确认时保留缓冲区并拒绝重新挂载，磁盘传输超时后本次宿主运行期间禁止重启 VM2，避免切到 RAM 盘。
+- **直通边界**：当前 VM 创建拒绝物理 MMIO 和分配给本 VM 的 DMA stream。真机需按具体设备实现 IRQ 屏蔽与清除、停 DMA、SMMU 映射撤销和复位确认，才能放开对应配置。
 - **轨迹环**（`vm_sched.c:82-162` 一带）：16384 项静态环，`trail_add()` 记录事件/CPU/时间戳；shell `vmtrail` 查看。
 
 ---

@@ -438,6 +438,9 @@ bool vm_dma_plan_valid(const struct eshine_vm *vm)
         for (u32 j = 0; j < i; j++)
             if (dma_streams[j].assigned && dma_streams[j].sid == s->sid)
                 return false;
+        /* A valid plan alone provides no hardware isolation. */
+        if (s->owner == vm->vmid)
+            return false;
     }
     return true;
 }

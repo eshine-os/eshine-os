@@ -96,7 +96,7 @@ struct virtio_net {
 void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_net_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 void virtio_net_set_link(bool enabled);
-void virtio_net_attach(struct eshine_vm *vm);
+bool virtio_net_attach(struct eshine_vm *vm);
 void virtio_net_reset(struct eshine_vm *vm);
 bool virtio_net_irq_ready(const struct eshine_vm *vm);
 

@@ -128,6 +128,13 @@ static int create_reserved(u32 id)
         if (vm_xvm_acl_flags[id])
             vm->n_mem = 2;
     }
+    /* No platform has a physical IRQ and DMA revocation backend yet. */
+    for (u32 i = 0; i < vm_descs[id].n_mmio; i++) {
+        if (vm_descs[id].mmio[i].attr != S2_ATTR_EMULATED) {
+            console_puts("denied: device passthrough unavailable\n");
+            return -1;
+        }
+    }
     vm->n_dev = vm_descs[id].n_mmio;
     memcpy(vm->devices, vm_descs[id].mmio,
            vm->n_dev * sizeof(vm->devices[0]));
@@ -237,8 +244,10 @@ static int start_reserved(u32 id)
             return -1;
         }
     }
-    if (!resumed && id != 1)
-        virtio_net_attach(vm);
+    if (!resumed && id != 1 && !virtio_net_attach(vm)) {
+        console_puts("vm2: denied: host I/O unavailable\n");
+        return -1;
+    }
     if (!resumed) {
         /*
          * Flush Stage-2 entries at creation; per-vCPU EL1 sysregs are

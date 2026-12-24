@@ -269,16 +269,18 @@ static u32 vnet_queue_max(void)
     return vnet_link_enabled ? VIRTIO_NET_QUEUE_MAX : VIRTIO_QUEUE_MAX;
 }
 
-void virtio_net_attach(struct eshine_vm *vm)
+bool virtio_net_attach(struct eshine_vm *vm)
 {
     if (vm->vmid == 2) {
-        host_io_start();
+        if (!host_io_start())
+            return false;
         memset(&ext, 0, sizeof(ext));
         ext.attached = host_has_net();
     }
     u64 daif = vnet_lock();
     vm->vnet.attached = true;
     vnet_unlock(daif);
+    return true;
 }
 
 void virtio_net_reset(struct eshine_vm *vm)
@@ -287,6 +289,10 @@ void virtio_net_reset(struct eshine_vm *vm)
 
     memset(&vm->vnet, 0, sizeof(vm->vnet));
     vnet_unlock(daif);
+    if (vm->vmid == 2) {
+        memset(&ext, 0, sizeof(ext));
+        host_io_stop();
+    }
 }
 
 /* Only the device owner's private RAM is a valid DMA target. */
