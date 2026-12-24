@@ -4,6 +4,7 @@
 # Exercise the committed source distribution without local toolchains or caches.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+bash tests/build/bootstrap-stamps.sh
 work=${ESHINE_WORK:-$PWD/.work}
 mkdir -p "$work/tmp"
 tmp=$(mktemp -d "$(realpath "$work/tmp")/build-test-XXXXXXXX")

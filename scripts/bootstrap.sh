@@ -8,7 +8,7 @@
 #             ESHINE_WORK (migration-only; no network, no baked-in paths)
 #   --fetch   download pinned sources and build everything (network)
 #   --all     adopt when legacy inputs are given, otherwise fetch
-#   --check   verify the work root only (default)
+#   --check   verify outputs and recipe stamps without rebuilding (default)
 #   --with-yocto  also adopt/fetch poky and the yocto build tree
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,10 +27,10 @@ usage() {
 usage: scripts/bootstrap.sh [mode] [options]
 
 modes:
-  --adopt   copy existing artifacts into ESHINE_WORK (no network)
+  --adopt   copy legacy artifacts and baseline unstamped outputs (offline)
   --fetch   download pinned sources and build everything (network)
   --all     adopt if legacy inputs are given, otherwise fetch
-  --check   verify the work root only (default)
+  --check   verify outputs and recipe stamps without rebuilding (default)
 
 options:
   --from DIR     legacy root containing eshine-linux/ (and optionally
@@ -94,7 +94,9 @@ download() {  # download <key> <dst>
     fetch_artifact "$1" "$2"
 }
 
+adopting=0
 adopt() {
+    adopting=1
     echo "== adopt: legacy artifacts -> $ESHINE_WORK =="
     if [ -z "$LEGACY$LEGACY_MUSL$LEGACY_CJSON$LEGACY_ZLIB" ]; then
         echo "adopt: no legacy inputs; pass --from/--musl/--cjson/--zlib" >&2
@@ -129,6 +131,13 @@ adopt() {
     fi
 }
 
+manifest_files=("$REPO/tools/artifacts.json" "$REPO/3rd/manifest.yaml")
+linux_inputs=("${manifest_files[@]}" "$REPO/scripts/build/build-linux.sh")
+musl_inputs=("${manifest_files[@]}" "$REPO/tools/deps/build-musl.sh")
+cjson_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-cjson.sh")
+zlib_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-zlib.sh")
+busybox_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-busybox.sh")
+
 stamp_of() {  # stamp_of <file...>
     sha256sum "$@" | sha256sum | awk '{print $1}'
 }
@@ -136,7 +145,10 @@ stamp_of() {  # stamp_of <file...>
 stamp_fresh() {  # stamp_fresh <name> <output> <input...>
     local stamp_file="$ESHINE_WORK/stamps/$1.sha256" out="$2"
     shift 2
-    [ -e "$out" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$(stamp_of "$@")" ]
+    local expected
+    [ -f "$out" ] && [ -f "$stamp_file" ] || return 1
+    expected=$(stamp_of "$@") || return 1
+    [ "$(cat "$stamp_file")" = "$expected" ]
 }
 
 stamp_write() {  # stamp_write <name> <input...>
@@ -144,17 +156,11 @@ stamp_write() {  # stamp_write <name> <input...>
     shift
     mkdir -p "$ESHINE_WORK/stamps"
     stamp_of "$@" > "$stamp_file"
+    rm -f "${stamp_file%.sha256}.adopted"
 }
 
 fetch() {
     echo "== fetch: pinned sources -> $ESHINE_WORK =="
-    local manifest_files=("$REPO/tools/artifacts.json" "$REPO/3rd/manifest.yaml")
-    local linux_inputs=("${manifest_files[@]}" "$REPO/scripts/build/build-linux.sh")
-    local musl_inputs=("${manifest_files[@]}" "$REPO/tools/deps/build-musl.sh")
-    local cjson_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-cjson.sh")
-    local zlib_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-zlib.sh")
-    local busybox_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-busybox.sh")
-
     download linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
     check_sha linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
     download busybox "$ESHINE_DOWNLOAD_DIR/busybox-1.36.1.tar.bz2"
@@ -201,20 +207,53 @@ fetch() {
     fi
 }
 
-check() {
-    local rc=0
-    for f in "$ESHINE_LINUX_IMAGE" "$ESHINE_INITRAMFS" \
-             "$ESHINE_BUSYBOX" \
-             "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" \
-             "$ESHINE_CJSON_DIR/libcjson.a" \
-             "$ESHINE_ZLIB_DIR/libz.a"; do
-        if [ -e "$f" ]; then
-            echo "ok: $f"
-        else
-            echo "MISSING: $f" >&2; rc=1
+check_recipe() {
+    local name=$1 out=$2 base="$ESHINE_WORK/stamps/$1" expected
+    shift 2
+    if [ ! -f "$out" ]; then
+        echo "MISSING: $out" >&2
+        return 1
+    fi
+    if [ -e "$base.sha256" ]; then
+        if stamp_fresh "$name" "$out" "$@"; then
+            echo "ok: $out"
+            return 0
         fi
-    done
-    if [ -f "$ESHINE_INITRAMFS" ]; then
+    else
+        # Only explicit migration may establish a baseline. Never use it
+        # to skip an actual build in --fetch, or mask a stale build stamp.
+        expected=$(stamp_of "$@") || return 1
+        if [ -f "$base.adopted" ]; then
+            if [ "$(cat "$base.adopted")" = "$expected" ]; then
+                echo "ok (adopted): $out"
+                return 0
+            fi
+        elif [ "$adopting" = 1 ]; then
+            mkdir -p "$ESHINE_WORK/stamps" || return 1
+            echo "$expected" > "$base.adopted" || return 1
+            echo "adopted: $out"
+            return 0
+        else
+            echo "MISSING: $base.sha256" >&2
+            return 1
+        fi
+    fi
+    echo "STALE: $name recipe changed" >&2
+    return 1
+}
+
+check() {
+    local rc=0 f
+    check_recipe linux "$ESHINE_LINUX_IMAGE" "${linux_inputs[@]}" || rc=1
+    check_recipe musl "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" "${musl_inputs[@]}" || rc=1
+    check_recipe cjson "$ESHINE_CJSON_DIR/libcjson.a" "${cjson_inputs[@]}" || rc=1
+    check_recipe zlib "$ESHINE_ZLIB_DIR/libz.a" "${zlib_inputs[@]}" || rc=1
+    check_recipe busybox "$ESHINE_BUSYBOX" "${busybox_inputs[@]}" || rc=1
+    if [ ! -f "$ESHINE_INITRAMFS" ]; then
+        echo "MISSING: $ESHINE_INITRAMFS" >&2
+        rc=1
+    else
+        echo "ok: $ESHINE_INITRAMFS"
         python3 "$REPO/tools/image/check_initramfs.py" "$ESHINE_INITRAMFS" \
             --udp --fresh || rc=1
         for f in "$REPO/scripts/build/build-initramfs.sh" "$REPO/tools/image/mkinitcpio.py" \
