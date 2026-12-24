@@ -88,6 +88,7 @@ u64 vm_quanta_of(u32 id);
 u64 vm_preempts_of(u32 id);
 void vm_preempt_tick(u32 id);
 void vm_trail_dump(u32 n, int cpu_f);
+bool vm_is_linux(u32 id);
 u32 vm_vcpu_count(u32 id);
 void vm_rx_dump(void);
 void vm_trail_dump(u32 n, int cpu_f);

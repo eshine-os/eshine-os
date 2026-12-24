@@ -60,18 +60,20 @@ def check(cfg, name, blob):
     uart = ipa["UART_IPA"]
     expect(f"/pl011@{uart:x}", "reg", 0, uart, 0, 4096)
     expect(f"/pl011@{uart:x}", "interrupts", 0, irq["UART"] - 32, 4)
-    slots = [ipa["VIRTIO_BLK_IPA"]]
-    if vm == 2:
+    slots = {ipa["VIRTIO_BLK_IPA"]: "VIRTIO"}
+    if vm == 2 or (vm == 1 and cfg["profile"] == "8c1g"):
         offset, size = cfg["initrd"]
         expect("/chosen", "linux,initrd-start", 0, base + offset)
         expect("/chosen", "linux,initrd-end", 0, base + offset + size)
-        net = ipa["VIRTIO_NET_IPA"]
-        slots += [net, net + 4096, ipa["VIRTIO_RNG_IPA"], ipa["VIRTIO_CON_IPA"],
-                  ipa["VIRTIO_VSOCK_IPA"]]
+        if guest["vnet"]:
+            net = ipa["VIRTIO_NET_IPA"]
+            slots.update({net: "VNET", net + 4096: "EXT"})
+        slots.update({ipa["VIRTIO_RNG_IPA"]: "VRNG", ipa["VIRTIO_CON_IPA"]: "VCON",
+                      ipa["VIRTIO_VSOCK_IPA"]: "VSOCK"})
     devices = {int(p.split("@")[1], 16): p for p in nodes if p.startswith("/virtio_")}
-    if set(devices) != set(slots):
+    if devices.keys() != slots.keys():
         raise ValueError(f"{name} VirtIO slots {devices} expected {slots}")
-    for addr, key in zip(slots, ("VIRTIO", "VNET", "EXT", "VRNG", "VCON", "VSOCK")):
+    for addr, key in slots.items():
         expect(devices[addr], "reg", 0, addr, 0, 0x200)
         expect(devices[addr], "interrupts", 0, irq[key] - 32, 4)
 

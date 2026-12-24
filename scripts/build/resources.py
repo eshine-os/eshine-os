@@ -20,7 +20,7 @@ XVM_HIGH = (0x102000000, 2 * MIB)
 BOOT_CPU = 0
 SEC_STACK_SIZE = 4096
 FRAME_MS = 100
-INITRD = (0x4000000, 8 * MIB)  # VM2 offset, reserved size
+INITRD = (0x4000000, 8 * MIB)  # Linux offset, reserved size
 BOOT_SP_OFF = 2 * MIB
 DTB_LIMIT = 0x10000
 
@@ -47,6 +47,7 @@ class Profile(NamedTuple):
     ipa_bits: int
     # Empty selects VM-wide Legacy FRT. None reserves an exclusive CPU.
     vcpu_ms: tuple = ()
+    linux_source: int = 0  # Optional pristine Image/initrd outside guest RAM
 
 
 # Tuple index is the VM ID. Entry and DTB offsets are relative to guest RAM.
@@ -67,6 +68,11 @@ PROFILES = {
         tuple(range(4)), 4, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
     ("qemu_virt", "8c"): Profile(
         tuple(range(8)), 8, RAM_512M, EL2_DEFAULT, XVM_DEFAULT, GUESTS_DEFAULT, 32),
+    ("qemu_virt", "8c1g"): Profile(
+        tuple(range(8)), 8, (0x40000000, 1024 * MIB), EL2_DEFAULT, XVM_DEFAULT,
+        (GUESTS_DEFAULT[0], GUESTS_DEFAULT[2]._replace(pa=0x60000000, entry=0, pin=(4, 5), vnet=False),
+         GUESTS_DEFAULT[2]._replace(entry=0)), 32, ((50, None), (None, None), (None, None)),
+        linux_source=0x68000000),
     ("qemu_virt", "12c8g"): Profile(
         tuple(range(12)), 12, RAM_8G, EL2_DEFAULT, XVM_HIGH, GUESTS_HIGH_PA, 36,
         ((50, None), (40,), (90, 90))),
@@ -115,12 +121,12 @@ def validate(board, profile, spec, online, ipa):
         require(0 <= g.entry < g.dtb <= g.size - DTB_LIMIT
                 and g.entry % 4 == 0 and g.dtb % 4096 == 0,
                 f"{name} entry/DTB outside aligned RAM layout: {g}")
-        require(g.eligible == (i in (0, 1)) and g.allow == g.eligible,
+        require(g.eligible == (i == 0 or (i == 1 and not spec.linux_source)) and g.allow == g.eligible,
                 f"{name} incompatible shared memory ACL")
         require(g.vnet == (i in (0, 2)), f"{name} network slot mismatch")
         require(BOOT_SP_OFF < g.dtb and ipa["RAM_IPA"] + g.size <= ipa_limit,
                 f"{name} invalid boot SP or IPA window")
-        require(i == 2 or g.entry == 0, f"{name} raw image must start at RAM base")
+        require(i == 2 or (i == 1 and spec.linux_source) or g.entry == 0, f"{name} raw image must start at RAM base")
         regions[name] = (g.pa, g.size)
     for cpu, ids in owners.items():
         require(len(ids) == 1 or (cpu == 0 and ids == [0, 1]),
@@ -142,6 +148,10 @@ def validate(board, profile, spec, online, ipa):
     offset, length = INITRD
     require(spec.guests[2].entry < offset and length > 0 and offset + length <= spec.guests[2].dtb,
             f"VM2 initrd {INITRD} must fit between Image and DTB")
+    if spec.linux_source:
+        require(spec.guests[1].entry == spec.guests[2].entry and
+                offset + length <= spec.guests[1].dtb, "incompatible Linux slots")
+        regions["Linux source"] = (spec.linux_source, 2 * (offset + length))
     regions["XVM"] = spec.xvm
     previous, end = "RAM start", ram_base
     for name, (pa, size) in sorted(regions.items(), key=lambda item: item[1]):
@@ -179,6 +189,8 @@ def header(spec, online):
     define("PLAT_XVM_SHM_SIZE", hex(spec.xvm[1]) + "UL")
     define("PLAT_FRAME_MS", f"{FRAME_MS}UL")
     define("PLAT_DTB_LIMIT", hex(DTB_LIMIT) + "UL")
+    define("PLAT_LINUX_SOURCE", hex(spec.linux_source) + "UL")
+    define("PLAT_LINUX_BYTES", hex(sum(INITRD)) + "UL")
     define("PLAT_PER_VCPU", int(bool(spec.vcpu_ms)))
     rows = spec.vcpu_ms or tuple((g.budget_ms,) for g in spec.guests)
     values = ["{ " + ", ".join(str(ms or 0) for ms in row) + " }" for row in rows]
@@ -239,6 +251,12 @@ def main():
                   VM0_DTB=base + spec.guests[0].dtb, VM1_DTB=base + spec.guests[1].dtb)
     loads = [hex(g.pa + g.entry) for g in spec.guests] + [hex(spec.guests[2].pa + INITRD[0])]
     limits = [spec.guests[0].dtb, spec.guests[1].dtb, INITRD[0] - spec.guests[2].entry, INITRD[1]]
+    if spec.linux_source:
+        loads = loads[:1]
+        for i in (1, 2):
+            source = spec.linux_source + (i - 1) * sum(INITRD)
+            loads.extend([hex(source + spec.guests[i].entry), hex(source + INITRD[0])])
+        limits = limits[:1] + limits[2:] * 2
     report = dict(board=args.board, profile=args.profile, capacity=capacity, online=online,
                   boot_cpu=BOOT_CPU, affinity=spec.affinity,
                   gicr_frames=spec.frames, secondary_stack_size=SEC_STACK_SIZE,

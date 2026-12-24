@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/include/ "eshine-linux.dts"
+
+/ {
+	/* The internal and external network transports belong to VM2. */
+	/delete-node/ virtio_net@a001000;
+	/delete-node/ virtio_net@a002000;
+};

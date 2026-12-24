@@ -39,6 +39,7 @@ static u32 block_request(struct eshine_vm *vm, volatile struct vq_desc *table,
                          u32 n, u16 head)
 {
     u32 id = vm->vmid;
+    bool linux_guest = vm_is_linux(id);
     u64 cap = capacity(id), sector = 0;
     u8 *status = NULL;
     u32 type, written = 0;
@@ -53,7 +54,7 @@ static u32 block_request(struct eshine_vm *vm, volatile struct vq_desc *table,
     if (!(d.flags & 1) || d.next >= n)
         goto finish;
     struct vq_desc t = table[d.next];
-    if (t.len != 1 || t.flags != (id == 2 ? 2 : 0))
+    if (t.len != 1 || t.flags != (linux_guest ? 2 : 0))
         goto finish;
     status = (u8 *)vm_ipa_to_pa(vm, t.addr, 1);
     if (!status || h.flags != 1 || h.len != 16 || !d.len ||
@@ -65,7 +66,7 @@ static u32 block_request(struct eshine_vm *vm, volatile struct vq_desc *table,
         goto finish;
     memcpy(&type, hdr, sizeof(type));
     memcpy(&sector, hdr + 8, sizeof(sector));
-    if (type > 1 || d.flags != (id == 2 && !type ? 3 : 1) ||
+    if (type > 1 || d.flags != (linux_guest && !type ? 3 : 1) ||
         sector >= cap || d.len / 512 > cap - sector)
         goto finish;
     if (id == 2 && host_has_disk()) {

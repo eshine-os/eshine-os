@@ -49,6 +49,12 @@ Run `make resources` to validate the default four-core layout in `scripts/build/
 
 On native Linux, `make ESHINE_PROFILE=8c run` boots QEMU with eight physical CPUs and 512 MiB. VM0 keeps CPUs 0 and 3, VM1 shares CPU0 and VM2 keeps CPUs 1 and 2. CPUs 4–7 report `idle` and wait for interrupts. The eight-core build lives under `build/qemu_virt/8c/` and leaves the default images untouched. Use `make ESHINE_PROFILE=8c` followed by `ESHINE_PROFILE=8c python3 tools/verify/gate_suite.py --gates 52 --strict-artifacts` for the three-guest boot check. For high-PA and multi-window Stage-1/Stage-2 testing, `make ESHINE_PROFILE=12c8g` builds an isolated 12-core, 8 GiB QEMU profile under `build/qemu_virt/12c8g/` (36-bit guest IPA, VM1/VM2/XVM backed above 4 GiB, CPUs 4–11 idle). RK3588 remains four-core.
 
+For dual Linux on QEMU, use `make ESHINE_PROFILE=8c1g run` with `dtc` installed. VM0 keeps CPUs 0 and 3. VM1 owns CPUs 4–5 and VM2 owns CPUs 1–2. Each Linux guest has 128 MiB of private RAM. VM1 has no XVM or network access. VM2 retains the network and optional persistent disk.
+
+With existing images, use `make ESHINE_PROFILE=8c1g run-lite`. Both slots default to `ESHINE_LINUX_IMAGE` and `ESHINE_INITRAMFS`. Override `ESHINE_VM1_LINUX_IMAGE` and `ESHINE_VM1_INITRAMFS` to run a different ARM64 Image and initramfs in VM1, for example when VM2 uses PREEMPT_RT. Use an Image with a zero text offset, loaded at the 2 MiB-aligned RAM base. The Image must fit in 64 MiB. The initramfs slot is 8 MiB.
+
+At the host prompt, issue `vmcreate 1`, `vmrun 1`, then repeat for VM2. To restart VM1, issue `vmkill 1`, wait for the kill acknowledgement, then repeat its create and run commands. EL2 reloads that slot from a private boot reservation. Check VM2 with `vmconsole 2` and press Ctrl+] to return. Reverse the IDs to restart VM2. Use the original profiles for bare-metal VM1 fault injection.
+
 After cloning, run `cd eshine-os` and `make run-lite`.
 
 </details>

@@ -36,7 +36,7 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 BOARD_DIR := build/$(BOARD)
 ESHINE_PROFILE ?= 4c
-ifneq ($(filter 8c 12c8g,$(ESHINE_PROFILE)),)
+ifneq ($(filter 8c 8c1g 12c8g,$(ESHINE_PROFILE)),)
 ifneq ($(BOARD),qemu_virt)
 $(error $(ESHINE_PROFILE) requires BOARD=qemu_virt)
 endif
@@ -62,7 +62,15 @@ GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
 
 GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-vm1.dtb eshine-linux.dtb)
 
-all: $(TARGET) rtos.bin guest2.bin
+all: $(TARGET) rtos.bin
+ifeq ($(ESHINE_PROFILE),8c1g)
+ifeq ($(strip $(DTC)),)
+$(error 8c1g requires dtc)
+endif
+$(BOARD_DIR)/eshine-vm1.dtb: private DTS := tools/dtb/eshine-linux-vm1.dts
+else
+all: guest2.bin
+endif
 
 # Validate once per invocation. The generator preserves unchanged timestamps.
 .PHONY: resources
@@ -144,14 +152,14 @@ endif
 $(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE | resources
 	@mkdir -p $(@D)
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
-	$(if $(strip $(DTC)),$(DTC) -q -I dts -O dtb -o "$$tmp" $<,cp tools/dtb/$(@F) "$$tmp"); \
+	$(if $(strip $(DTC)),$(DTC) -q -I dts -O dtb -o "$$tmp" $(or $(DTS),$<),cp tools/dtb/$(@F) "$$tmp"); \
 	python3 scripts/build/check_dtb.py $(RESOURCE_DIR)/report.json $(@F) "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: private EL2_CFLAGS += -Wa,-I$(BOARD_DIR)
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: $(GUEST_DTBS)
 
 # Repack the RTOS image after fetching BusyBox.
-run: $(TARGET) rtos.bin guest2.bin
+run: all
 	@if ! scripts/bootstrap.sh --check >/dev/null 2>&1; then \
 	    echo "== work root incomplete; scripts/bootstrap.sh --fetch =="; \
 	    scripts/bootstrap.sh --fetch || exit 1; \
@@ -160,7 +168,7 @@ run: $(TARGET) rtos.bin guest2.bin
 	./scripts/run_qemu.sh
 
 # Fast boot without fetching/building Linux 6.6 (EL2 Hypervisor + VM0 RTOS + VM1).
-run-lite: $(TARGET) rtos.bin guest2.bin
+run-lite: all
 	./scripts/run_qemu.sh
 
 verify: $(TARGET) rtos.bin guest2.bin

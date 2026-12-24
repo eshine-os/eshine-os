@@ -8,7 +8,7 @@ profile=${ESHINE_PROFILE:-4c}
 build="$D/build/qemu_virt"
 case "$profile" in
   4c) images="$D" ;;
-  8c|12c8g) build="$build/$profile"; images="$build" ;;
+  8c|8c1g|12c8g) build="$build/$profile"; images="$build" ;;
   *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
 esac
 IMG="$ESHINE_LINUX_IMAGE"
@@ -16,32 +16,30 @@ INITRD="$ESHINE_INITRAMFS"
 QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
 {
   read -r -a MACHINE
-  read -r RTOS_PA GUEST_PA IMAGE_PA INITRD_PA
+  read -r -a LOADS
   read -r -a LIMITS
 } < "$build/resources/$profile/qemu.args"
-files=("$images/rtos.bin" "$images/guest2.bin" "$IMG" "$INITRD")
+files=("$images/rtos.bin")
+if [[ $profile == 8c1g ]]; then
+  files+=("${ESHINE_VM1_LINUX_IMAGE:-$IMG}" "${ESHINE_VM1_INITRAMFS:-$INITRD}")
+else
+  files+=("$images/guest2.bin")
+fi
+files+=("$IMG" "$INITRD")
+EXTRA=()
 for i in "${!files[@]}"; do
   file=${files[i]}
-  if (( i >= 2 )) && [[ ! -f $file ]]; then continue; fi
+  if [[ $profile != 8c1g && $i -ge 2 && ! -f $file ]]; then
+    echo "WARNING: missing $file for vm2, run scripts/bootstrap.sh --fetch" >&2
+    continue
+  fi
+  EXTRA+=(-device "loader,file=$file,addr=${LOADS[i]},force-raw=on")
   size=$(wc -c < "$file")
   (( size > 0 && size <= LIMITS[i] )) || {
     echo "$file: $size bytes outside loader limit ${LIMITS[i]}" >&2
     exit 1
   }
 done
-EXTRA=()
-if [ -f "$IMG" ]; then
-  EXTRA+=(-device "loader,file=$IMG,addr=$IMAGE_PA,force-raw=on")
-else
-  echo "WARNING: Linux Image absent: $IMG" >&2
-  echo "         vm2 will refuse to start; run scripts/bootstrap.sh --fetch" >&2
-  echo "         (or --adopt --from ...), then restart make run." >&2
-fi
-if [ -f "$INITRD" ]; then
-  EXTRA+=(-device "loader,file=$INITRD,addr=$INITRD_PA,force-raw=on")
-else
-  echo "WARNING: initramfs absent: $INITRD (vm2 userland will not boot)" >&2
-fi
 
 # Optional legacy transports. The disk must already contain the reserved range.
 IO=()
@@ -56,7 +54,5 @@ exec "$QEMU" -nic none -global virtio-mmio.force-legacy=true "${IO[@]}" \
   -M virt,virtualization=on,gic-version=3 \
   "${MACHINE[@]}" -nographic \
   -kernel "$images/eshine.elf" \
-  -device loader,file="$images/rtos.bin",addr="$RTOS_PA",force-raw=on \
-  -device loader,file="$images/guest2.bin",addr="$GUEST_PA",force-raw=on \
   "${EXTRA[@]}" \
   "$@"

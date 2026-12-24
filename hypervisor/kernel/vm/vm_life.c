@@ -123,7 +123,7 @@ static int create_reserved(u32 id)
         console_puts("denied: invalid DMA policy\n");
         return -1;
     }
-    if (id == 0 || id == 1) {
+    if (vm_descs[id].xvm_eligible) {
         vm->mem[1] = vm_xvm_window;
         if (vm_xvm_acl_flags[id])
             vm->n_mem = 2;
@@ -139,10 +139,6 @@ static int create_reserved(u32 id)
     memcpy(vm->devices, vm_descs[id].mmio,
            vm->n_dev * sizeof(vm->devices[0]));
 
-    /*
-     * VM2 uses the end of RAM, past the Linux Image and initramfs. The
-     * bare-metal slots retain their existing DTB address.
-     */
     {
         const unsigned char *blob = vm_descs[id].dtb;
         u64 dtb_size = (u64)(vm_descs[id].dtb_end - blob);
@@ -162,6 +158,27 @@ static int create_reserved(u32 id)
         }
         memcpy((void *)(vm_descs[id].ram_pa + vm_descs[id].dtb_off), blob, dtb_size);
     }
+#if PLAT_LINUX_SOURCE
+    /* Linux reclaims its initrd and modifies its Image. Restore each generation
+     * from the loader reservation, never from the other running guest. */
+    if (vm_is_linux(id)) {
+        const u64 *src = (const u64 *)(PLAT_LINUX_SOURCE + (id - 1) * PLAT_LINUX_BYTES);
+        u64 *dst = (u64 *)vm_descs[id].ram_pa;
+
+        for (u64 i = 0; i < PLAT_LINUX_BYTES / sizeof(*dst); i++)
+            dst[i] = src[i];
+
+        /* Publish the restored Image, initrd and DTB before EL1 starts MMU-off. */
+        u64 ctr, base = vm_descs[id].ram_pa;
+        __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+        u64 line = 4UL << ((ctr >> 16) & 15);
+        for (u64 off = 0; off < PLAT_LINUX_BYTES; off += line)
+            __asm__ volatile("dc cvac, %0" :: "r"(base + off) : "memory");
+        for (u64 off = 0; off < VM_DTB_BUDGET; off += line)
+            __asm__ volatile("dc cvac, %0" :: "r"(base + vm_descs[id].dtb_off + off) : "memory");
+        __asm__ volatile("dsb ish; ic ialluis; dsb ish; isb" ::: "memory");
+    }
+#endif
     vuart_init(&vm->vu);
     memset(&vm->virtio, 0, sizeof(vm->virtio));
     vgic_reset(&vm->vgic, vm_descs[id].n_vcpu);
@@ -231,13 +248,13 @@ static int start_reserved(u32 id)
         console_unlock();
         return -1;
     }
-    if (!resumed && id == 2) {
-        u32 magic = *(volatile u32 *)(vm_descs[2].ram_pa +
-                                      (vm_descs[2].entry - VM_RAM_IPA) + 0x38);
+    if (!resumed && vm_is_linux(id)) {
+        u32 magic = *(volatile u32 *)(vm_descs[id].ram_pa +
+                                      (vm_descs[id].entry - VM_RAM_IPA) + 0x38);
         if (magic != 0x644d5241u) {
             console_lock();
             vm_id_label(id);
-            console_puts("denied: Linux Image not loaded at slot 2\n");
+            console_puts("denied: Linux Image not loaded\n");
             console_puts("  bootstrap it: scripts/bootstrap.sh --fetch\n");
             console_puts("  (or --adopt --from ... ), then restart make run\n");
             console_unlock();

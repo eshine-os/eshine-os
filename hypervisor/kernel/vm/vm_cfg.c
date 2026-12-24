@@ -259,7 +259,7 @@ const struct vm_desc vm_descs[ESHINE_MAX_VMS] = {
     },
     [1] = {
         .id = 1U,
-        .name = "vm1-guest",
+        .name = PLAT_LINUX_SOURCE ? "vm1-linux" : "vm1-guest",
         .ram_ipa = VM1_RAM_IPA,
         .ram_pa = VM1_RAM_PA,
         .ram_size = VM1_RAM_SIZE,
@@ -333,6 +333,11 @@ u32 vm_host_cpu(u32 id, u32 vi)
     if (vi >= vm_vcpu_count(id))
         return PLAT_HOST_CPUS;
     return vm_descs[id].cpu_map[vi];
+}
+
+bool vm_is_linux(u32 id)
+{
+    return id == 2 || (id == 1 && PLAT_LINUX_SOURCE);
 }
 
 u32 vm_vcpu_count(u32 id)
