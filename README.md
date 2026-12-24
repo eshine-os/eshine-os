@@ -53,7 +53,7 @@ After cloning, run `cd eshine-os` and `make run-lite`.
 
 1. At `hypervisor>`, enter `vmcreate 0`, then `vmrun 0`.
 2. Wait for `init: inittab processed`. Enter `vmconsole 0`. Press Enter if the prompt is hidden.
-3. At `rtos>`, enter `run /bin/hello`. Boot also prints the greeting. Look for `run: exited code=0` after your command.
+3. On a fresh `run-lite` checkout (without `/bin/busybox`), VM0 enters `rescue>`; enter `hello` and check for `run: exited code=0`. Once BusyBox is built, VM0 boots directly into `ash>`, where you run `/bin/hello`.
 4. Press **Ctrl+]** to return to EL2. Run `vmstat` and check for `[0] VM_RUNNING`.
 
 Leave VM0 running for the [Stage-2 test](#stage-2-fault-isolation), or exit QEMU with **Ctrl+A**, then **x**.
@@ -61,19 +61,20 @@ Leave VM0 running for the [Stage-2 test](#stage-2-fault-isolation), or exit QEMU
 <details><summary>Console shortcuts and interactive shell</summary>
 
 - At `hypervisor>`, run `vmstat 0` for CPU bindings, budget and exit counters.
-- At `rtos>`, enter `bsh` for an interactive BusyBox `ash` shell. It runs `/bin/hello` directly via `execve`.
-- Both consoles support `help` and `help keys` for history, Tab completion, cursor movement and the **Ctrl+C** safe-point interrupt.
+- At `ash>`, run `rtctl` for runtime queries/control (e.g. `rtctl ps`, `rtctl rescue`) and `rttest` for built-in tests; privileged requests require explicit **Ctrl+G** confirmation (**Ctrl+C** denies).
+- `hypervisor>` and `rescue>` support `help` and `help keys` for history, Tab completion, cursor movement and the **Ctrl+C** safe-point interrupt.
 - Press **Ctrl-^**, then **0**, **1**, **2** or **h** to switch consoles.
 
 </details>
 
 ### 3. Check your setup
 
-In a host terminal at the repository root, run `scripts/container.sh make verify-fast` or `make verify-fast` on native Linux. Expect **4/4 passing**.
+Gate 06 checks VM0's default `ash>` prompt, so build BusyBox once first (`scripts/container.sh tools/deps/build-busybox.sh`, or `tools/deps/build-busybox.sh` on native Linux; `make run` / `scripts/bootstrap.sh --fetch` also builds it). Then in a host terminal at the repository root, run `scripts/container.sh make verify-fast` or `make verify-fast` on native Linux. Expect **4/4 passing**.
 
 <details><summary>Troubleshooting boot and smoke tests</summary>
 
 - If <code>run-lite</code> or <code>scripts/container.sh</code> is missing, check your branch. These examples use master. The first release, v26.10, predates both.
+- If gate 06 reports <code>unexpected rescue</code>, build <code>/bin/busybox</code> with <code>tools/deps/build-busybox.sh</code> and re-run <code>make verify-fast</code>.
 - If Ubuntu QEMU cannot find <code>efi-virtio.rom</code>, install <code>ipxe-qemu</code>.
 - If a long checkout path causes <code>AF_UNIX path too long</code>, run <code>ESHINE_RUN_DIR=.work/run make verify-fast</code> from the repository root on native Linux.
 
@@ -83,7 +84,7 @@ In a host terminal at the repository root, run `scripts/container.sh make verify
 
 Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build/build-initramfs.sh) copies VM0's `/bin/hello` into VM2.
 
-1. Repeat step 2 and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
+1. Repeat step 2 (with BusyBox built, VM0 boots directly into `ash>` for `/bin/hello`) and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
 2. Wait for `Run /init as init process`. Enter `vmconsole 2` and press Enter to reveal `~ #`.
 3. Run `/bin/hello` and compare the greeting with VM0's.
 4. Press **Ctrl+]** and run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNING`.
@@ -116,7 +117,7 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
-VM0 runs on two vCPUs. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
+VM0 runs on two vCPUs with BusyBox `ash` as its default shell, controlled `rtctl`/`rttest` admin requests gated by per-request operator confirmation, and a minimal `rescue>` fallback when BusyBox is absent. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 
 The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board boot and latency measurements remain open.
 
@@ -140,7 +141,7 @@ The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board bo
 - **Start VM0, schedule tasks and isolate processes**
   <br>[rt_main.c](rtos/kernel/rt_main.c) → [rt_sched.c](rtos/kernel/rt_sched.c) → [rt_as.c](rtos/mm/rt_as.c)
 
-[Walk through the code](docs/code-walkthrough.md) from the first EL2 instruction to `run /bin/hello`.
+[Walk through the code](docs/code-walkthrough.md) from the first EL2 instruction to running `/bin/hello` on VM0.
 
 ## Contributing and licensing
 
