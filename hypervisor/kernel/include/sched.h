@@ -14,7 +14,7 @@ struct vcpu;
  * Major Frame FRT static partition parameters (millisecond-derived so
  * scheduling periods stay invariant across platform host tick rates).
  */
-#define SCHED_MAJOR_FRAME_MS    100UL
+#define SCHED_MAJOR_FRAME_MS    PLAT_FRAME_MS
 #define SCHED_MAJOR_FRAME_TICKS ((SCHED_MAJOR_FRAME_MS * PLAT_HOST_TICK_HZ) / 1000UL)
 #define SCHED_QUANTUM_MS        20UL
 #define SCHED_QUANTUM_TICKS     ((SCHED_QUANTUM_MS * PLAT_HOST_TICK_HZ) / 1000UL)

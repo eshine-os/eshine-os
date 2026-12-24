@@ -7,9 +7,13 @@ D="$(cd "$(dirname "$0")/.." && pwd)"
 IMG="$ESHINE_LINUX_IMAGE"
 INITRD="$ESHINE_INITRAMFS"
 QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
+{
+  read -r -a MACHINE
+  read -r RTOS_PA GUEST_PA IMAGE_PA INITRD_PA
+} < "$D/build/qemu_virt/resources/4c/qemu.args"
 EXTRA=()
 if [ -f "$IMG" ]; then
-  EXTRA+=(-device "loader,file=$IMG,addr=0x58080000,force-raw=on")
+  EXTRA+=(-device "loader,file=$IMG,addr=$IMAGE_PA,force-raw=on")
 else
   echo "WARNING: Linux Image absent: $IMG" >&2
   echo "         vm2 will refuse to start; run scripts/bootstrap.sh --fetch" >&2
@@ -17,7 +21,7 @@ else
 fi
 # The guest sees this slot at IPA 0x44000000.
 if [ -f "$INITRD" ]; then
-  EXTRA+=(-device "loader,file=$INITRD,addr=0x5C000000,force-raw=on")
+  EXTRA+=(-device "loader,file=$INITRD,addr=$INITRD_PA,force-raw=on")
 else
   echo "WARNING: initramfs absent: $INITRD (vm2 userland will not boot)" >&2
 fi
@@ -33,9 +37,9 @@ if [ "${ESHINE_VM2_EXTNET:-0}" = 1 ]; then
 fi
 exec "$QEMU" -nic none -global virtio-mmio.force-legacy=true "${IO[@]}" \
   -M virt,virtualization=on,gic-version=3 \
-  -cpu cortex-a57 -m 512 -smp 4 -nographic \
+  "${MACHINE[@]}" -nographic \
   -kernel "$D/eshine.elf" \
-  -device loader,file="$D/rtos.bin",addr=0x50000000,force-raw=on \
-  -device loader,file="$D/guest2.bin",addr=0x51000000,force-raw=on \
+  -device loader,file="$D/rtos.bin",addr="$RTOS_PA",force-raw=on \
+  -device loader,file="$D/guest2.bin",addr="$GUEST_PA",force-raw=on \
   "${EXTRA[@]}" \
   "$@"

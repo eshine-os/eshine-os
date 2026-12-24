@@ -9,7 +9,7 @@
 
 /* The host uses four CPUs starting at affinity zero. */
 #define PLAT_CPU_AFF_SHIFT       0
-#define PLAT_GICR_FRAMES         4U
+#define PLAT_GICR_FRAMES         PLAT_HOST_CPUS
 
 #define PLAT_EL2_DEV_WINDOWS PLAT_GICD_BASE, PLAT_UART_BASE, PLAT_VIRTIO_MMIO_BASE
 

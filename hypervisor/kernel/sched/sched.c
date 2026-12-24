@@ -12,13 +12,7 @@ _Static_assert(SCHED_MAJOR_FRAME_TICKS >= 2UL,
 _Static_assert(SCHED_QUANTUM_TICKS >= 1UL,
                "Quantum must span at least 1 host tick");
 
-/*
- * Static FRT budget shares (% of Major Frame per VM):
- *   VM0 (RTOS):  50%  \ shared on pCPU0 -> 90% total, 10% host EL2 headroom
- *   VM1 (guest): 40%  /
- *   VM2 (Linux): 90%    dedicated on pCPU1 + pCPU2
- */
-static const u32 vm_budget_pct[ESHINE_MAX_VMS] = { 50U, 40U, 90U };
+static const u32 vm_budget_pct[ESHINE_MAX_VMS] = PLAT_VM_BUDGET_PCT;
 
 static struct vm_frt vm_frt[ESHINE_MAX_VMS];
 static u64 cpu_acct_start[4];

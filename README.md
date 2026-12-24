@@ -45,6 +45,8 @@ For Podman, export `ESHINE_CONTAINER_ENGINE=podman` before running the container
 
 For native Linux, install Git, Make, Python 3, AArch64 GCC and binutils, `dtc` and `qemu-system-aarch64`. See the [Ubuntu packages](docker/Dockerfile.build). CI uses QEMU 10.2.1.
 
+Run `make resources` to validate the four-core layout in `scripts/build/resources.py` without compiling. Normal builds do this automatically. The generated platform and domain headers and `report.json` live under `build/<board>/resources/4c/`. For QEMU, both launch paths read machine options and loader addresses from `qemu.args` in that directory. Rebuild the images after changing the layout.
+
 After cloning, run `cd eshine-os` and `make run-lite`.
 
 </details>

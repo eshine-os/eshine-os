@@ -13,7 +13,7 @@
 #define VM_RAM_IPA    PLAT_GUEST_RAM_IPA
 #define VM_UART_IPA   PLAT_GUEST_UART_IPA
 #define VM_UART_SIZE  0x1000UL
-#define VM_DTB_BUDGET 0x10000UL
+#define VM_DTB_BUDGET PLAT_DTB_LIMIT
 
 /* Host-only drain reasons, distinct from vCPU return values. */
 #define HOST_KILL  6UL

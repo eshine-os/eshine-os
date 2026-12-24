@@ -18,27 +18,27 @@ from .session import FloodError
 def qemu_args(env: Env, sock: str, *,
               with_linux: bool = True,
               gdb_port: int | None = None) -> list[str]:
+    path = os.path.join(env.repo, "build", "qemu_virt", "resources", "4c", "qemu.args")
+    with open(path, encoding="ascii") as config:
+        machine = config.readline().split()
+        rtos_pa, guest_pa, image_pa, initrd_pa = config.readline().split()
     args = [
         env.qemu,
         "-M", "virt,virtualization=on,gic-version=3",
-        "-cpu", "cortex-a57", "-m", "512", "-smp", "4",
+        *machine,
         "-nic", "none",  # Avoid the default PCI NIC and its option ROM.
         "-display", "none", "-monitor", "none",
         "-kernel", env.elf,
-        "-device", "loader,file=%s,addr=0x50000000,force-raw=on"
-        % env.rtos_bin,
-        "-device", "loader,file=%s,addr=0x51000000,force-raw=on"
-        % env.guest2,
+        "-device", f"loader,file={env.rtos_bin},addr={rtos_pa},force-raw=on",
+        "-device", f"loader,file={env.guest2},addr={guest_pa},force-raw=on",
     ]
     if with_linux:
         if os.path.exists(env.linux_img):
             args += ["-device",
-                     "loader,file=%s,addr=0x58080000,force-raw=on"
-                     % env.linux_img]
+                     f"loader,file={env.linux_img},addr={image_pa},force-raw=on"]
         if os.path.exists(env.initramfs):
             args += ["-device",
-                     "loader,file=%s,addr=0x5C000000,force-raw=on"
-                     % env.initramfs]
+                     f"loader,file={env.initramfs},addr={initrd_pa},force-raw=on"]
     args += ["-chardev", "socket,id=ser0,path=%s,server=on,wait=on" % sock,
              "-serial", "chardev:ser0"]
     if gdb_port is not None:

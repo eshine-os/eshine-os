@@ -3,6 +3,7 @@
 # Build artifacts
 *.o
 *.elf
+/build/*/resources/
 /build/*/vm0-profile.h
 /build/*/eshine-vm.dtb
 /build/*/eshine-linux.dtb

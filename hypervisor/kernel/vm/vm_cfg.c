@@ -32,47 +32,8 @@
 #define VM_IN_WINDOW(a, s, lo, hi) \
     ((a) >= (lo) && (s) != 0UL && (a) <= (hi) && (s) <= (hi) - (a))
 
-/* Single source of truth for the static 3-domain table. */
-#define VM0_RAM_IPA             PLAT_GUEST_RAM_IPA
-#define VM0_RAM_PA              PLAT_VM0_RAM_PA
-#define VM0_RAM_SIZE            PLAT_VM0_RAM_SIZE
-#define VM0_ENTRY               PLAT_GUEST_RAM_IPA
-#define VM0_NVCPU               2U
-#define VM0_CPU0                0U
-#define VM0_CPU1                3U
-#define VM0_CPU_MASK            ((1U << VM0_CPU0) | (1U << VM0_CPU1))
-#define VM0_DTB_OFF             0xF00000UL
-#define VM0_XVM_ELIGIBLE        1U
-#define VM0_XVM_DEFAULT_ALLOW   1U
-#define VM0_HAS_VNET            1U
+#include "domains.h"
 
-#define VM1_RAM_IPA             PLAT_GUEST_RAM_IPA
-#define VM1_RAM_PA              PLAT_VM1_RAM_PA
-#define VM1_RAM_SIZE            PLAT_VM1_RAM_SIZE
-#define VM1_ENTRY               PLAT_GUEST_RAM_IPA
-#define VM1_NVCPU               1U
-#define VM1_CPU0                0U
-#define VM1_CPU1                0U
-#define VM1_CPU_MASK            (1U << VM1_CPU0)
-#define VM1_DTB_OFF             0xF00000UL
-#define VM1_XVM_ELIGIBLE        1U
-#define VM1_XVM_DEFAULT_ALLOW   1U
-#define VM1_HAS_VNET            0U
-
-#define VM2_RAM_IPA             PLAT_GUEST_RAM_IPA
-#define VM2_RAM_PA              PLAT_VM2_RAM_PA
-#define VM2_RAM_SIZE            PLAT_VM2_RAM_SIZE
-#define VM2_ENTRY               (PLAT_GUEST_RAM_IPA + 0x80000UL)
-#define VM2_NVCPU               2U
-#define VM2_CPU0                1U
-#define VM2_CPU1                2U
-#define VM2_CPU_MASK            ((1U << VM2_CPU0) | (1U << VM2_CPU1))
-#define VM2_DTB_OFF             0x7F00000UL
-#define VM2_XVM_ELIGIBLE        VM_XVM_ACL_DEFAULT_DENY
-#define VM2_XVM_DEFAULT_ALLOW   VM_XVM_ACL_DEFAULT_DENY
-#define VM2_HAS_VNET            1U
-
-/* Static validation of per-domain alignment, IPA/PA bounds, core masks, and ACLs. */
 #define VM_STATIC_CHECK_DOMAIN(id, ram_ipa, ram_pa, ram_sz, entry, nv, mask, \
                                c0, c1, dtb_off, xvm_elig, xvm_def) \
     _Static_assert(VM_ALIGNED((ram_ipa), VM_PAGE_SIZE) && \
