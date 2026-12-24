@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 /* Keep frame offsets in sync with the assertions in vcpu.h. */
+#include "arch/arm64/include/percpu.h"
 .section .text
 
 /* Capture the interrupted guest before either C handler can clobber it. */
@@ -10,7 +11,7 @@
     mrs     x1, tpidr_el2
     adrp    x0, cur_vcpus
     add     x0, x0, :lo12:cur_vcpus
-    ldr     x0, [x0, x1, lsl #3]
+    ldr     x0, [x0, x1, lsl #EL2_VCPU_PTR_SHIFT]
     .if \serror
     /* With no current guest, retain the fatal EL2 diagnostic path. */
     cbz     x0, .Lserror_no_guest
@@ -47,8 +48,8 @@
     mrs     x1, tpidr_el2
     adrp    x9, excp_stacks
     add     x9, x9, :lo12:excp_stacks
-    add     x9, x9, x1, lsl #12
-    add     x9, x9, #0x1000
+    add     x9, x9, x1, lsl #EL2_EXCP_STACK_SHIFT
+    add     x9, x9, #EL2_EXCP_STACK_SIZE
     mov     sp, x9
 .endm
 

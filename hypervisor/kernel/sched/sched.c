@@ -15,16 +15,15 @@ _Static_assert(SCHED_QUANTUM_TICKS >= 1UL,
 static const u32 vm_budget_pct[ESHINE_MAX_VMS] = PLAT_VM_BUDGET_PCT;
 
 static struct vm_frt vm_frt[ESHINE_MAX_VMS];
-static u64 cpu_acct_start[4];
-static u32 cpu_acct_vmid[4];
-static bool cpu_acct_active[4];
+static u64 cpu_acct_start[PLAT_HOST_CPUS];
+static u32 cpu_acct_vmid[PLAT_HOST_CPUS];
+static bool cpu_acct_active[PLAT_HOST_CPUS];
 
 unsigned long sched_preempts;
 struct vcpu *sched_console_owner;
-volatile unsigned long sched_vtimer_recall[4];
-unsigned long sched_vtimer_last[4];
+volatile unsigned long sched_vtimer_recall[PLAT_HOST_CPUS];
 
-volatile unsigned long sched_cpu_up[4];
+volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 
 static u64 frt_lock(u32 id)
 {
@@ -60,7 +59,7 @@ void sched_frt_init(void)
         f->frame_id = cur_frame;
         f->throttled_frame = false;
     }
-    for (id = 0; id < 4U; id++) {
+    for (id = 0; id < PLAT_HOST_CPUS; id++) {
         cpu_acct_start[id] = 0UL;
         cpu_acct_vmid[id] = 0U;
         cpu_acct_active[id] = false;
@@ -133,7 +132,7 @@ void sched_frt_enter(u32 id)
 {
     u32 cpu = cpu_id();
 
-    if (cpu >= 4U || id >= ESHINE_MAX_VMS)
+    if (cpu >= PLAT_HOST_CPUS || id >= ESHINE_MAX_VMS)
         return;
     cpu_acct_vmid[cpu] = id;
     cpu_acct_start[cpu] = timer_now_cycles();
@@ -169,7 +168,7 @@ bool sched_frt_charge(struct vcpu *v, bool is_tick)
     u32 cpu = cpu_id();
     u32 id;
 
-    if (!v || cpu >= 4U || !cpu_acct_active[cpu])
+    if (!v || cpu >= PLAT_HOST_CPUS || !cpu_acct_active[cpu])
         return false;
     id = cpu_acct_vmid[cpu];
     if (id >= ESHINE_MAX_VMS)
@@ -181,7 +180,7 @@ void sched_frt_leave(u32 id)
 {
     u32 cpu = cpu_id();
 
-    if (cpu >= 4U || id >= ESHINE_MAX_VMS)
+    if (cpu >= PLAT_HOST_CPUS || id >= ESHINE_MAX_VMS)
         return;
     (void)frt_account_cpu(cpu, id, false, true);
 }

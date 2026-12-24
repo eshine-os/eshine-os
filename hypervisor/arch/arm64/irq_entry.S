@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#include "arch/arm64/include/percpu.h"
 .section .text
 .global el2_trap
 el2_trap:
@@ -63,8 +64,8 @@ el2_trap_guest:
     mrs     x1, tpidr_el2
     adrp    x0, excp_stacks
     add     x0, x0, :lo12:excp_stacks
-    add     x0, x0, x1, lsl #12
-    add     x0, x0, #0x1000
+    add     x0, x0, x1, lsl #EL2_EXCP_STACK_SHIFT
+    add     x0, x0, #EL2_EXCP_STACK_SIZE
     mov     sp, x0
     bl      vcpu_exit
 9:
@@ -91,7 +92,7 @@ preempt_save_frame:
     mrs     x1, tpidr_el2
     adrp    x29, cur_vcpus
     add     x29, x29, :lo12:cur_vcpus
-    ldr     x29, [x29, x1, lsl #3]
+    ldr     x29, [x29, x1, lsl #EL2_VCPU_PTR_SHIFT]
     ldp     x0, x1,  [sp]
     stp     x0, x1,  [x29, #232]
     ldp     x0, x1,  [sp, #16]

@@ -10,6 +10,9 @@
 #include "kernel/include/vm.h"
 
 #define VM_HOST_CPUS  PLAT_HOST_CPUS
+
+/* Returns ESHINE_MAX_VMS if no timer owner is bound. */
+u32 vm_vtimer_slot(u32 cpu);
 #define VM_RAM_IPA    PLAT_GUEST_RAM_IPA
 #define VM_UART_IPA   PLAT_GUEST_UART_IPA
 #define VM_UART_SIZE  0x1000UL

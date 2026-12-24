@@ -3,6 +3,8 @@
 #ifndef ESHINE_VCPU_H
 #define ESHINE_VCPU_H
 
+#include "arch/arm64/include/percpu.h"
+#include "platform/platform.h"
 #include "drivers/include/vgic.h"
 #include "kernel/include/types.h"
 
@@ -95,8 +97,8 @@ void vcpu_enter_guest(struct vcpu *v);
 void trap_resume(struct vcpu *v) __attribute__((noreturn));
 void vcpu_return_host(struct vcpu *v) __attribute__((noreturn));
 
-extern struct vcpu *cur_vcpus[4];
-extern u64 excp_stacks[4][512];
+extern struct vcpu *cur_vcpus[PLAT_HOST_CPUS];
+extern u64 excp_stacks[PLAT_HOST_CPUS][EL2_EXCP_STACK_SIZE / sizeof(u64)];
 
 static inline u32 cpu_id(void)
 {

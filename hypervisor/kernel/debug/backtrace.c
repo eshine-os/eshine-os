@@ -8,7 +8,6 @@
 
 #define EL2_BT_MAX_DEPTH   16U
 #define EL2_SEC_STACK_SIZE 0x1000UL
-#define EL2_MAX_CPUS       4U
 
 extern char __text_start[];
 extern char __text_end[];
@@ -18,7 +17,7 @@ extern char secondary_stack_bottom[];
 extern char secondary_stack_top[];
 
 /* Per-CPU guard prevents recursive backtrace faults during fatal exceptions. */
-static volatile u32 bt_active[EL2_MAX_CPUS];
+static volatile u32 bt_active[PLAT_HOST_CPUS];
 
 static bool bt_fp_valid(u64 fp, u64 lo, u64 hi)
 {
@@ -34,7 +33,7 @@ static bool bt_resolve_stack(u32 cpu, u64 fp, u64 *lo_out, u64 *hi_out)
     u64 main_lo, main_hi;
     u64 excp_lo, excp_hi;
 
-    if (cpu >= EL2_MAX_CPUS)
+    if (cpu >= PLAT_HOST_CPUS)
         return false;
 
     if (cpu == 0U) {
@@ -54,7 +53,7 @@ static bool bt_resolve_stack(u32 cpu, u64 fp, u64 *lo_out, u64 *hi_out)
     }
 
     excp_lo = (u64)&excp_stacks[cpu][0];
-    excp_hi = (u64)&excp_stacks[cpu][512];
+    excp_hi = excp_lo + sizeof(excp_stacks[cpu]);
     if (bt_fp_valid(fp, excp_lo, excp_hi)) {
         *lo_out = excp_lo;
         *hi_out = excp_hi;
@@ -78,7 +77,7 @@ void el2_backtrace_dump(u64 fp, u64 elr)
     u64 text_hi = (u64)__text_end;
     u32 depth;
 
-    if (cpu >= EL2_MAX_CPUS) {
+    if (cpu >= PLAT_HOST_CPUS) {
         early_uart_puts("  [bt] invalid cpu id\n");
         return;
     }

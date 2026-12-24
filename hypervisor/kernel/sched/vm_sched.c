@@ -15,7 +15,13 @@
 #include "platform/platform.h"
 #include "kernel/include/vm_internal.h"
 
-static u64 timer_generation[4];
+/* A zero tag is VM0 vCPU0. Reserve all ones for an unbound timer. */
+#define VTIMER_VI_BITS 4U
+#define VTIMER_VI_MASK ((1U << VTIMER_VI_BITS) - 1U)
+_Static_assert(ESHINE_MAX_VCPUS <= VTIMER_VI_MASK + 1U, "timer vCPU tag");
+_Static_assert(ESHINE_MAX_VMS <= (~0U >> VTIMER_VI_BITS), "timer VM tag");
+static u32 timer_owner[VM_HOST_CPUS] = { [0 ... VM_HOST_CPUS - 1] = ~0U };
+static u64 timer_generation[VM_HOST_CPUS];
 /* Bound repeated wakes when a guest fails to rearm its timer. */
 u16 vm_wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
 u64 vm_wake_retries_cval[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];
@@ -50,21 +56,33 @@ static bool vm_on_cpu(u32 id, u32 cpu)
     return false;
 }
 
+u32 vm_vtimer_slot(u32 cpu)
+{
+    if (cpu >= VM_HOST_CPUS)
+        return ESHINE_MAX_VMS;
+    u32 id = timer_owner[cpu] >> VTIMER_VI_BITS;
+
+    return id < ESHINE_MAX_VMS ? id : ESHINE_MAX_VMS;
+}
+
+/* Caller holds the slot lock. Recall also accepts a sleeping vCPU. */
+static struct vcpu *timer_owner_locked(u32 cpu, u32 id)
+{
+    u32 vi = timer_owner[cpu] & VTIMER_VI_MASK;
+
+    if (vm_table[id].state != VM_RUNNING ||
+        timer_generation[cpu] != vm_life[id].generation ||
+        vi >= vm_vcpu_count(id) || vm_host_cpu(id, vi) != cpu)
+        return NULL;
+    return &vm_table[id].vcpus[vi];
+}
+
 struct vcpu *vm_vtimer_runnable_owner(u32 cpu)
 {
-    u64 own = sched_vtimer_last[cpu];
-    struct eshine_vm *vm;
-    struct vcpu *v;
+    u32 id = vm_vtimer_slot(cpu);
+    struct vcpu *v = id < ESHINE_MAX_VMS ? timer_owner_locked(cpu, id) : NULL;
 
-    /* Zero identifies VM0 vCPU0. Check the VM state to validate the owner. */
-    if (cpu >= 4UL || (own >> 4) >= ESHINE_MAX_VMS)
-        return NULL;
-    vm = &vm_table[own >> 4];
-    v = &vm->vcpus[own & 0xFUL];
-    if (vm->state != VM_RUNNING || v->wait_state != 0UL ||
-        timer_generation[cpu] != vm_life[own >> 4].generation)
-        return NULL;
-    return v;
+    return v && v->wait_state == 0UL ? v : NULL;
 }
 
 #define TRAIL_N 16384
@@ -354,8 +372,8 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
      * Publish the timer owner only after loading this incarnation's hardware
      * timer, with IRQs still masked.
      */
-    sched_vtimer_last[cpu_id()] = (id << 4) | vi;
     timer_generation[cpu_id()] = vm_life[id].generation;
+    timer_owner[cpu_id()] = (id << VTIMER_VI_BITS) | vi;
     sched_frt_enter(id);
     reason = vcpu_run(v, vm->space.vttbr);
     vm_quanta[id]++;
@@ -496,17 +514,14 @@ bool sched_pump(void)
     }
 
     if (sched_vtimer_recall[cpu_id()]) {
-        u32 last = (u32)sched_vtimer_last[cpu_id()];
-        u32 lid = last >> 4, lvi = last & 0xF;
+        u32 lid = vm_vtimer_slot(cpu_id());
         bool stale = true;
 
         sched_vtimer_recall[cpu_id()] = 0UL;
         if (lid < ESHINE_MAX_VMS) {
             u64 flags = vm_slot_lock(lid);
 
-            stale = vm_table[lid].state != VM_RUNNING ||
-                    timer_generation[cpu_id()] != vm_life[lid].generation ||
-                    vm_host_cpu(lid, lvi) != cpu_id();
+            stale = !timer_owner_locked(cpu_id(), lid);
             vm_slot_unlock(lid, flags);
         }
         if (stale)

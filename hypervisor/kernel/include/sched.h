@@ -47,12 +47,11 @@ bool sched_pump(void);
 extern unsigned long sched_preempts;
 extern struct vcpu *sched_console_owner;
 
-extern volatile unsigned long sched_vtimer_recall[4];
-extern unsigned long sched_vtimer_last[4];
+extern volatile unsigned long sched_vtimer_recall[PLAT_HOST_CPUS];
 
 /* SEV can arrive before WFE. Recheck the condition after each wake. */
 void sched_poke_cpu(u32 cpu);
-extern volatile unsigned long sched_cpu_up[4];
+extern volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 
 void pump_cpu(u32 cpu) __attribute__((noreturn));
 

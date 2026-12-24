@@ -75,7 +75,11 @@ static void host_vtimer_irq(void)
          * A vCPU may still be entering WFI. Clearing CNTV_CTL here would
          * make its timer wait look like an RX wait.
          */
-        u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+        u32 slot = vm_vtimer_slot(cpu_id());
+        if (slot >= ESHINE_MAX_VMS) {
+            gicv3_eoi_drop(GIC_PPI_VTIMER);
+            return;
+        }
         u64 flags = vm_slot_lock(slot);
         struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
         struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
@@ -92,7 +96,11 @@ static void host_vtimer_irq(void)
 
 static void guest_vtimer_irq(void)
 {
-    u32 slot = sched_vtimer_last[cpu_id()] >> 4;
+    u32 slot = vm_vtimer_slot(cpu_id());
+    if (slot >= ESHINE_MAX_VMS) {
+        gicv3_eoi_drop(GIC_PPI_VTIMER);
+        return;
+    }
     u64 flags = vm_slot_lock(slot);
     struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
 

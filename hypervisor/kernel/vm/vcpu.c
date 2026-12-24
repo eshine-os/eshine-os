@@ -4,11 +4,14 @@
 #include "drivers/include/gicv3.h"
 #include "kernel/include/vcpu.h"
 
-struct vcpu *cur_vcpus[4];
+struct vcpu *cur_vcpus[PLAT_HOST_CPUS];
 
-static u64 last_vttbr[4];
+static u64 last_vttbr[PLAT_HOST_CPUS];
 
-u64 excp_stacks[4][512] __attribute__((aligned(16)));
+u64 excp_stacks[PLAT_HOST_CPUS][EL2_EXCP_STACK_SIZE / sizeof(u64)] __attribute__((aligned(16)));
+
+_Static_assert(sizeof(cur_vcpus[0]) == (1U << EL2_VCPU_PTR_SHIFT), "vCPU pointer stride");
+_Static_assert(sizeof(excp_stacks[0]) == EL2_EXCP_STACK_SIZE, "exception stack stride");
 
 #define HCR_RW  (1UL << 31)
 #define HCR_TSC (1UL << 19)
