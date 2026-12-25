@@ -37,6 +37,64 @@ void io_lpi(u64 id)
     vgic_vcpu_inject_spi(&vm_table[i + 1].vcpus[0], SPI(i), 0x80);
 }
 
+static u32 capability(u64 cfg, u32 id)
+{
+    u32 cap = REG32(cfg + 0x34) & 255;
+    for (u32 n = 0; n < 48 && cap >= 64 && cap <= 0xf4 && !(cap & 3); n++) {
+        u32 header = REG32(cfg + cap);
+        if ((header & 255) == id)
+            return cap;
+        cap = (header >> 8) & 255;
+    }
+    io_fail("missing PCI capability", __LINE__);
+}
+
+/* QEMU fixture only. Both queues are drained and the old domain is
+ * detached. Keep MSI-X enabled as an observable reset witness. */
+static bool reset_function(u64 cfg)
+{
+    u64 express = cfg + capability(cfg, 0x10);
+    u64 msix = cfg + capability(cfg, 0x11);
+    volatile u16 *control = (volatile u16 *)(express + 8);
+    u32 identity = REG32(cfg);
+    if (!(REG32(express + 4) & (1u << 28)) || (REG32(cfg + 4) & 6) ||
+        !(REG32(msix) & (1u << 31)))
+        return false;
+    for (u32 n = 0; n < 100000; n++) {
+        if (REG32(express + 8) & (1u << 21))
+            continue; /* Transactions Pending */
+        *control |= 0x8000;
+        barrier_io();
+        for (u32 j = 0; j < 100000; j++) {
+            if (REG32(cfg) == identity && !(REG32(cfg + 4) & 6) &&
+                !(*control & 0x8000) && !(REG32(msix) & (1u << 31)))
+                return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/* A synthetic configuration space never acknowledges a reset write. */
+static void check_reset_failures(void)
+{
+    static volatile u32 config[64];
+    u64 cfg = (u64)config;
+    REG32(cfg + 0x34) = 0x40;
+    REG32(cfg + 0x40) = 0x8010;
+    REG32(cfg + 0x80) = (1u << 31) | 0x11;
+    REQUIRE(!reset_function(cfg)); /* FLR unsupported */
+    REQUIRE(!REG32(cfg + 0x48));
+    REG32(cfg + 0x44) = 1u << 28;
+    REG32(cfg + 0x48) = 1u << 21;
+    REQUIRE(!reset_function(cfg)); /* pending transactions */
+    REQUIRE(REG32(cfg + 0x48) == (1u << 21));
+    REG32(cfg + 0x48) = 0;
+    REQUIRE(!reset_function(cfg)); /* reset never completed */
+    REQUIRE(REG32(cfg + 0x48) == 0x8000);
+    console_puts("EL2 FLR rejection checks passed\n");
+}
+
 static void attach(u32 i)
 {
     struct eshine_vm *vm = &vm_table[i + 1];
@@ -72,13 +130,7 @@ static void attach(u32 i)
 
     u64 cfg = CFG(i), msix = BAR(i) + 0x10000;
     REQUIRE(REG32(cfg + 8) >> 8 == 0x010802);
-    u32 cap = REG32(cfg + 0x34) & 255;
-    for (u32 n = 0; n < 48 && cap >= 64; n++) {
-        if ((REG32(cfg + cap) & 255) == 17)
-            break;
-        cap = (REG32(cfg + cap) >> 8) & 255;
-    }
-    REQUIRE(cap >= 64 && (REG32(cfg + cap) & 255) == 17);
+    u32 cap = capability(cfg, 0x11);
     REQUIRE(REG32(cfg + cap + 4) == 4); /* exclusive BAR4 */
     REG32(cfg + 16) = BAR(i);
     REG32(cfg + 20) = 0;
@@ -173,6 +225,7 @@ void io_test(void)
 {
     /* Fixed fixture: one boot CPU, one vCPU per VM, no concurrent pump. */
     console_puts("EL2 IO start\n");
+    check_reset_failures();
     smmu_init();
     its_init();
     attach(0);
@@ -206,6 +259,8 @@ void io_test(void)
     stage2_destroy(&vm->space);
     vm_transition(vm, VM_DEAD);
     REQUIRE(!stage2_walk(&vm->space, BAR(0)));
+    REQUIRE(reset_function(CFG(0)));
+    console_puts("EL2 FLR complete A\n");
     identify(1, 0);
     vm_transition(vm, VM_INIT);
     for (u32 j = 0; j < 0x3000; j += 4)

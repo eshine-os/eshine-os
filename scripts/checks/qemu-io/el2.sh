@@ -29,13 +29,25 @@ window /pcie@10000000 '0 3f000000 0 1000000'
 # Check the model's actual translations and interrupt sources independently
 # of the guest completion status and EL2 event queue.
 : > "$out/trace"
-printf '%s\n' smmuv3_translate_success gicv3_its_translation_write > "$out/events"
+printf '%s\n' smmuv3_translate_success gicv3_its_translation_write pci_cfg_write pci_nvme_pci_reset > "$out/events"
 timeout 20 "$ESHINE_QEMU" -trace "events=$out/events,file=$out/trace" -M "$machine" "${opts[@]}" \
     -serial stdio -no-reboot -kernel "$out/eshine.elf" \
     -device loader,file="$out/guest.bin",addr=0x80000000,force-raw=on \
     -device loader,file="$out/guest.bin",addr=0xc0000000,force-raw=on \
     -device nvme,serial=probeA,addr=02.0,msix-exclusive-bar=on \
     -device nvme,serial=probeB,addr=03.0,msix-exclusive-bar=on | tee "$out/serial.log"
+grep -q 'EL2 FLR rejection checks passed' "$out/serial.log"
+grep -q 'EL2 FLR complete A' "$out/serial.log"
+# Ignore power-on resets. Require the model reset immediately after A's FLR.
+awk '
+    pending { if ($1 != "pci_nvme_pci_reset") exit 1; pending = 0 }
+    /^pci_cfg_write nvme .* @0x88 <- 0x8000$/ {
+        if ($3 != "00:02.0") exit 1
+        requests++
+        pending = 1
+    }
+    END { if (requests != 1 || pending) exit 1 }
+' "$out/trace"
 grep -q 'EL2 IO PASS' "$out/serial.log"
 grep -Eq 'sid=0x10 iova=0x200000 translated=0x80020000 .*stage=2$' "$out/trace"
 grep -Eq 'sid=0x18 iova=0x210000 translated=0xc0020000 .*stage=2$' "$out/trace"
@@ -44,4 +56,4 @@ ids=$(awk '/^gicv3_its_translation_write / {print $NF}' "$out/trace" | paste -sd
     echo "Unexpected ITS requester sequence: $ids" >&2
     exit 1
 }
-echo "PASS: Stage-2 DMA, three attributed faults, seven ITS deliveries and reclaim"
+echo "PASS: Stage-2 DMA, three attributed faults, seven ITS deliveries and PCI FLR reclaim"
