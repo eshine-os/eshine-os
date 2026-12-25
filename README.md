@@ -10,7 +10,13 @@ eshine-os runs its own SMP RTOS alongside two Linux 6.6 guests by default on QEM
 [![CI](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml)
 [![Green suite and commit](https://www.eshine-os.org/ci/badge)](https://www.eshine-os.org/#verification)
 
-<a id="qemu-demos"></a>
+## QEMU demos
+
+[![Two Linux guests exchange NVMe controllers after both stop](https://www.eshine-os.org/assets/demo-nvme.v1.gif)](https://www.eshine-os.org/assets/demo-nvme.v1.mp4)
+
+**[Watch the 24-second replay](https://www.eshine-os.org/#panel-nvme)** · [Run the NVMe test](#nvme-passthrough)
+
+VM2 keeps doing I/O while EL2 stops VM1 with a read in flight. Once both guests stop, EL2 swaps their controllers. Each guest then reads the other disk’s data. This edited serial replay comes from the optional 8c4g test on QEMU 11.2.0 at `97d74b9`.
 
 ## Default QEMU configuration
 
@@ -34,7 +40,7 @@ Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) ([
 
 `git clone https://github.com/eshine-os/eshine-os.git`
 
-Run Docker in an interactive terminal.
+Run Docker in an interactive terminal. To use the prebuilt toolchain, run `scripts/container.sh pull` inside the checkout and follow the printed command. To build locally, use the commands below.
 
 ```bash
 cd eshine-os
@@ -121,7 +127,7 @@ Start a new session with `scripts/container.sh run` or `make run` on native Linu
 
 ## Stage-2 fault isolation
 
-[![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v7.gif)](https://www.eshine-os.org/assets/demo-security.v7.mp4)
+[Watch the 4c fault isolation replay](https://www.eshine-os.org/assets/demo-security.v7.mp4)
 
 1. Use the 4c run-lite session from step 2 with VM0 running. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
 2. Enter `vmconsole 1`. Press Enter if the prompt is hidden. At `vm1>`, run `xvm` and wait for `xvm: acked`. Press **Ctrl+]** to return to EL2.
@@ -166,6 +172,8 @@ On native Linux, run `scripts/bootstrap.sh --fetch` once to prepare the ordinary
 Gate 74 reports wake-up lateness for the last 100 absolute deadlines on VM1. These QEMU observations do not establish hardware latency limits.
 
 `make verify` runs the same 72 checks as the three CI shards combined. The 69 existing checks retain the 4c fixture where needed, including VM1 fault injection and the small VM2 root image. `make verify-fast` runs four smoke checks. `make verify-heavy` runs the two release checks (55 and 56). `make verify-all` runs all 74. A missing, skipped, blocked or flaky result fails strict CI.
+
+### NVMe passthrough
 
 Run [`bash scripts/checks/qemu-io/el2.sh`](scripts/checks/qemu-io/el2.sh) for the optional **EL2 PCIe passthrough test**. It builds a separate image in `build/qemu_virt/io-test` with the AArch64 cross toolchain, dtc and fdtget. Use a QEMU build with TCG, SMMUv3 Stage-2, GICv3 ITS, NVMe and the log trace backend (tested with 11.2.0). The test checks the generated machine DTB before boot and compares the serial results with QEMU translation and ITS traces.
 
