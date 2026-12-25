@@ -47,6 +47,7 @@ void rt_srv_tty(void *arg)
             r = -22;
             break;
         case RT_FDOP_STAT:
+        case RT_FDOP_FSTAT:
             r = ((long)0x2190u) << 32;
             break;
         case RT_FDOP_POLL:

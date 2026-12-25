@@ -640,7 +640,7 @@ long rt_msg_send_fd(struct rt_open_file *file, struct rt_open_file *result,
  * independent slot plus a sequence number so it survives file-slot ABA.
  */
 #define FD_CLOSE_RCVID (1ULL << 62)
-#define FD_CLOSE_SLOT_MASK 0x7Fu
+#define FD_CLOSE_SLOT_MASK 0xFFu
 _Static_assert(RT_OPEN_FILE_MAX <= FD_CLOSE_SLOT_MASK + 1u, "CLOSE reply ID slot");
 static u64 close_serial;
 
@@ -661,7 +661,7 @@ long rt_msg_close_fd(struct rt_open_file *file, u32 slot, bool wait, u64 daif)
     req.ocb = file->ocb;
     msg_init(m, ch);
     m->fd_close = file;
-    m->value = FD_CLOSE_RCVID | ((++close_serial & ((1ULL << 55) - 1)) << 7) | slot;
+    m->value = FD_CLOSE_RCVID | ((++close_serial & ((1ULL << 54) - 1)) << 8) | slot;
     m->aborted = !wait;
     m->sender = wait ? rt_cur : NULL;
     m->len = sizeof(req);

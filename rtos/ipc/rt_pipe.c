@@ -88,6 +88,9 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         r = (long)n;
         break;
     }
+    case RT_FDOP_FSTAT:
+        r = ((long)0x1180u) << 32;
+        break;
     case RT_FDOP_CLOSE: {
         if (!pp)
             r = -9;

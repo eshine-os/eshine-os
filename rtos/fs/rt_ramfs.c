@@ -7,19 +7,66 @@
 extern const char rt_ramfs_start[];
 extern const char rt_ramfs_end[];
 
-#define RF_NODE_MAX 24u
+#define RF_NODE_MAX  64u
+#define RF_TOTAL_MAX (RF_NODE_MAX + RT_PROC_MAX)
 
 struct rf_node {
-    char path[48];
+    char path[RT_FD_DATA];
     u32 off;
     u32 size;
     u32 cow;
+    u8 is_dir;
 };
 
-static struct rf_node rf_nodes[RF_NODE_MAX + RT_PROC_MAX];
+static struct rf_node rf_nodes[RF_TOTAL_MAX];
 static u8 core_files[RT_PROC_MAX][RT_CORE_BYTES];
 static u32 core_count;
 static u32 rf_nnode;
+
+static u32 rf_strlen(const char *s)
+{
+    u32 n = 0;
+
+    while (n < RT_FD_DATA && s[n])
+        n++;
+    return n;
+}
+
+static bool rf_streq(const char *a, const char *b)
+{
+    u32 i;
+
+    for (i = 0; i < RT_FD_DATA; i++) {
+        if (a[i] != b[i])
+            return false;
+        if (a[i] == '\0')
+            return true;
+    }
+    return false;
+}
+
+static void rf_strcpy(char *dst, const char *src)
+{
+    u32 i;
+
+    for (i = 0; i + 1 < RT_FD_DATA && src[i]; i++)
+        dst[i] = src[i];
+    dst[i] = '\0';
+}
+
+static u32 rf_trim(char *dst, const char *src)
+{
+    u32 n = 0;
+
+    while (n + 1 < RT_FD_DATA && src[n]) {
+        dst[n] = src[n];
+        n++;
+    }
+    dst[n] = '\0';
+    while (n > 1u && dst[n - 1u] == '/')
+        dst[--n] = '\0';
+    return n;
+}
 
 int rt_ramfs_is_core_path(const char *path)
 {
@@ -33,12 +80,55 @@ int rt_ramfs_is_core_path(const char *path)
 
 u32 rt_ramfs_node_count(void)
 {
-    return rf_nnode;
+    return rf_nnode + core_count;
 }
 
 static u32 rf_align4(u32 x)
 {
     return (x + 3u) & ~3u;
+}
+
+static int rf_find(const char *path)
+{
+    u32 i;
+
+    for (i = 0; i < RF_TOTAL_MAX; i++) {
+        if (!rf_nodes[i].path[0])
+            continue;
+        if (rf_streq(path, rf_nodes[i].path))
+            return (int)i;
+    }
+    return -ES_ENOENT;
+}
+
+static int rf_alloc_slot(void)
+{
+    u32 i;
+
+    for (i = 0; i < RF_NODE_MAX; i++) {
+        if (!rf_nodes[i].path[0] && !rt_srv_ocb_in_use(i)) {
+            if (i >= rf_nnode)
+                rf_nnode = i + 1u;
+            return (int)i;
+        }
+    }
+    return -ES_ENOMEM;
+}
+
+static void rf_seed_dir(const char *path)
+{
+    int idx;
+
+    if (rf_find(path) >= 0)
+        return;
+    idx = rf_alloc_slot();
+    if (idx < 0)
+        return;
+    rf_strcpy(rf_nodes[idx].path, path);
+    rf_nodes[idx].off = 0;
+    rf_nodes[idx].size = 0;
+    rf_nodes[idx].cow = 0;
+    rf_nodes[idx].is_dir = 1;
 }
 
 static void rf_parse(void)
@@ -83,31 +173,13 @@ static void rf_parse(void)
         n->off = dataoff;
         n->size = filesize;
         n->cow = 0;
+        n->is_dir = 0;
         pos = rf_align4(dataoff + filesize);
     }
+    rf_seed_dir("/tmp");
 }
 
-static int rf_find(const char *path)
-{
-    u32 i, j;
-
-    for (i = 0; i < rf_nnode; i++) {
-        const char *b = rf_nodes[i].path;
-
-        if (!b[0])
-            continue;
-        for (j = 0; j < RT_FD_DATA; j++) {
-            if (path[j] != b[j])
-                break;
-            if (path[j] == '\0')
-                return (int)i;
-        }
-    }
-    return -2;
-}
-
-#define RF_DIR_TAG  0x100u
-#define RF_DIR_MAX  4u
+#define RF_DIR_MAX  8u
 struct rf_dir {
     u32 used;
     char prefix[RT_FD_DATA];
@@ -126,24 +198,70 @@ static int rf_under(const char *b, const char *pre, u32 dl)
     return b[dl] == '/' || b[dl] == '\0';
 }
 
-/* opendir may include a trailing slash. Match only actual descendants
- * so that a regular file followed by '/' cannot become a directory. */
-static int rf_directory(char *pre)
+static int rf_has_children(const char *pre)
 {
-    u32 i, dl = 0;
+    char norm[RT_FD_DATA];
+    u32 i, dl = rf_trim(norm, pre);
 
-    while (dl < RT_FD_DATA && pre[dl])
-        dl++;
-    if (!dl || dl == RT_FD_DATA)
+    if (!dl || dl >= RT_FD_DATA)
         return 0;
-    while (dl > 1 && pre[dl - 1] == '/')
-        pre[--dl] = '\0';
+    for (i = 0; i < RF_TOTAL_MAX; i++) {
+        const char *b = rf_nodes[i].path;
 
-    for (i = 0; i < rf_nnode; i++)
-        if (rf_under(rf_nodes[i].path, pre, dl) &&
-            (dl == 1 || rf_nodes[i].path[dl] == '/'))
+        if (!b[0])
+            continue;
+        if (dl == 1u && norm[0] == '/')
             return 1;
+        if (rf_under(b, norm, dl) && b[dl] == '/')
+            return 1;
+    }
     return 0;
+}
+
+static int rf_is_dir(const char *path)
+{
+    char norm[RT_FD_DATA];
+    u32 dl = rf_trim(norm, path);
+    int idx;
+
+    if (!dl || dl >= RT_FD_DATA)
+        return 0;
+    if (dl == 1u && norm[0] == '/')
+        return 1;
+    idx = rf_find(norm);
+    if (idx >= 0)
+        return rf_nodes[idx].is_dir ? 1 : 0;
+    return rf_has_children(norm);
+}
+
+static int rf_parent_check(const char *path)
+{
+    char parent[RT_FD_DATA];
+    int slash = -1, pidx;
+    u32 i;
+
+    for (i = 0; i < RT_FD_DATA && path[i]; i++)
+        if (path[i] == '/')
+            slash = (int)i;
+    if (slash < 0)
+        return -ES_EINVAL;
+    if (slash == 0)
+        return 0;
+    for (i = 0; i < (u32)slash; i++)
+        parent[i] = path[i];
+    parent[slash] = '\0';
+    pidx = rf_find(parent);
+    if (pidx >= 0)
+        return rf_nodes[pidx].is_dir ? 0 : -ES_ENOTDIR;
+    return rf_has_children(parent) ? 0 : -ES_ENOENT;
+}
+
+static void rf_free_node_storage(struct rf_node *nd, u32 idx)
+{
+    if (idx < RF_NODE_MAX && nd->cow && !rt_srv_ocb_in_use(idx)) {
+        rt_as_page_free(nd->cow);
+        nd->cow = 0;
+    }
 }
 
 /* Service-owned nodes never enter the page allocator or the COW path. */
@@ -154,21 +272,120 @@ static void publish_cores(void)
     _Static_assert(RT_PROC_MAX <= 9, "single digit process slots");
     for (u32 i = 0; i < RT_PROC_MAX; i++) {
         u32 n = rt_core_take(i + 1, core_files[i]);
-        int idx;
+        u32 idx = RF_NODE_MAX + i;
 
         if (!n)
             continue;
-        path[sizeof(path) - 2] = '1' + i;
-        idx = rf_find(path);
-        if (idx < 0) {
-            idx = rf_nnode++;
+        path[sizeof(path) - 2] = (char)('1' + i);
+        if (!rf_nodes[idx].path[0]) {
             core_count++;
-            for (u32 j = 0; j < sizeof(path); j++)
-                rf_nodes[idx].path[j] = path[j];
+            rf_strcpy(rf_nodes[idx].path, path);
         }
         rf_nodes[idx].cow = (u32)(u64)core_files[i];
         rf_nodes[idx].size = n;
+        rf_nodes[idx].is_dir = 0;
     }
+}
+
+static long rf_handle_rename(int chid, struct rt_recvinfo ri,
+                             const struct rt_fdreq *req)
+{
+    char src[RT_FD_DATA], dst_raw[RT_FD_DATA], dst[RT_FD_DATA];
+    u32 slen, dlen, i;
+    int sidx, didx, prc;
+    bool src_dir, dst_dir;
+
+    if (ri.len != sizeof(struct rt_fdrename))
+        return -ES_EINVAL;
+    if (rt_msg_read(chid, ri.rcvid, sizeof(*req), dst_raw, sizeof(dst_raw)) !=
+        (long)sizeof(dst_raw))
+        return -ES_EINVAL;
+    dst_raw[RT_FD_DATA - 1] = '\0';
+    if (req->a & ~1u)
+        return -ES_EINVAL;
+    slen = rf_trim(src, req->data);
+    dlen = rf_trim(dst, dst_raw);
+    if (!slen || !dlen || src[0] != '/' || dst[0] != '/')
+        return -ES_EINVAL;
+    if (rt_ramfs_is_core_path(src) || rt_ramfs_is_core_path(dst))
+        return -ES_EPERM;
+    if ((slen == 1u && src[0] == '/') || (dlen == 1u && dst[0] == '/'))
+        return -ES_EBUSY;
+
+    sidx = rf_find(src);
+    if (sidx >= 0)
+        src_dir = rf_nodes[sidx].is_dir != 0;
+    else if (rf_has_children(src))
+        src_dir = true;
+    else
+        return -ES_ENOENT;
+
+    if (rf_streq(src, dst))
+        return 0;
+    if (src_dir && rf_under(dst, src, slen) && dst[slen] == '/')
+        return -ES_EINVAL;
+
+    prc = rf_parent_check(dst);
+    if (prc < 0)
+        return prc;
+
+    didx = rf_find(dst);
+    if (didx >= 0)
+        dst_dir = rf_nodes[didx].is_dir != 0;
+    else
+        dst_dir = rf_has_children(dst) != 0;
+
+    if (didx >= 0 || dst_dir) {
+        if (req->a & 1u)
+            return -ES_EEXIST;
+        if (src_dir && !dst_dir)
+            return -ES_ENOTDIR;
+        if (!src_dir && dst_dir)
+            return -ES_EISDIR;
+        if (src_dir && dst_dir && rf_has_children(dst))
+            return -ES_ENOTEMPTY;
+    }
+
+    if (src_dir) {
+        for (i = 0; i < RF_TOTAL_MAX; i++) {
+            const char *b = rf_nodes[i].path;
+
+            if (!b[0] || !rf_under(b, src, slen) || b[slen] != '/')
+                continue;
+            if (i >= RF_NODE_MAX)
+                return -ES_EPERM;
+            if (dlen + (rf_strlen(b) - slen) >= RT_FD_DATA)
+                return -ES_ENAMETOOLONG;
+        }
+    }
+
+    if (didx >= 0) {
+        rf_free_node_storage(&rf_nodes[didx], (u32)didx);
+        rf_nodes[didx].path[0] = '\0';
+        rf_nodes[didx].size = 0;
+        rf_nodes[didx].is_dir = 0;
+    }
+
+    if (sidx >= 0)
+        rf_strcpy(rf_nodes[sidx].path, dst);
+
+    if (src_dir) {
+        for (i = 0; i < RF_NODE_MAX; i++) {
+            char tmp[RT_FD_DATA];
+            const char *b = rf_nodes[i].path;
+            u32 j, k = 0;
+
+            if (!b[0] || !rf_under(b, src, slen) || b[slen] != '/')
+                continue;
+            for (j = 0; j < dlen; j++)
+                tmp[k++] = dst[j];
+            for (j = slen; b[j] && k + 1 < RT_FD_DATA; j++)
+                tmp[k++] = b[j];
+            tmp[k] = '\0';
+            rf_strcpy(rf_nodes[i].path, tmp);
+        }
+    }
+    return 0;
 }
 
 void rt_srv_ramfs(void *arg)
@@ -184,77 +401,72 @@ void rt_srv_ramfs(void *arg)
     if (chid <= 0)
         return;
     rf_parse();
-    for (i = 0; i < rf_nnode; i++)
-        rt_msg_name_attach(rf_nodes[i].path, chid);
     rt_msg_name_attach("/dev/ramfs", chid);
     for (;;) {
         if (rt_msg_recv(chid, &req, sizeof(req), RT_WAIT_FOREVER, &ri) != 0)
             continue;
         if (ri.rcvid == 0)
             continue;
-        r = -22;
+        r = -ES_EINVAL;
         switch (req.op) {
         case RT_FDOP_OPEN: {
+            char norm[RT_FD_DATA];
+            int idx;
+
             if (rt_ramfs_is_core_path(req.data)) {
                 if (ri.from_user) {
-                    r = -1;
+                    r = -ES_EPERM;
                     break;
                 }
                 publish_cores();
             }
-            int idx = rf_find(req.data);
-
-            if (idx >= 0) {
+            rf_trim(norm, req.data);
+            idx = rf_find(norm);
+            if (idx >= 0 && !rf_nodes[idx].is_dir) {
                 r = (long)rt_srv_ocb_alloc((u32)idx);
                 break;
             }
-            if (req.data[0] == '/' && req.data[1] == 'd' &&
-                req.data[2] == 'e' && req.data[3] == 'v' &&
-                req.data[4] == '/' && req.data[5] == 'r' &&
-                req.data[6] == 'a' && req.data[7] == 'm' &&
-                req.data[8] == 'f' && req.data[9] == 's' &&
-                !req.data[10]) {
+            if (rf_streq(norm, "/dev/ramfs")) {
                 r = 0;
                 break;
             }
-            {
+            if (rf_is_dir(norm)) {
                 u32 k2;
 
-                if (rf_directory(req.data)) {
-                    for (k2 = 0; k2 < RF_DIR_MAX; k2++)
-                        if (!rf_dirs[k2].used) {
-                            u32 m;
-
-                            rf_dirs[k2].used = 1;
-                            for (m = 0; m + 1 < RT_FD_DATA && req.data[m]; m++)
-                                rf_dirs[k2].prefix[m] = req.data[m];
-                            rf_dirs[k2].prefix[m] = '\0';
-                            r = (long)(RF_DIR_TAG | (k2 + 1));
-                            break;
-                        }
-                    if (k2 == RF_DIR_MAX)
-                        r = -12;
-                    break;
+                for (k2 = 0; k2 < RF_DIR_MAX; k2++) {
+                    if (!rf_dirs[k2].used) {
+                        rf_dirs[k2].used = 1;
+                        rf_strcpy(rf_dirs[k2].prefix, norm);
+                        r = (long)(RT_RAMFS_DIR_TAG | (k2 + 1u));
+                        break;
+                    }
                 }
+                if (k2 == RF_DIR_MAX)
+                    r = -ES_ENOMEM;
+                break;
             }
-            r = -2;
+            r = -ES_ENOENT;
             break;
         }
         case RT_FDOP_READ: {
-            struct srv_ocb *o = req.ocb >= RF_DIR_TAG ? NULL :
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
                 rt_srv_ocb_get((int)req.ocb);
             struct rf_node *nd;
             const char *src;
             u32 n;
 
-            if (!o || o->node >= rf_nnode) {
+            if (!o || o->node >= RF_TOTAL_MAX) {
                 rt_msg_reply(chid, ri.rcvid, NULL, 0,
-                             req.ocb >= RF_DIR_TAG ? -21 : -9);
+                             req.ocb >= RT_RAMFS_DIR_TAG ? -ES_EISDIR : -ES_EBADF);
                 continue;
             }
             nd = &rf_nodes[o->node];
+            if (nd->is_dir) {
+                r = -ES_EISDIR;
+                break;
+            }
             if (ri.from_user && rt_ramfs_is_core_path(nd->path)) {
-                r = -1;
+                r = -ES_EPERM;
                 break;
             }
             n = req.a > RT_FD_RDATA ? RT_FD_RDATA : req.a;
@@ -269,29 +481,36 @@ void rt_srv_ramfs(void *arg)
             continue;
         }
         case RT_FDOP_WRITE: {
-            struct srv_ocb *o = rt_srv_ocb_get((int)req.ocb);
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
+                rt_srv_ocb_get((int)req.ocb);
             struct rf_node *nd;
             u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
             u32 i2;
 
-            if (!o || o->node >= rf_nnode) {
-                r = -9;
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = req.ocb >= RT_RAMFS_DIR_TAG ? -ES_EISDIR : -ES_EBADF;
                 break;
             }
             nd = &rf_nodes[o->node];
-            if (rt_ramfs_is_core_path(nd->path)) {
-                r = -1;
+            if (nd->is_dir) {
+                r = -ES_EISDIR;
                 break;
             }
-            if (o->off + n > 4096u) {
-                r = -12;
+            if (rt_ramfs_is_core_path(nd->path)) {
+                r = -ES_EPERM;
+                break;
+            }
+            if (req.rsv & RT_FDWRITE_APPEND)
+                o->off = nd->size;
+            if (o->off > 4096u || n > 4096u - o->off) {
+                r = -ES_ENOMEM;
                 break;
             }
             if (!nd->cow) {
                 u64 pg = rt_as_page_alloc();
 
                 if (!pg) {
-                    r = -12;
+                    r = -ES_ENOMEM;
                     break;
                 }
                 nd->cow = (u32)pg;
@@ -311,23 +530,34 @@ void rt_srv_ramfs(void *arg)
             break;
         }
         case RT_FDOP_CLOSE:
-            if (!req.ocb)
+            if (!req.ocb) {
                 r = 0;
-            else if (req.ocb >= RF_DIR_TAG) {
+            } else if (req.ocb >= RT_RAMFS_DIR_TAG) {
                 u32 d = req.ocb & 0xFFu;
 
                 if (d && d <= RF_DIR_MAX && rf_dirs[d - 1].used)
                     rf_dirs[d - 1].used = 0;
                 r = 0;
-            } else
+            } else {
+                struct srv_ocb *o = rt_srv_ocb_get((int)req.ocb);
+                u32 node = o ? o->node : RF_TOTAL_MAX;
+
                 r = rt_srv_ocb_release((int)req.ocb);
+                if (r == 0 && node < RF_NODE_MAX &&
+                    !rf_nodes[node].path[0] && rf_nodes[node].cow &&
+                    !rt_srv_ocb_in_use(node)) {
+                    rt_as_page_free(rf_nodes[node].cow);
+                    rf_nodes[node].cow = 0;
+                }
+            }
             break;
         case RT_FDOP_POLL: {
-            struct srv_ocb *o = rt_srv_ocb_get((int)req.ocb);
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
+                rt_srv_ocb_get((int)req.ocb);
             struct rf_node *nd;
 
-            if (!o || o->node >= rf_nnode) {
-                r = req.ocb >= RF_DIR_TAG ? 1 : -9;
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = req.ocb >= RT_RAMFS_DIR_TAG ? 1 : -ES_EBADF;
                 break;
             }
             nd = &rf_nodes[o->node];
@@ -335,17 +565,18 @@ void rt_srv_ramfs(void *arg)
             break;
         }
         case RT_FDOP_DUP:
-            if (!req.ocb || req.ocb >= RF_DIR_TAG) {
+            if (!req.ocb || req.ocb >= RT_RAMFS_DIR_TAG) {
                 r = 0;
                 break;
             }
             r = rt_srv_ocb_ref((int)req.ocb);
             break;
         case RT_FDOP_SEEK: {
-            struct srv_ocb *o = rt_srv_ocb_get((int)req.ocb);
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
+                rt_srv_ocb_get((int)req.ocb);
 
-            if (!o) {
-                r = -9;
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = req.ocb >= RT_RAMFS_DIR_TAG ? -ES_EISDIR : -ES_EBADF;
                 break;
             }
             if (req.rsv == 1u)
@@ -360,77 +591,233 @@ void rt_srv_ramfs(void *arg)
             break;
         }
         case RT_FDOP_CREATE: {
-            int idx = rf_find(req.data);
+            char norm[RT_FD_DATA];
+            u32 dl = rf_trim(norm, req.data);
+            int idx;
 
+            if (!dl || norm[0] != '/') {
+                r = -ES_EINVAL;
+                break;
+            }
+            if (dl == 1u && norm[0] == '/') {
+                r = -ES_EISDIR;
+                break;
+            }
+            if (rt_ramfs_is_core_path(norm)) {
+                r = -ES_EPERM;
+                break;
+            }
+            idx = rf_find(norm);
             if (idx >= 0) {
-                r = -17;
+                r = rf_nodes[idx].is_dir ? -ES_EISDIR : -ES_EEXIST;
                 break;
             }
-            if (rt_ramfs_is_core_path(req.data)) {
-                r = -1;
+            if (rf_is_dir(norm)) {
+                r = -ES_EISDIR;
                 break;
             }
-            if (rf_nnode - core_count >= RF_NODE_MAX) {
-                r = -12;
-                break;
-            }
-            idx = (int)rf_nnode++;
-            {
-                struct rf_node *nd = &rf_nodes[idx];
-                u32 k;
+            if (req.rsv & RT_FDCREATE_STRICT_PARENT) {
+                int prc = rf_parent_check(norm);
 
-                for (k = 0; k + 1 < RT_FD_DATA && req.data[k]; k++)
-                    nd->path[k] = req.data[k];
-                nd->path[k] = '\0';
-                nd->off = 0;
-                nd->size = 0;
-                nd->cow = 0;
+                if (prc < 0) {
+                    r = prc;
+                    break;
+                }
             }
-            rt_msg_name_attach(rf_nodes[idx].path, chid);
+            idx = rf_alloc_slot();
+            if (idx < 0) {
+                r = idx;
+                break;
+            }
+            rf_strcpy(rf_nodes[idx].path, norm);
+            rf_nodes[idx].off = 0;
+            rf_nodes[idx].size = 0;
+            rf_nodes[idx].cow = 0;
+            rf_nodes[idx].is_dir = 0;
             r = (long)rt_srv_ocb_alloc((u32)idx);
+            if (r < 0) {
+                rf_nodes[idx].path[0] = '\0';
+            }
             break;
         }
-        case RT_FDOP_UNLINK: {
-            int idx = rf_find(req.data);
+        case RT_FDOP_MKDIR: {
+            char norm[RT_FD_DATA];
+            u32 dl = rf_trim(norm, req.data);
+            int idx, prc;
 
+            if (!dl || norm[0] != '/') {
+                r = -ES_EINVAL;
+                break;
+            }
+            if (rt_ramfs_is_core_path(norm)) {
+                r = -ES_EPERM;
+                break;
+            }
+            if ((dl == 1u && norm[0] == '/') || rf_find(norm) >= 0 ||
+                rf_is_dir(norm)) {
+                r = -ES_EEXIST;
+                break;
+            }
+            prc = rf_parent_check(norm);
+            if (prc < 0) {
+                r = prc;
+                break;
+            }
+            idx = rf_alloc_slot();
             if (idx < 0) {
-                r = -2;
+                r = idx;
                 break;
             }
-            if (rt_ramfs_is_core_path(req.data)) {
-                r = -1;
-                break;
-            }
-            if (rf_nodes[idx].cow)
-                rt_as_page_free(rf_nodes[idx].cow);
-            rf_nodes[idx].cow = 0;
-            rf_nodes[idx].path[0] = '\0';
+            rf_strcpy(rf_nodes[idx].path, norm);
+            rf_nodes[idx].off = 0;
             rf_nodes[idx].size = 0;
-            rt_msg_name_detach(req.data);
+            rf_nodes[idx].cow = 0;
+            rf_nodes[idx].is_dir = 1;
             r = 0;
             break;
         }
+        case RT_FDOP_UNLINK: {
+            char norm[RT_FD_DATA];
+            u32 dl = rf_trim(norm, req.data);
+            int idx;
+
+            if (!dl || norm[0] != '/') {
+                r = -ES_EINVAL;
+                break;
+            }
+            if (rt_ramfs_is_core_path(norm)) {
+                r = -ES_EPERM;
+                break;
+            }
+            if (dl == 1u && norm[0] == '/') {
+                r = -ES_EBUSY;
+                break;
+            }
+            idx = rf_find(norm);
+            if (req.rsv & RT_FDUNLINK_DIR) {
+                if (idx >= 0 && !rf_nodes[idx].is_dir) {
+                    r = -ES_ENOTDIR;
+                    break;
+                }
+                if (!rf_is_dir(norm)) {
+                    r = -ES_ENOENT;
+                    break;
+                }
+                if (rf_has_children(norm)) {
+                    r = -ES_ENOTEMPTY;
+                    break;
+                }
+                if (idx >= 0) {
+                    rf_nodes[idx].path[0] = '\0';
+                    rf_nodes[idx].is_dir = 0;
+                    rf_nodes[idx].size = 0;
+                }
+                r = 0;
+                break;
+            }
+            if (idx < 0) {
+                r = rf_is_dir(norm) ? -ES_EISDIR : -ES_ENOENT;
+                break;
+            }
+            if (rf_nodes[idx].is_dir) {
+                r = -ES_EISDIR;
+                break;
+            }
+            rf_free_node_storage(&rf_nodes[idx], (u32)idx);
+            rf_nodes[idx].path[0] = '\0';
+            rf_nodes[idx].size = 0;
+            r = 0;
+            break;
+        }
+        case RT_FDOP_TRUNCATE: {
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
+                rt_srv_ocb_get((int)req.ocb);
+            struct rf_node *nd;
+            u32 i2;
+
+            if (req.ocb >= RT_RAMFS_DIR_TAG) {
+                r = -ES_EISDIR;
+                break;
+            }
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = -ES_EBADF;
+                break;
+            }
+            nd = &rf_nodes[o->node];
+            if (nd->is_dir) {
+                r = -ES_EISDIR;
+                break;
+            }
+            if (rt_ramfs_is_core_path(nd->path)) {
+                r = -ES_EPERM;
+                break;
+            }
+            if (req.a > 4096u) {
+                r = -ES_EINVAL;
+                break;
+            }
+            if (req.a == 0u) {
+                if (nd->cow) {
+                    char *buf = (char *)(unsigned long)nd->cow;
+
+                    for (i2 = 0; i2 < nd->size && i2 < 4096u; i2++)
+                        buf[i2] = 0;
+                }
+                nd->size = 0;
+                r = 0;
+                break;
+            }
+            if (!nd->cow) {
+                u64 pg = rt_as_page_alloc();
+
+                if (!pg) {
+                    r = -ES_ENOMEM;
+                    break;
+                }
+                nd->cow = (u32)pg;
+                for (i2 = 0; i2 < nd->size && i2 < 4096u; i2++)
+                    ((char *)(unsigned long)pg)[i2] =
+                        rt_ramfs_start[nd->off + i2];
+                for (; i2 < 4096u; i2++)
+                    ((char *)(unsigned long)pg)[i2] = 0;
+            } else if (req.a < nd->size) {
+                char *buf = (char *)(unsigned long)nd->cow;
+
+                for (i2 = req.a; i2 < nd->size && i2 < 4096u; i2++)
+                    buf[i2] = 0;
+            } else if (req.a > nd->size) {
+                char *buf = (char *)(unsigned long)nd->cow;
+
+                for (i2 = nd->size; i2 < req.a && i2 < 4096u; i2++)
+                    buf[i2] = 0;
+            }
+            nd->size = req.a;
+            r = 0;
+            break;
+        }
+        case RT_FDOP_RENAME:
+            r = rf_handle_rename(chid, ri, &req);
+            break;
         /*
          * Reply once per request. A second reply would overwrite the lookup
          * result.
          */
         case RT_FDOP_READDIR: {
-            u32 cur = req.a, live = 0, k = 0;
+            u32 cur = req.a, next = 0, k = 0;
             int answered = 0;
 
-            if (req.ocb >= RF_DIR_TAG) {
+            if (req.ocb >= RT_RAMFS_DIR_TAG) {
                 u32 d = req.ocb & 0xFFu;
                 struct rf_dir *dir = d && d <= RF_DIR_MAX &&
                     rf_dirs[d - 1].used ? &rf_dirs[d - 1] : NULL;
                 u32 dl = 0;
 
                 if (!dir) {
-                    rt_msg_reply(chid, ri.rcvid, NULL, 0, -9);
+                    rt_msg_reply(chid, ri.rcvid, NULL, 0, -ES_EBADF);
                     continue;
                 }
-                while (dir->prefix[dl] && dl < RT_FD_DATA)
-                    dl++;
-                for (i = 0; i < rf_nnode && !answered; i++) {
+                dl = rf_strlen(dir->prefix);
+                for (i = cur; i < RF_TOTAL_MAX && !answered; i++) {
                     const char *b = rf_nodes[i].path;
                     const char *c;
                     u32 cl = 0, first = 1, i2;
@@ -438,11 +825,9 @@ void rt_srv_ramfs(void *arg)
                     if (!b[0] || !rf_under(b, dir->prefix, dl) ||
                         (dl > 1u && b[dl] != '/'))
                         continue;
+                    if (dl == 1u && b[1] == '\0')
+                        continue;
                     c = b + (dl == 1u ? 1u : dl + 1u);
-                                 /*
-                                  * The root prefix already includes the
-                                  * separator.
-                                  */
                     while (c[cl] && c[cl] != '/')
                         cl++;
                     for (i2 = 0; i2 < i; i2++) {
@@ -452,6 +837,8 @@ void rt_srv_ramfs(void *arg)
 
                         if (!o[0] || !rf_under(o, dir->prefix, dl) ||
                             (dl > 1u && o[dl] != '/'))
+                            continue;
+                        if (dl == 1u && o[1] == '\0')
                             continue;
                         c2 = o + (dl == 1u ? 1u : dl + 1u);
                         while (c2[ol] && c2[ol] != '/')
@@ -467,17 +854,19 @@ void rt_srv_ramfs(void *arg)
                     }
                     if (!first)
                         continue;
-                    if (live == cur) {
+                    {
                         u8 dt = 8u;
+                        u32 plen = (dl == 1u ? 1u : dl + 1u) + cl;
                         u32 i3;
 
-                        for (i3 = 0; i3 < rf_nnode; i3++) {
+                        for (i3 = 0; i3 < RF_TOTAL_MAX; i3++) {
                             const char *o = rf_nodes[i3].path;
 
                             if (!o[0])
                                 continue;
-                            if (rf_under(o, b, dl + 1 + cl) &&
-                                o[dl + 1 + cl] == '/') {
+                            if (rf_under(o, b, plen) &&
+                                (o[plen] == '/' ||
+                                 (o[plen] == '\0' && rf_nodes[i3].is_dir))) {
                                 dt = 4u;
                                 break;
                             }
@@ -487,51 +876,65 @@ void rt_srv_ramfs(void *arg)
                             req.data[k] = c[k - 1];
                         req.data[k] = '\0';
                         k++;
+                        next = i + 1u;
                         answered = 1;
-                    } else {
-                        live++;
                     }
                 }
             } else {
-                for (i = 0; i < rf_nnode && !answered; i++) {
-                    if (!rf_nodes[i].path[0])
+                for (i = cur; i < RF_TOTAL_MAX && !answered; i++) {
+                    if (!rf_nodes[i].path[0] || rf_nodes[i].is_dir)
                         continue;
-                    if (live == cur) {
-                        req.data[0] = (char)8u;
-                        for (k = 1; k + 1 < RT_FD_RDATA &&
-                                    rf_nodes[i].path[k - 1]; k++)
-                            req.data[k] = rf_nodes[i].path[k - 1];
-                        req.data[k] = '\0';
-                        k++;
-                        answered = 1;
-                    } else {
-                        live++;
-                    }
+                    req.data[0] = (char)8u;
+                    for (k = 1; k + 1 < RT_FD_RDATA &&
+                                rf_nodes[i].path[k - 1]; k++)
+                        req.data[k] = rf_nodes[i].path[k - 1];
+                    req.data[k] = '\0';
+                    k++;
+                    next = i + 1u;
+                    answered = 1;
                 }
             }
             if (answered)
-                rt_msg_reply(chid, ri.rcvid, req.data, k, (long)(live + 1));
+                rt_msg_reply(chid, ri.rcvid, req.data, k, (long)next);
             else
                 rt_msg_reply(chid, ri.rcvid, NULL, 0, 0);
             continue;
         }
         case RT_FDOP_STAT: {
-            int idx = rf_find(req.data);
+            char norm[RT_FD_DATA];
+            int idx;
 
-            if (idx >= 0) {
+            rf_trim(norm, req.data);
+            idx = rf_find(norm);
+            if (idx >= 0 && !rf_nodes[idx].is_dir) {
                 r = ((long)0x81A4u << 32) | rf_nodes[idx].size;
                 break;
             }
-            {
-                if (rf_directory(req.data))
-                    r = (long)0x41EDu << 32;
-                else
-                    r = -2;
+            if (rf_is_dir(norm))
+                r = (long)0x41EDu << 32;
+            else
+                r = -ES_ENOENT;
+            break;
+        }
+        case RT_FDOP_FSTAT: {
+            if (req.ocb >= RT_RAMFS_DIR_TAG) {
+                r = (long)0x41EDu << 32;
+                break;
             }
+            struct srv_ocb *o = rt_srv_ocb_get((int)req.ocb);
+
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = -ES_EBADF;
+                break;
+            }
+            if (rf_nodes[o->node].is_dir)
+                r = (long)0x41EDu << 32;
+            else
+                r = ((long)0x81A4u << 32) | rf_nodes[o->node].size;
             break;
         }
         case RT_FDOP_MMAP_PAGE: {
-            struct srv_ocb *o = req.ocb >= RF_DIR_TAG ? NULL :
+            struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
                 rt_srv_ocb_get((int)req.ocb);
             struct rf_node *nd;
             u64 dst_pa = 0;
@@ -543,13 +946,17 @@ void rt_srv_ramfs(void *arg)
                 r = -ES_EPERM;
                 break;
             }
-            if (!o || o->node >= rf_nnode) {
-                r = req.ocb >= RF_DIR_TAG ? -ES_EINVAL : -ES_EBADF;
+            if (!o || o->node >= RF_TOTAL_MAX) {
+                r = req.ocb >= RT_RAMFS_DIR_TAG ? -ES_EINVAL : -ES_EBADF;
                 break;
             }
             nd = &rf_nodes[o->node];
             if (!nd->path[0]) {
                 r = -ES_ENOENT;
+                break;
+            }
+            if (nd->is_dir) {
+                r = -ES_EISDIR;
                 break;
             }
             if (rt_ramfs_is_core_path(nd->path)) {
@@ -582,7 +989,7 @@ void rt_srv_ramfs(void *arg)
             break;
         }
         default:
-            r = -22;
+            r = -ES_EINVAL;
         }
         rt_msg_reply(chid, ri.rcvid, NULL, 0, r);
     }

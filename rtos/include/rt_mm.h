@@ -13,7 +13,7 @@
  * FD slots name a reference-counted open description. Closing a slot does not
  * release the connection or OCB pinned by another caller.
  */
-#define RT_FD_MAX 8u
+#define RT_FD_MAX 16u
 #define RT_OPEN_FILE_MAX (RT_PROC_MAX * RT_FD_MAX + RT_POOL_MAX * 2u)
 
 enum rt_file_kind { RT_FILE_REGULAR, RT_FILE_SOCKET, RT_FILE_UDP };
@@ -26,6 +26,9 @@ struct rt_open_file {
     bool allocated;
     bool opened;
     bool console;              /* bootstrap stdio uses the direct UART path */
+    bool is_dir;
+    bool append;
+    char path[RT_FD_DATA];
 };
 
 struct rt_fd {
@@ -106,6 +109,8 @@ struct rt_proc {
     u64 uuid;
     u32 max_fd;
     u32 max_child;
+    u32 umask;
+    char cwd[RT_FD_DATA];
     int pgid;
     int sid;
     u64 sig_altsp;

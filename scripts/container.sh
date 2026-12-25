@@ -25,12 +25,20 @@ run_with_net() {
     local tty=()
     if [ -t 0 ]; then tty=(-i); fi
     if [ -t 0 ] && [ -t 1 ]; then tty=(-i -t); fi
+    local -a proxy_env=()
+    local var
+    for var in ESHINE_PROXY ESHINE_FETCH_MIRROR ESHINE_FETCH_PROGRESS \
+               http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY; do
+        if [ -n "${!var:-}" ]; then
+            proxy_env+=(-e "$var=${!var}")
+        fi
+    done
     "$ENGINE" run --rm --network "$net" \
         --user "$(id -u):$(id -g)" \
         ${tty[@]+"${tty[@]}"} \
         -v "$REPO:/src" -v "$ESHINE_WORK:/work" \
         -e ESHINE_WORK=/work -e HOME=/work/home -e TMPDIR=/work/tmp \
-        -e ESHINE_PROXY="${ESHINE_PROXY:-}" \
+        ${proxy_env[@]+"${proxy_env[@]}"} \
         -w /src "$IMAGE" "$@"
 }
 
@@ -87,7 +95,7 @@ usage: scripts/container.sh <command>
   shell                 interactive shell in the container
 environment: ESHINE_CONTAINER_ENGINE (docker/podman), ESHINE_WORK,
   ESHINE_CONTAINER_IMAGE, ESHINE_CONTAINER_NETWORK (default none),
-  ESHINE_BOOTSTRAP_NETWORK (default bridge), ESHINE_PROXY
+  ESHINE_BOOTSTRAP_NETWORK (default bridge), ESHINE_PROXY, ESHINE_FETCH_MIRROR
 EOF
         ;;
 esac

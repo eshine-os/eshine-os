@@ -60,6 +60,16 @@ int rt_srv_ocb_release(int id)
     return 0;
 }
 
+bool rt_srv_ocb_in_use(u32 node)
+{
+    u32 i;
+
+    for (i = 0; i < SRV_OCB_MAX; i++)
+        if (ocbs[i].used && ocbs[i].node == node)
+            return true;
+    return false;
+}
+
 void rt_fdsrv_run(const char *path, rt_fd_handler handle, u64 timeout,
                   void (*idle)(void))
 {
@@ -92,7 +102,35 @@ void rt_fdsrv_run(const char *path, rt_fd_handler handle, u64 timeout,
 
 
 static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
-                           bool console);
+                           bool console, u32 req_rsv, bool append,
+                           bool cloexec, bool *is_dir_out);
+
+static void fd_copy_path(char *dst, const char *src, u32 cap)
+{
+    u32 i;
+
+    if (!cap)
+        return;
+    for (i = 0; i + 1 < cap && src[i]; i++)
+        dst[i] = src[i];
+    dst[i] = '\0';
+}
+
+static bool fd_is_proc_dir(const char *path)
+{
+    return path[0] == '/' && path[1] == 'p' && path[2] == 'r' &&
+           path[3] == 'o' && path[4] == 'c' &&
+           (path[5] == '\0' || (path[5] == '/' && path[6] == '\0'));
+}
+
+static int fd_route_open(const char *path)
+{
+    int coid = rt_msg_name_prefix_open(path);
+
+    if (coid < 0)
+        coid = rt_msg_name_open("/dev/ramfs");
+    return coid;
+}
 
 static void srv_pm(void *arg)
 {
@@ -107,7 +145,8 @@ static void srv_pm(void *arg)
         int fd = -2;
 
         while (tries++ < 20) {
-            fd = fd_open_request(p, "/dev/tty", RT_FDOP_OPEN, true);
+            fd = fd_open_request(p, "/dev/tty", RT_FDOP_OPEN, true,
+                                 0, false, false, NULL);
             if (fd >= 0)
                 break;
             rt_sleep_ticks(1);
@@ -401,18 +440,68 @@ void rt_fd_close_exec(struct rt_proc *p)
 long rt_fd_cloexec(struct rt_proc *p, int fd, long op, u64 flags)
 {
     struct rt_fd *slot;
-    long ret = -9;
+    long ret = -ES_EBADF;
     u64 d;
 
     if (!p)
         return ret;
     d = rt_spin_lock(&p->fd_lock);
-    slot = fd_lookup(p, fd);
-    if (slot) {
-        if (op == 2)
-            slot->cloexec = flags & FD_CLOEXEC;
-        ret = op == 1 ? (long)slot->cloexec : 0;
+    if (op == ES_F_DUPFD || op == ES_F_DUPFD_CLOEXEC) {
+        u32 i, used = 0;
+
+        if (flags >= RT_FD_MAX) {
+            ret = -ES_EINVAL;
+            goto out;
+        }
+        slot = fd_lookup(p, fd);
+        if (!slot)
+            goto out;
+        for (i = 0; i < RT_FD_MAX; i++)
+            if (p->fds[i].file)
+                used++;
+        if (used >= p->max_fd) {
+            ret = -ES_EMFILE;
+            goto out;
+        }
+        for (i = (u32)flags; i < RT_FD_MAX; i++) {
+            if (!p->fds[i].file) {
+                u64 gen = p->fds[i].generation + 1;
+
+                rt_open_file_get(slot->file);
+                p->fds[i] = *slot;
+                p->fds[i].generation = gen;
+                p->fds[i].reserved = false;
+                p->fds[i].cloexec = op == ES_F_DUPFD_CLOEXEC ? FD_CLOEXEC : 0;
+                ret = (long)i;
+                goto out;
+            }
+        }
+        ret = -ES_EMFILE;
+        goto out;
     }
+    slot = fd_lookup(p, fd);
+    if (!slot)
+        goto out;
+    switch (op) {
+    case ES_F_GETFD:
+        ret = (long)slot->cloexec;
+        break;
+    case ES_F_SETFD:
+        slot->cloexec = (u32)(flags & FD_CLOEXEC);
+        ret = 0;
+        break;
+    case ES_F_GETFL:
+        ret = slot->file->append ? (long)ES_O_APPEND : 0;
+        break;
+    case ES_F_SETFL:
+        slot->file->append = (flags & ES_O_APPEND) != 0;
+        ret = 0;
+        break;
+    default:
+        ret = -ES_EINVAL;
+        break;
+    }
+out:
     rt_spin_unlock(&p->fd_lock, d);
     return ret;
 }
@@ -432,7 +521,8 @@ static int vfs_check(struct rt_proc *p)
 }
 
 static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
-                           bool console)
+                           bool console, u32 req_rsv, bool append,
+                           bool cloexec, bool *is_dir_out)
 {
     struct rt_open_file *file;
     struct rt_fdreq req;
@@ -441,18 +531,29 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
     u64 d;
 
     if (!p)
-        return -22;
+        return -ES_EINVAL;
     if (!vfs_check(p) || (rt_ramfs_is_core_path(path) && (p->caps & CAP_USER) != CAP_USER))
-        return -1;
+        return -ES_EPERM;
     fd = rt_fd_reserve(p, &file);
     if (fd < 0)
         return fd;
     file->console = console;
+    file->append = append;
+    fd_copy_path(file->path, path, sizeof(file->path));
 
     d = rt_daif_save();
-    status = op == RT_FDOP_OPEN ? rt_msg_name_prefix_open(path) : -2;
-    if (status < 0)
-        status = rt_msg_name_open("/dev/ramfs");
+    if (op == RT_FDOP_OPEN) {
+        status = fd_route_open(path);
+    } else {
+        int pref = rt_msg_name_prefix_open(path);
+
+        if (pref >= 0) {
+            rt_msg_conn_detach(pref);
+            status = -ES_EROFS;
+        } else {
+            status = rt_msg_name_open("/dev/ramfs");
+        }
+    }
     if (status > 0)
         file->coid = status;
     rt_daif_load(d);
@@ -460,6 +561,7 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
     if (status > 0) {
         fd_zero(&req, sizeof(req));
         req.op = op;
+        req.rsv = req_rsv;
         for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
             req.data[i] = path[i];
         status = (int)rt_msg_send_fd(NULL, file, &req, NULL, 0, SRV_TICKS);
@@ -468,13 +570,40 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
         rt_fd_cancel(p, fd, file);
         return status;
     }
+    file->is_dir = op == RT_FDOP_OPEN &&
+        ((file->ocb >= RT_RAMFS_DIR_TAG && file->ocb < RT_UDP_OCB) ||
+         fd_is_proc_dir(path));
+    if (is_dir_out)
+        *is_dir_out = file->is_dir;
+    if (cloexec) {
+        d = rt_spin_lock(&p->fd_lock);
+        p->fds[fd].cloexec = FD_CLOEXEC;
+        rt_spin_unlock(&p->fd_lock, d);
+    }
     rt_fd_publish(p, fd, file);
     return fd;
 }
 
 int rt_fd_open(struct rt_proc *p, const char *kpath)
 {
-    return fd_open_request(p, kpath, RT_FDOP_OPEN, false);
+    return fd_open_request(p, kpath, RT_FDOP_OPEN, false, 0, false, false, NULL);
+}
+
+int rt_fd_open_flags(struct rt_proc *p, const char *kpath, u32 flags,
+                     bool *is_dir_out)
+{
+    return fd_open_request(p, kpath, RT_FDOP_OPEN, false, 0,
+                           (flags & ES_O_APPEND) != 0,
+                           (flags & ES_O_CLOEXEC) != 0, is_dir_out);
+}
+
+int rt_fd_create_flags(struct rt_proc *p, const char *kpath, u32 flags,
+                       bool strict_parent)
+{
+    return fd_open_request(p, kpath, RT_FDOP_CREATE, false,
+                           strict_parent ? RT_FDCREATE_STRICT_PARENT : 0u,
+                           (flags & ES_O_APPEND) != 0,
+                           (flags & ES_O_CLOEXEC) != 0, NULL);
 }
 
 long rt_fd_read_file(struct rt_open_file *file, char *kbuf, u32 len)
@@ -513,6 +642,7 @@ long rt_fd_write_file(struct rt_open_file *file, const char *kbuf, u32 len)
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_WRITE;
     req.ocb = file->ocb;
+    req.rsv = file->append ? RT_FDWRITE_APPEND : 0u;
     if (len > RT_FD_DATA)
         len = RT_FD_DATA;
     req.a = len;
@@ -590,30 +720,123 @@ int rt_fd_seek_whence(struct rt_proc *p, int fd, u64 off, u32 whence)
 
 long rt_fd_create(struct rt_proc *p, const char *kpath)
 {
-    return fd_open_request(p, kpath, RT_FDOP_CREATE, false);
+    return fd_open_request(p, kpath, RT_FDOP_CREATE, false, 0, false, false, NULL);
 }
 
-long rt_fd_unlink(struct rt_proc *p, const char *kpath)
+long rt_fd_mkdir(struct rt_proc *p, const char *kpath)
 {
     struct rt_fdreq req;
     int coid, r;
     u32 i;
 
-    if (!p)
-        return -22;
-    if (!vfs_check(p))
-        return -1;
-    coid = rt_msg_name_open(kpath);
+    if (!p || !kpath)
+        return -ES_EINVAL;
+    if (!vfs_check(p) || (rt_ramfs_is_core_path(kpath) && (p->caps & CAP_USER) != CAP_USER))
+        return -ES_EPERM;
+    coid = fd_route_open(kpath);
     if (coid < 0)
         return coid;
     fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_UNLINK;
+    req.op = RT_FDOP_MKDIR;
     for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
         req.data[i] = kpath[i];
     req.data[i] = '\0';
     r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
     rt_msg_conn_detach(coid);
     return r;
+}
+
+long rt_fd_unlink_flags(struct rt_proc *p, const char *kpath, u32 flags)
+{
+    struct rt_fdreq req;
+    int coid, r;
+    u32 i;
+
+    if (!p || !kpath)
+        return -ES_EINVAL;
+    if (!vfs_check(p) || (rt_ramfs_is_core_path(kpath) && (p->caps & CAP_USER) != CAP_USER))
+        return -ES_EPERM;
+    coid = fd_route_open(kpath);
+    if (coid < 0)
+        return coid;
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_UNLINK;
+    req.rsv = (flags & ES_AT_REMOVEDIR) ? RT_FDUNLINK_DIR : 0u;
+    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
+        req.data[i] = kpath[i];
+    req.data[i] = '\0';
+    r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
+    rt_msg_conn_detach(coid);
+    return r;
+}
+
+long rt_fd_unlink(struct rt_proc *p, const char *kpath)
+{
+    return rt_fd_unlink_flags(p, kpath, 0u);
+}
+
+long rt_fd_rename(struct rt_proc *p, const char *oldpath,
+                  const char *newpath, u32 flags)
+{
+    struct rt_fdrename rreq;
+    int coid, pref;
+    long r;
+
+    if (!p || !oldpath || !newpath)
+        return -ES_EINVAL;
+    if (!vfs_check(p) ||
+        ((rt_ramfs_is_core_path(oldpath) || rt_ramfs_is_core_path(newpath)) &&
+         (p->caps & CAP_USER) != CAP_USER))
+        return -ES_EPERM;
+    pref = rt_msg_name_prefix_open(oldpath);
+    if (pref >= 0) {
+        rt_msg_conn_detach(pref);
+        return -ES_EXDEV;
+    }
+    pref = rt_msg_name_prefix_open(newpath);
+    if (pref >= 0) {
+        rt_msg_conn_detach(pref);
+        return -ES_EXDEV;
+    }
+    coid = rt_msg_name_open("/dev/ramfs");
+    if (coid < 0)
+        return coid;
+    fd_zero(&rreq, sizeof(rreq));
+    rreq.req.op = RT_FDOP_RENAME;
+    rreq.req.a = flags;
+    fd_copy_path(rreq.req.data, oldpath, RT_FD_DATA);
+    fd_copy_path(rreq.dst, newpath, RT_FD_DATA);
+    r = rt_msg_send(coid, &rreq, sizeof(rreq), NULL, 0, CLOSE_TICKS);
+    rt_msg_conn_detach(coid);
+    return r;
+}
+
+long rt_fd_truncate(struct rt_proc *p, int fd, u32 length)
+{
+    struct rt_open_file *file;
+    struct rt_fdreq req;
+    long status;
+
+    if (!vfs_check(p))
+        return -ES_EPERM;
+    file = rt_fd_get(p, fd, NULL);
+    if (!file)
+        return -ES_EBADF;
+    if (file->console || file->kind != RT_FILE_REGULAR) {
+        rt_fd_put(file);
+        return -ES_EINVAL;
+    }
+    if (file->is_dir) {
+        rt_fd_put(file);
+        return -ES_EISDIR;
+    }
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_TRUNCATE;
+    req.ocb = file->ocb;
+    req.a = length;
+    status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
+    rt_fd_put(file);
+    return status;
 }
 
 long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
@@ -691,6 +914,8 @@ void rt_fd_fork(struct rt_proc *pp, struct rt_proc *cp)
 
     /* The child is still private. Share the open descriptions locally. */
     cp->max_fd = pp->max_fd;
+    cp->umask = pp->umask;
+    fd_copy_path(cp->cwd, pp->cwd, sizeof(cp->cwd));
     for (i = 0; i < RT_FD_MAX; i++) {
         if (pp->fds[i].reserved)
             continue;
@@ -776,12 +1001,9 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
         return -22;
     if (!vfs_check(p))
         return -1;
-    coid = rt_msg_name_open(kpath);
-    if (coid < 0) {
-        coid = rt_msg_name_open("/dev/ramfs");
-        if (coid < 0)
-            return coid;
-    }
+    coid = fd_route_open(kpath);
+    if (coid < 0)
+        return coid;
     fd_zero(&req, sizeof(req));
     req.op = RT_FDOP_STAT;
     for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
@@ -798,13 +1020,55 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
     return 0;
 }
 
-long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd)
+long rt_fd_fstat(struct rt_proc *p, int fd, u32 *mode, u32 *size,
+                 char *path_out, u32 path_cap)
+{
+    struct rt_open_file *file;
+    struct rt_fdreq req;
+    bool console;
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    file = rt_fd_get_stdio(p, fd, &console);
+    if (!file && !console)
+        return -ES_EBADF;
+    if (path_out && path_cap)
+        path_out[0] = '\0';
+    if (!file || file->console) {
+        if (file)
+            rt_fd_put(file);
+        if (mode)
+            *mode = 0x2190u;
+        if (size)
+            *size = 0;
+        return 0;
+    }
+    if (path_out && path_cap)
+        fd_copy_path(path_out, file->path, path_cap);
+    fd_zero(&req, sizeof(req));
+    req.op = RT_FDOP_FSTAT;
+    req.ocb = file->ocb;
+    r = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
+    rt_fd_put(file);
+    if (r < 0)
+        return r;
+    if (mode)
+        *mode = (u32)((u64)r >> 32);
+    if (size)
+        *size = (u32)r;
+    return 0;
+}
+
+long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd, u64 flags)
 {
     struct rt_open_file *replaced = NULL;
     struct rt_fd *old, *target;
-    long status = -9;
+    long status = -ES_EBADF;
     u64 d, generation;
 
+    if (flags & ~ES_O_CLOEXEC)
+        return -ES_EINVAL;
     if (!p || !fd_valid(newfd))
         return status;
     d = rt_spin_lock(&p->fd_lock);
@@ -817,7 +1081,7 @@ long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd)
         goto out;
     }
     if (target->file && target->reserved) {
-        status = -16;             /* a concurrent open owns this number */
+        status = -ES_EBUSY;             /* a concurrent open owns this number */
         goto out;
     }
     generation = target->generation + 1;
@@ -825,6 +1089,7 @@ long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd)
     rt_open_file_get(old->file);
     *target = *old;
     target->generation = generation;
+    target->cloexec = (flags & ES_O_CLOEXEC) ? FD_CLOEXEC : 0;
     status = newfd;
 out:
     rt_spin_unlock(&p->fd_lock, rt_daif_save());

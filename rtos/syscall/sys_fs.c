@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
+#include "include/rt_fsrv_int.h"
 #include "sys_internal.h"
 
 long sys_read(u64 *frame)
@@ -127,12 +128,151 @@ void sys_kpath_norm(char *p)
         p[i] = tmp[i];
 }
 
+static int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
+{
+    u32 i;
+
+    for (i = 0; i < max; i++) {
+        if (sys_copy_from_user_checked(&dst[i], (const void *)(uptr + i), 1))
+            return -ES_EFAULT;
+        if (!dst[i])
+            return 0;
+    }
+    return -ES_ENAMETOOLONG;
+}
+
+static void fs_copy_cwd(struct rt_proc *p, char *dst, u32 cap)
+{
+    u64 d = rt_spin_lock(&p->fd_lock);
+    u32 i;
+
+    for (i = 0; i + 1 < cap && p->cwd[i]; i++)
+        dst[i] = p->cwd[i];
+    dst[i] = '\0';
+    if (!dst[0] && cap >= 2) {
+        dst[0] = '/';
+        dst[1] = '\0';
+    }
+    rt_spin_unlock(&p->fd_lock, d);
+}
+
+static void fs_set_cwd(struct rt_proc *p, const char *path)
+{
+    u64 d = rt_spin_lock(&p->fd_lock);
+    u32 i;
+
+    for (i = 0; i + 1 < sizeof(p->cwd) && path[i]; i++)
+        p->cwd[i] = path[i];
+    p->cwd[i] = '\0';
+    rt_spin_unlock(&p->fd_lock, d);
+}
+
+int sys_resolve_path(struct rt_proc *p, int dirfd, u64 upath, char *out,
+                     u32 cap, bool allow_empty, bool *trailing_slash)
+{
+    char raw[96];
+    char combined[160];
+    const char *s;
+    u32 raw_len = 0, pos = 0, len = 1;
+    int rc;
+
+    if (!p || !out || cap < 2u)
+        return -ES_EINVAL;
+    rc = sys_copy_in_str_strict(raw, upath, sizeof(raw));
+    if (rc < 0)
+        return rc;
+    while (raw[raw_len])
+        raw_len++;
+    if (!raw_len) {
+        if (trailing_slash)
+            *trailing_slash = false;
+        if (allow_empty) {
+            out[0] = '\0';
+            return 0;
+        }
+        return -ES_ENOENT;
+    }
+    if (trailing_slash)
+        *trailing_slash = (raw_len > 1u && raw[raw_len - 1u] == '/');
+
+    if (raw[0] == '/') {
+        for (u32 i = 0; i <= raw_len; i++)
+            combined[i] = raw[i];
+    } else {
+        char base[RT_NAME_PATH];
+        u32 blen = 0;
+
+        if (dirfd == ES_AT_FDCWD) {
+            fs_copy_cwd(p, base, sizeof(base));
+        } else {
+            struct rt_open_file *file = rt_fd_get(p, dirfd, NULL);
+
+            if (!file)
+                return -ES_EBADF;
+            if (!file->is_dir || !file->path[0]) {
+                rt_fd_put(file);
+                return -ES_ENOTDIR;
+            }
+            u32 k;
+
+            for (k = 0; k + 1 < sizeof(base) && file->path[k]; k++)
+                base[k] = file->path[k];
+            base[k] = '\0';
+            rt_fd_put(file);
+        }
+        while (base[blen])
+            blen++;
+        if (blen + 1u + raw_len >= sizeof(combined))
+            return -ES_ENAMETOOLONG;
+        for (u32 i = 0; i < blen; i++)
+            combined[pos++] = base[i];
+        combined[pos++] = '/';
+        for (u32 i = 0; i <= raw_len; i++)
+            combined[pos++] = raw[i];
+    }
+
+    out[0] = '/';
+    out[1] = '\0';
+    s = combined;
+    for (;;) {
+        const char *comp;
+        u32 clen = 0;
+
+        while (*s == '/')
+            s++;
+        if (!*s)
+            break;
+        comp = s;
+        while (s[clen] && s[clen] != '/')
+            clen++;
+        s += clen;
+        if (clen == 1u && comp[0] == '.')
+            continue;
+        if (clen == 2u && comp[0] == '.' && comp[1] == '.') {
+            while (len > 1u && out[len - 1u] != '/')
+                len--;
+            if (len > 1u)
+                len--;
+            out[len] = '\0';
+            continue;
+        }
+        if (len + (len > 1u ? 1u : 0u) + clen >= cap)
+            return -ES_ENAMETOOLONG;
+        if (len > 1u)
+            out[len++] = '/';
+        for (u32 i = 0; i < clen; i++)
+            out[len++] = comp[i];
+        out[len] = '\0';
+    }
+    return 0;
+}
+
 static int sys_copy_in_path(char *path, u64 user, u32 size)
 {
-    if (sys_copy_in_str(path, user, size) < 0)
-        return -ES_EFAULT;
-    sys_kpath_norm(path);
-    return 0;
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    return sys_resolve_path(rt_cur->proc, ES_AT_FDCWD, user, path, size,
+                            false, NULL);
 }
 
 long sys_fdopen(u64 *frame)
@@ -410,18 +550,59 @@ long sys_lseek(u64 *frame)
 
 long sys_openat(u64 *frame)
 {
-    char kpath[48];
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    u32 flags = (u32)FR(2);
+    bool trailing = false, is_dir = false;
+    bool want_write = (flags & ES_O_ACCMODE) != 0 || (flags & ES_O_TRUNC) != 0;
+    bool want_dir = (flags & ES_O_DIRECTORY) != 0;
+    int fd;
     long r;
 
-    if (!rt_cur->proc)
+    if (!p)
         return -ES_EINVAL;
-    if (sys_copy_in_path(kpath, FR(1), sizeof(kpath)))
-        return -ES_EFAULT;
-    r = rt_fd_open(rt_cur->proc, kpath);
-    if (r == -2 && (FR(2) & 0x40)) {
-        r = rt_fd_create(rt_cur->proc, kpath);
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, &trailing);
+    if (r < 0)
+        return r;
+    if (trailing)
+        want_dir = true;
+
+    if (flags & ES_O_CREAT) {
+        if (trailing)
+            return -ES_EISDIR;
+        if (flags & ES_O_EXCL) {
+            if (rt_fd_fstatat(p, kpath, NULL, NULL) == 0)
+                return -ES_EEXIST;
+            return rt_fd_create_flags(p, kpath, flags, true);
+        }
+        fd = rt_fd_open_flags(p, kpath, flags, &is_dir);
+        if (fd == -ES_ENOENT)
+            return rt_fd_create_flags(p, kpath, flags, true);
+        if (fd < 0)
+            return fd;
+    } else {
+        fd = rt_fd_open_flags(p, kpath, flags, &is_dir);
+        if (fd < 0)
+            return fd;
     }
-    return r;
+
+    if (is_dir && want_write) {
+        rt_fd_close(p, fd);
+        return -ES_EISDIR;
+    }
+    if (!is_dir && want_dir) {
+        rt_fd_close(p, fd);
+        return -ES_ENOTDIR;
+    }
+    if (!is_dir && (flags & ES_O_TRUNC)) {
+        r = rt_fd_truncate(p, fd, 0u);
+        if (r < 0) {
+            rt_fd_close(p, fd);
+            return r;
+        }
+    }
+    return fd;
 }
 
 long sys_close(u64 *frame)
@@ -455,33 +636,343 @@ struct es_stat {
 _Static_assert(sizeof(struct es_stat) == 128, "stat size");
 _Static_assert(__builtin_offsetof(struct es_stat, blocks) == 64, "stat blocks");
 
+static u64 es_path_ino(const char *path)
+{
+    u64 h = 14695981039346656037ULL;
+    u32 i;
+
+    if (!path || !path[0] || (path[0] == '/' && !path[1]))
+        return 2ULL;
+    for (i = 0; path[i]; i++) {
+        h ^= (u64)(u8)path[i];
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
+static void es_fill_stat(struct es_stat *st, u32 mode, u32 size, u64 ino)
+{
+    fd_zero(st, sizeof(*st));
+    st->dev = 1;
+    st->ino = ino;
+    st->mode = mode;
+    st->nlink = (mode & 0xF000u) == 0x4000u ? 2u : 1u;
+    st->size = size;
+    st->blksize = 4096u;
+    st->blocks = ((u64)size + 511u) / 512u;
+}
+
+static long do_fstat(struct rt_proc *p, int fd, void *up)
+{
+    char path[RT_NAME_PATH];
+    struct es_stat st;
+    u32 mode = 0, size = 0;
+    long r;
+    u64 ino;
+
+    if (!sys_access_ok(up, sizeof(st)))
+        return -ES_EFAULT;
+    r = rt_fd_fstat(p, fd, &mode, &size, path, sizeof(path));
+    if (r < 0)
+        return r;
+    ino = path[0] ? es_path_ino(path) : (u64)((u32)fd + 1000u);
+    es_fill_stat(&st, mode, size, ino);
+    return rt_copy_to_user(up, &st, sizeof(st)) ? -ES_EFAULT : 0;
+}
+
+long sys_fstat(u64 *frame)
+{
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    return do_fstat(rt_cur->proc, (int)FR(0), (void *)FR(1));
+}
+
 long sys_newfstatat(u64 *frame)
 {
-    char kpath[48];
-    struct es_stat st = { .dev = 1, .ino = 2, .nlink = 1, .blksize = 4096 };
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    struct es_stat st;
     void *up = (void *)FR(2);
+    u32 flags = (u32)FR(3);
     u32 mode = 0, size = 0;
     long r;
 
-    if (!rt_cur->proc)
+    if (!p)
         return -ES_EINVAL;
-    if (sys_copy_in_path(kpath, FR(1), sizeof(kpath)))
-        return -ES_EFAULT;
     if (!sys_access_ok(up, sizeof(st)))
         return -ES_EFAULT;
-    if ((r = rt_fd_fstatat(rt_cur->proc, kpath, &mode, &size)) < 0)
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         (flags & ES_AT_EMPTY_PATH) != 0, NULL);
+    if (r < 0)
         return r;
-    st.mode = mode;
-    st.size = size;
-    st.blocks = ((u64)size + 511) / 512;
-    return rt_copy_to_user(up, &st, sizeof(st));
+    if (!kpath[0])
+        return do_fstat(p, (int)FR(0), up);
+    if ((r = rt_fd_fstatat(p, kpath, &mode, &size)) < 0)
+        return r;
+    es_fill_stat(&st, mode, size, es_path_ino(kpath));
+    return rt_copy_to_user(up, &st, sizeof(st)) ? -ES_EFAULT : 0;
+}
+
+long sys_getcwd(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kcwd[RT_NAME_PATH];
+    void *ubuf = (void *)FR(0);
+    u64 size = FR(1);
+    u32 len = 0;
+
+    if (!p)
+        return -ES_EINVAL;
+    fs_copy_cwd(p, kcwd, sizeof(kcwd));
+    while (kcwd[len])
+        len++;
+    len++;
+    if (size < len)
+        return -ES_ERANGE;
+    if (!sys_access_ok(ubuf, len))
+        return -ES_EFAULT;
+    return rt_copy_to_user(ubuf, kcwd, len) ? -ES_EFAULT : (long)len;
+}
+
+long sys_chdir(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    u32 mode = 0, size = 0;
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, ES_AT_FDCWD, FR(0), kpath, sizeof(kpath),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    r = rt_fd_fstatat(p, kpath, &mode, &size);
+    if (r < 0)
+        return r;
+    if ((mode & 0xF000u) != 0x4000u)
+        return -ES_ENOTDIR;
+    fs_set_cwd(p, kpath);
+    return 0;
+}
+
+long sys_fchdir(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    struct rt_open_file *file;
+    char kpath[RT_NAME_PATH];
+    u32 mode = 0, size = 0, i;
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    file = rt_fd_get(p, (int)FR(0), NULL);
+    if (!file)
+        return -ES_EBADF;
+    if (!file->is_dir || !file->path[0]) {
+        rt_fd_put(file);
+        return -ES_ENOTDIR;
+    }
+    for (i = 0; i + 1 < sizeof(kpath) && file->path[i]; i++)
+        kpath[i] = file->path[i];
+    kpath[i] = '\0';
+    rt_fd_put(file);
+
+    r = rt_fd_fstatat(p, kpath, &mode, &size);
+    if (r < 0)
+        return r;
+    if ((mode & 0xF000u) != 0x4000u)
+        return -ES_ENOTDIR;
+    fs_set_cwd(p, kpath);
+    return 0;
+}
+
+long sys_mkdirat(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    return rt_fd_mkdir(p, kpath);
+}
+
+long sys_unlinkat(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    u32 flags = (u32)FR(2);
+    bool trailing = false;
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    if (flags & ~ES_AT_REMOVEDIR)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, &trailing);
+    if (r < 0)
+        return r;
+    if (trailing && !(flags & ES_AT_REMOVEDIR))
+        return -ES_EISDIR;
+    return rt_fd_unlink_flags(p, kpath, flags);
+}
+
+static long do_renameat(u64 *frame, u32 flags)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char oldp[RT_FD_DATA], newp[RT_FD_DATA];
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, (int)FR(0), FR(1), oldp, sizeof(oldp),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    r = sys_resolve_path(p, (int)FR(2), FR(3), newp, sizeof(newp),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    return rt_fd_rename(p, oldp, newp, flags);
+}
+
+long sys_renameat(u64 *frame)
+{
+    return do_renameat(frame, 0u);
+}
+
+long sys_renameat2(u64 *frame)
+{
+    return do_renameat(frame, (u32)FR(4));
+}
+
+long sys_ftruncate(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+
+    if (!p)
+        return -ES_EINVAL;
+    if ((long)FR(1) < 0 || FR(1) > 4096ULL)
+        return -ES_EINVAL;
+    return rt_fd_truncate(p, (int)FR(0), (u32)FR(1));
+}
+
+long sys_faccessat(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    u32 mode = (u32)FR(2);
+    u32 st_mode = 0;
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    if (mode & ~7u)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    if (rt_ramfs_is_core_path(kpath) && (p->caps & CAP_USER) != CAP_USER)
+        return -ES_EPERM;
+    r = rt_fd_fstatat(p, kpath, &st_mode, NULL);
+    return r < 0 ? r : 0;
+}
+
+long sys_faccessat2(u64 *frame)
+{
+    u32 flags = (u32)FR(3);
+
+    if (flags & ~(ES_AT_EACCESS | ES_AT_SYMLINK_NOFOLLOW))
+        return -ES_EINVAL;
+    return sys_faccessat(frame);
+}
+
+long sys_fchmodat(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    if (rt_ramfs_is_core_path(kpath) && (p->caps & CAP_USER) != CAP_USER)
+        return -ES_EPERM;
+    r = rt_fd_fstatat(p, kpath, NULL, NULL);
+    return r < 0 ? r : 0;
+}
+
+long sys_utimensat(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    char kpath[RT_FD_DATA];
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    if (FR(2) && !sys_access_ok((const void *)FR(2), 32))
+        return -ES_EFAULT;
+    if (!FR(1)) {
+        struct rt_open_file *file = rt_fd_get(p, (int)FR(0), NULL);
+
+        if (!file)
+            return -ES_EBADF;
+        rt_fd_put(file);
+        return 0;
+    }
+    r = sys_resolve_path(p, (int)FR(0), FR(1), kpath, sizeof(kpath),
+                         false, NULL);
+    if (r < 0)
+        return r;
+    if (rt_ramfs_is_core_path(kpath) && (p->caps & CAP_USER) != CAP_USER)
+        return -ES_EPERM;
+    r = rt_fd_fstatat(p, kpath, NULL, NULL);
+    return r < 0 ? r : 0;
+}
+
+long sys_umask(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u64 d;
+    u32 old;
+
+    if (!p)
+        return -ES_EINVAL;
+    d = rt_spin_lock(&p->fd_lock);
+    old = p->umask;
+    p->umask = (u32)(FR(0) & 0777u);
+    rt_spin_unlock(&p->fd_lock, d);
+    return (long)old;
+}
+
+long sys_sync(u64 *frame)
+{
+    (void)frame;
+    return 0;
+}
+
+long sys_dup(u64 *frame)
+{
+    if (!rt_cur->proc)
+        return -ES_EINVAL;
+    return rt_fd_cloexec(rt_cur->proc, (int)FR(0), ES_F_DUPFD, 0);
 }
 
 long sys_dup3(u64 *frame)
 {
     if (!rt_cur->proc)
         return -ES_EINVAL;
-    return rt_fd_dup3(rt_cur->proc, (int)FR(0), (int)FR(1));
+    return rt_fd_dup3(rt_cur->proc, (int)FR(0), (int)FR(1), FR(2));
 }
 
 long sys_fcntl(u64 *frame)

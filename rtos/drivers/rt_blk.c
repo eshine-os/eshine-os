@@ -138,6 +138,9 @@ static void srv_blkdev(void *arg)
             r = (long)o->off;
             break;
         }
+        case RT_FDOP_FSTAT:
+            r = ((long)0x6180u) << 32;
+            break;
         case RT_FDOP_CLOSE: {
             struct blk_ocb *o = blk_ocb_get(req.ocb);
 

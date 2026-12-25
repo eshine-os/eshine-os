@@ -299,8 +299,8 @@ def gate_user_busybox_init(ctx):
     s.expect(" 0: ", 60.0, start=p)
 
 
-@gate("40.user.bsh", "default ash: one-shot, lookup failure, history, completion, Ctrl-C and session restart",
-      fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=400.0)
+@gate("40.user.bsh", "default ash: one-shot, history, completion, cwd/fs ops, redir/pipe, Ctrl-C and session restart",
+      fixture="vm0", artifacts=("elf", "busybox"), weight=2, timeout_s=480.0)
 def gate_user_bsh(ctx):
     s = ctx.s
     p = recipes.shell_line(s, "/bin/busybox sh -c 'echo bsh65-ok'")
@@ -335,6 +335,26 @@ def gate_user_bsh(ctx):
     s.expect("bin", 90.0, start=p)
     s.expect("etc", 30.0, start=p)
     s.expect("ash> ", 30.0, start=p)
+    repl("pwd", b"\n/")
+    repl("cd /bin && pwd", b"\n/bin")
+    repl("ls", b"hello")
+    repl("./hello", b"musl: hello from /bin/hello")
+    repl("cd .. && pwd", b"\n/")
+    repl("cd /etc && cat motd", b"eshine")
+    repl("cd /etc/motd; echo rc=$?", b"\nrc=2")
+    repl("cd /no-such-dir; echo rc=$?", b"\nrc=2")
+    repl("cd /proc && pwd", b"\n/proc")
+    repl("cat meminfo", b"MemTotal:")
+    repl("cd /tmp && mkdir d1 && cd d1 && pwd", b"\n/tmp/d1")
+    repl("echo line1 > a.txt && echo line2 >> a.txt && cat a.txt", b"\nline1\r\nline2")
+    repl("echo over > a.txt && cat a.txt", b"\nover")
+    repl("cp a.txt b.txt && cp a.txt b.txt && cat b.txt", b"\nover")
+    repl("mv b.txt c.txt && test ! -e b.txt && cat c.txt", b"\nover")
+    repl("touch t.txt && stat t.txt && echo touch-ok", b"\ntouch-ok")
+    repl("echo pipe-ok | cat", b"\npipe-ok")
+    repl("sync && echo sync-ok", b"\nsync-ok")
+    repl("cd /tmp && rm d1/a.txt && rm -r d1 && test ! -d d1 && echo clean-ok", b"\nclean-ok")
+    repl("cd / && pwd", b"\n/")
     p = recipes.shell_line(s, "sleep 9")
     s.expect("sleep 9", 30.0, start=p)
     after_echo = s.buf.index(b"sleep 9", p) + len(b"sleep 9")

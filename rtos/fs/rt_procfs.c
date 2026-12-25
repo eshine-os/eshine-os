@@ -213,15 +213,36 @@ static void handle_procfs(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         return;
     }
     case RT_FDOP_STAT:
-        if (req.path.name[5] == '/' && req.path.name[6] == 'm')
-            r = ((long)0x81A4u) << 32;
-        else if (req.path.name[5] == '/' && req.path.name[6] == 'c')
-            r = ((long)0x81A4u) << 32;
-        else if (req.path.name[5] == '/' && req.path.name[6] == 'i')
-            r = ((long)0x81A4u) << 32;
-        else
-            r = ((long)0x41EDu) << 32;
+        if (req.path.name[0] == '/' && req.path.name[1] == 'p' &&
+            req.path.name[2] == 'r' && req.path.name[3] == 'o' &&
+            req.path.name[4] == 'c') {
+            const char *sub = req.path.name + 5;
+
+            if (sub[0] == '\0' || (sub[0] == '/' && sub[1] == '\0'))
+                r = ((long)0x41EDu) << 32;
+            else if (sub[0] == '/' &&
+                     ((sub[1] == 'm' && sub[2] == 'e' && sub[3] == 'm') ||
+                      (sub[1] == 'c' && sub[2] == 'p' && sub[3] == 'u') ||
+                      (sub[1] == 'i' && sub[2] == 'n' && sub[3] == 't')))
+                r = ((long)0x81A4u) << 32;
+            else
+                r = -ES_ENOENT;
+        } else {
+            r = -ES_ENOENT;
+        }
         break;
+    case RT_FDOP_FSTAT: {
+        struct pf_ocb *o = req.ocb && req.ocb <= PF_OCB_MAX &&
+            pf_ocbs[req.ocb - 1].used ? &pf_ocbs[req.ocb - 1] : NULL;
+
+        if (!o)
+            r = -ES_EBADF;
+        else if (o->type == PF_T_TASK)
+            r = ((long)0x41EDu) << 32;
+        else
+            r = ((long)0x81A4u) << 32;
+        break;
+    }
     case RT_FDOP_CLOSE: {
         struct pf_ocb *o = req.ocb && req.ocb <= PF_OCB_MAX &&
             pf_ocbs[req.ocb - 1].used ? &pf_ocbs[req.ocb - 1] : NULL;

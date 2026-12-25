@@ -87,7 +87,7 @@ For the Linux-free quick start below, run `make ESHINE_PROFILE=4c run-lite`. The
 
 1. At `hypervisor>`, enter `vmcreate 0`, then `vmrun 0`.
 2. Wait for `init: inittab processed`. Enter `vmconsole 0`. Press Enter if the prompt is hidden.
-3. On a fresh `run-lite` checkout (without `/bin/busybox`), VM0 enters `rescue>`; enter `hello` and check for `run: exited code=0`. Once BusyBox is built, VM0 boots directly into `ash>`, where you run `/bin/hello`.
+3. On a fresh `run-lite` checkout (without `/bin/busybox`), VM0 enters `rescue>`; enter `hello` and check for `run: exited code=0`. Once BusyBox is built, VM0 boots directly into `ash>`, where you can run `/bin/hello` and common working-directory and RAMFS file commands (`cd`, `pwd`, `ls`, `mkdir`, `rm`, `cp`, `mv`, `touch`, `stat`, `sync`, redirection and pipes).
 4. Press **Ctrl+]** to return to EL2. Run `vmstat` and check for `[0] VM_RUNNING`.
 
 Leave VM0 running for the [Stage-2 test](#stage-2-fault-isolation), or exit QEMU with **Ctrl+A**, then **x**.
@@ -116,7 +116,7 @@ Gate 06 checks VM0's default `ash>` prompt, so build BusyBox once first (`script
 
 ### 4. Optional — run the same binary on Linux
 
-Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build/build-full-initramfs.sh) copies VM0's `/bin/hello` into VM2.
+Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. Source downloads show progress on interactive terminals, resume partial `.part` files after interruption, and fall back across pinned mirrors in `tools/artifacts.json` before verifying SHA-256 checksums. Set `ESHINE_DOWNLOAD_DIR` to reuse an existing download directory, `ESHINE_FETCH_MIRROR` to prepend a custom mirror base URL, or `https_proxy` / `ESHINE_PROXY` to route downloads through a proxy on the first attempt. The [initramfs builder](scripts/build/build-full-initramfs.sh) copies VM0's `/bin/hello` into VM2.
 
 1. Repeat step 2 (with BusyBox built, VM0 boots directly into `ash>` for `/bin/hello`) and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
 2. Wait for `Linux userland ready`. Enter `vmconsole 2` and press Enter to reveal `~ #`.
@@ -153,7 +153,7 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 Build-time resource definitions in [resources.py](scripts/build/resources.py) generate the platform and domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB. The same source builds the default 8c4g configuration, the four-core fixture, an isolated eight-core profile (`ESHINE_PROFILE=8c`), and a scalable 12-core / 8 GiB profile (`ESHINE_PROFILE=12c8g`) with high-PA backing above 4 GiB, waking idle secondary cores via directed GICv3 SGIs. At EL2, Stage-1 MMU maps multiple RAM and device windows from a bounded page-table pool using hardware `PARange` for `TCR_EL2.PS`, while Guest Stage-2 supports multi-window memory and passthrough devices, variable IPA widths (32–39 bits via per-VM `VTCR_EL2`), and transactional allocation with teardown reclamation from a bounded pool. The hypervisor also preserves full guest EL1/EL0 register context across vCPU switches, decouples console focus from scheduling eligibility, reserves hardware VMID 0 to avoid redundant switch-time TLB invalidations, and reports per-pCPU and per-vCPU runtime counters through `cpustat`.
 
-VM0 runs on two vCPUs with BusyBox `ash` as its default shell, controlled `rtctl`/`rttest` admin requests gated by per-request operator confirmation, and a minimal `rescue>` fallback when BusyBox is absent. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
+VM0 runs on two vCPUs with BusyBox `ash` as its default shell (supporting per-process working directories and common RAMFS file/directory commands, redirection and pipes), controlled `rtctl`/`rttest` admin requests gated by per-request operator confirmation, and a minimal `rescue>` fallback when BusyBox is absent. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 
 The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board boot and latency measurements remain open.
 

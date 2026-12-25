@@ -182,6 +182,38 @@ long sys_pipe(u64 *frame)
     return r;
 }
 
+long sys_pipe2(u64 *frame)
+{
+    struct rt_proc *p = rt_cur->proc;
+    u32 flags = (u32)FR(1);
+    int fds[2];
+    long r;
+
+    if (!p)
+        return -ES_EINVAL;
+    if (!(p->caps & CAP_MM))
+        return -ES_EPERM;
+    if (flags & ~(ES_O_CLOEXEC | 0x800u))
+        return -ES_EINVAL;
+    if (!sys_access_ok((void *)FR(0), sizeof(fds)))
+        return -ES_EFAULT;
+    r = rt_pipe_create(p);
+    if (r < 0)
+        return r;
+    fds[0] = (int)(r & 0xFFFFu);
+    fds[1] = (int)(((u64)r >> 16) & 0xFFFFu);
+    if (flags & ES_O_CLOEXEC) {
+        rt_fd_cloexec(p, fds[0], ES_F_SETFD, FD_CLOEXEC);
+        rt_fd_cloexec(p, fds[1], ES_F_SETFD, FD_CLOEXEC);
+    }
+    if (rt_copy_to_user((void *)FR(0), fds, sizeof(fds))) {
+        rt_fd_close(p, fds[0]);
+        rt_fd_close(p, fds[1]);
+        return -ES_EFAULT;
+    }
+    return 0;
+}
+
 long sys_futex(u64 *frame)
 {
     u64 uaddr = FR(0);

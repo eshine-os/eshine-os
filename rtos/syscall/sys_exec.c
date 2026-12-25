@@ -260,14 +260,10 @@ long sys_execve(u64 *frame)
         return -ES_EPERM;
     if (!rt_thr_single_leader(p))
         return -ES_EAGAIN;
-    rc = copy_string(path, FR(0), RT_FD_DATA, ES_ENAMETOOLONG);
+    rc = sys_resolve_path(p, ES_AT_FDCWD, FR(0), path, RT_FD_DATA,
+                          false, NULL);
     if (rc < 0)
         return rc;
-    if (!path[0])
-        return -ES_ENOENT;
-    sys_kpath_norm(path);
-    if (path[RT_FD_DATA - 1])
-        return -ES_ENAMETOOLONG;
     rc = rt_fd_fstatat(p, path, &mode, &size);
     if (rc < 0)
         return rc;
