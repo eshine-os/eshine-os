@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 bash tests/build/bootstrap-stamps.sh
+bash tests/build/fetch-artifact.sh
 work=${ESHINE_WORK:-$PWD/.work}
 mkdir -p "$work/tmp"
 tmp=$(mktemp -d "$(realpath "$work/tmp")/build-test-XXXXXXXX")
