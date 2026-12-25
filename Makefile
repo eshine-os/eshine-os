@@ -1,5 +1,28 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
+# Cleanup must work without dtc, valid generated dependencies or a toolchain.
+ESHINE_WORK ?= $(CURDIR)/.work
+ifneq ($(filter distclean,$(MAKECMDGOALS)),)
+ifneq ($(MAKECMDGOALS),distclean)
+$(error run distclean separately from other goals)
+endif
+export ESHINE_WORK
+.PHONY: distclean
+distclean:
+	@test -n "$$ESHINE_WORK" || { echo "empty ESHINE_WORK" >&2; exit 1; }
+	rm -rf build
+	rm -f eshine.elf guest2.elf guest2.bin rtos.elf rtos.bin rtos/ramfs.cpio \
+		tools/ramfs/bin/busybox tools/ramfs/bin/udpdemo tools/ramfs/bin/rtctl tools/ramfs/bin/rttest
+	rm -rf -- "$$ESHINE_WORK/host-test" "$$ESHINE_WORK/host-cov"
+	rm -f -- $(foreach bin,jsontest ztest cyclictest coreparse udpdemo,"$$ESHINE_WORK/logs/$(bin).map")
+	rm -f eshine.elf.[0-9]* guest2.elf.[0-9]* guest2.bin.[0-9]* rtos.elf.[0-9]* rtos.bin.[0-9]*
+	rm -f rtos/ramfs.cpio.[0-9]*
+	find . -maxdepth 1 -type f \( -name '*~' -o -name '*.orig' -o -name '*.rej' \) -delete
+	find common guest hypervisor rtos scripts tests tools userland \
+		-type d -name __pycache__ -prune -exec rm -rf {} + -o \
+		-type f \( -name '*.o' -o -name '*.d' -o -name '*.pyc' -o -name '*~' \
+		-o -name '*.orig' -o -name '*.rej' \) -exec rm -f {} +
+else
 CROSS   ?= aarch64-linux-gnu-
 CC      := $(CROSS)gcc
 
@@ -336,7 +359,6 @@ else
 	rm -rf build/qemu_virt/$(ESHINE_PROFILE)
 endif
 
-ESHINE_WORK ?= $(CURDIR)/.work
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\
             $(if $(MUSL_BUILD_DIR),$(MUSL_BUILD_DIR),$(ESHINE_WORK)/musl-build))
 CJSONDIR ?= $(if $(ESHINE_CJSON_DIR),$(ESHINE_CJSON_DIR),\
@@ -398,3 +420,4 @@ host-test host-cov: resources
 	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda" "$(unit_dir)/stage2.gcda",:)
 	@"$(unit_dir)/unit"
 	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno" "$(unit_dir)/stage2.gcno",:)
+endif # distclean

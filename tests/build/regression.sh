@@ -112,4 +112,17 @@ for f in init bin/busybox bin/hello etc/motd; do echo test > "fixture/$f"; done
 python3 tools/image/mkinitcpio.py fixture --size 8388608 > slot.cpio
 python3 tools/image/check_initramfs.py slot.cpio
 reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
+# Cleanup spans profiles and must ignore stale dependency files.
+mkdir -p build/qemu_virt/io-linux build/rk3588 .work/host-test .work/cache
+touch .work/cache/keep .work/host-test/unit rtos.bin.123 tools/ramfs/bin/busybox
+echo 'invalid dependency' > build/qemu_virt/guest2.d
+for pass in 1 2; do
+    build ESHINE_PROFILE=8c4g DTC= distclean
+    for path in build eshine.elf guest2.bin rtos.bin rtos.bin.123 rtos/ramfs.cpio \
+                tools/ramfs/bin/{busybox,rtctl,rttest} .work/host-test; do
+        test ! -e "$path"
+    done
+    test -f .work/cache/keep
+    sha256sum -c shipped.sha256
+done
 echo 'build regression: PASS'
