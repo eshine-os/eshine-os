@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+#ifndef ESHINE_IO_H
+#define ESHINE_IO_H
+#include <stdbool.h>
+#include "kernel/include/types.h"
+#include "kernel/include/console.h"
+#define REG32(a) (*(volatile u32 *)(u64)(a))
+#define REG64(a) (*(volatile u64 *)(u64)(a))
+#define VALID (1UL << 63)
+#define SID(i) (16UL + 8UL * (i))
+#define LPI(i) (8192UL + (i))
+#define MSI 0x08090040UL
+#define DATA(i) (0x200000UL + (i) * 0x10000UL)
+#define QUEUE 0x100000UL
+#define REQUIRE(x)                                                                                 \
+    do {                                                                                           \
+        if (!(x))                                                                                  \
+            io_fail(__FILE__ " " #x, __LINE__);                                                    \
+    } while (0)
+static inline void barrier_io(void)
+{
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+void io_fail(const char *why, u32 line) __attribute__((noreturn));
+void io_test(void) __attribute__((noreturn));
+void io_lpi(u64 id);
+void its_init(void);
+void its_bind(u32 i, bool bind);
+void smmu_init(void);
+void smmu_bind(u32 i, u64 ram, bool data);
+void smmu_detach(u32 i);
+void smmu_check(u32 i, u64 fault);
+#endif

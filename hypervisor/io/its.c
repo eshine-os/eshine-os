@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+#include "io.h"
+#include "platform/platform.h"
+
+#define ITS 0x8080000UL
+#define RD PLAT_GICR_RD_BASE
+#define TABLE __attribute__((aligned(65536)))
+static u8 device[65536] TABLE, collection[65536] TABLE;
+static u8 pending[65536] TABLE, property[65536] TABLE;
+static u8 itt[2][256] __attribute__((aligned(256)));
+static u64 cmds[128][4] __attribute__((aligned(4096)));
+static u32 tail;
+
+static void send(u64 op, u64 arg, u64 target)
+{
+    REQUIRE(tail < 128);
+    cmds[tail][0] = op;
+    cmds[tail][1] = arg;
+    cmds[tail][2] = target;
+    barrier_io();
+    REG64(ITS + 0x88) = ++tail * 32;
+    for (u32 n = 0; n < 1000000; n++)
+        if (REG64(ITS + 0x90) == tail * 32)
+            return;
+    io_fail("ITS command", __LINE__);
+}
+void its_bind(u32 i, bool bind)
+{
+    u64 dev = SID(i) << 32;
+    if (!bind)
+        send(dev | 15, 0, 0);                           /* DISCARD */
+    send(dev | 8, 0, (u64)itt[i] | (bind ? VALID : 0)); /* MAPD */
+    if (bind)
+        send(dev | 10, LPI(i) << 32, 0); /* MAPTI event 0 */
+    send(5, 0, 0);                       /* SYNC redistributor 0 */
+}
+void its_init(void)
+{
+    REQUIRE(REG32(RD + 8) & 1);
+    REQUIRE(REG64(ITS + 8) & 1);
+    /* INTIDs 8192 and 8193, Group 1, priority 0x80, enabled. */
+    property[0] = property[1] = 0x83;
+    REG64(RD + 0x70) = (u64)property | 13;
+    REG64(RD + 0x78) = (u64)pending;
+    barrier_io();
+    REG32(RD) = 1;
+    REQUIRE(REG32(RD) & 1);
+    /* Locate the device and collection tables by BASER type. */
+    u32 found = 0;
+    for (u32 i = 0; i < 8; i++) {
+        u64 addr = ITS + 0x100 + i * 8;
+        u32 type = (REG64(addr) >> 56) & 7;
+        if (type != 1 && type != 4)
+            continue;
+        REG64(addr) = VALID | (2UL << 8) | (u64)(type == 1 ? device : collection);
+        REQUIRE(REG64(addr) & VALID);
+        found |= 1u << type;
+    }
+    REQUIRE(found == ((1u << 1) | (1u << 4)));
+    REG64(ITS + 0x80) = VALID | (u64)cmds;
+    REG32(ITS) = 1;
+    send(9, 0, VALID); /* MAPC collection 0, CPU 0 */
+}

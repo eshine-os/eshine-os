@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#ifdef ESHINE_IO_TEST
+#include "io/io.h"
+#endif
 #include "kernel/include/err_handler.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
@@ -126,6 +129,13 @@ static void guest_vtimer_irq(void)
 static u64 dispatch_irq(bool guest)
 {
     u64 intid = gicv3_claim();
+#ifdef ESHINE_IO_TEST
+    if (intid >= 8192) {
+        io_lpi(intid);
+        gicv3_eoi_drop(intid);
+        return 0;
+    }
+#endif
 
     if (guest)
         vm_count_event(cur_vcpu, VM_TRAP_IRQ);

@@ -46,6 +46,13 @@ BOARD_DIR := $(BOARD_DIR)/$(ESHINE_PROFILE)
 else ifneq ($(ESHINE_PROFILE),4c)
 $(error unsupported ESHINE_PROFILE=$(ESHINE_PROFILE))
 endif
+ifeq ($(ESHINE_IO_TEST),1)
+ifneq ($(BOARD)/$(ESHINE_PROFILE),qemu_virt/8c4g)
+$(error ESHINE_IO_TEST requires qemu_virt/8c4g)
+endif
+BOARD_DIR := build/qemu_virt/io-test
+BOARD_CFLAGS += -DESHINE_IO_TEST
+endif
 RESOURCE_DIR := $(BOARD_DIR)/resources/$(ESHINE_PROFILE)
 BOARD_CFLAGS += -I$(RESOURCE_DIR)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
@@ -55,6 +62,9 @@ DRIVERS := $(filter-out hypervisor/drivers/serial/pl011.c hypervisor/drivers/ser
              $(call by_name,$(wildcard hypervisor/drivers/*.c hypervisor/drivers/*/*.c))) $(UART_SRC)
 CSRCS := $(call by_name,$(wildcard hypervisor/kernel/*.c hypervisor/kernel/*/*.c)) $(DRIVERS) \
          $(wildcard hypervisor/arch/arm64/mm/*.c)
+ifeq ($(ESHINE_IO_TEST),1)
+CSRCS += hypervisor/io/smmu.c hypervisor/io/its.c hypervisor/io/passthrough.c
+endif
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
 OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o common/shell_core_el2.o)
 
