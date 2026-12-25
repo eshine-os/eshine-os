@@ -227,6 +227,10 @@ static int create_reserved(u32 id)
         console_unlock();
         return -1;
     }
+#ifdef ESHINE_IO_LINUX
+    if (vm_is_linux(id))
+        io_linux_start(id - 1);
+#endif
     flags = vm_slot_lock(id);
     vm_transition(vm, VM_CREATED);
     vm_slot_unlock(id, flags);

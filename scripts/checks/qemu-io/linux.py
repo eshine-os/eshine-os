@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, "tools/verify")
 from gatesuite.session import QemuSession
-from gatesuite.gates.full_linux import boot, shell, running
+from gatesuite.gates.full_linux import boot, shell, running, host
 from gatesuite import recipes
 
 run = Path(sys.argv[1])
@@ -30,15 +30,39 @@ def prepare(i):
     shell(s, 'rw() { dd if=/tmp/ref of=$d oflag=direct bs=4096 && check; }')
 
 
+def validate_drain(lines):
+    # Only VM1 reads LBA 0x900. Match its CID and backend, since both
+    # controllers can reuse the same command identifiers.
+    reads = [(n, m[1]) for n, line in enumerate(lines)
+             if (m := re.fullmatch(r"pci_nvme_read cid (\d+) nsid 1 nlb 256 count 131072 lba 0x900", line))]
+    (start, cid), = reads
+    cfg = "pci_cfg_write nvme 00:02.0 "
+    mask = lines.index(cfg + "@0x42 <- 0xc000", start)
+    done = lines.index(f"pci_nvme_rw_cb cid {cid} blk 'd1'", start)
+    off = lines.index(cfg + "@0x4 <- 0x0", mask)
+    flr = lines.index(cfg + "@0x88 <- 0x8000", off)
+    assert mask < done < off < flr, (mask, done, off, flr)
+    assert any(x.startswith("pci_nvme_mmio_stopped ") for x in lines[mask:off])
+    assert lines[flr + 1].startswith("pci_nvme_pci_reset ")
+    enable = lines.index(cfg + "@0x4 <- 0x6", flr)
+    assert any(" sid=0x10 " in x for x in lines[start:mask])
+    assert any("requester_id 0x18" in x for x in lines[flr:enable])
+    assert not any("requester_id 0x10" in x for x in lines[mask:enable])
+    assert not any(" sid=0x10 " in x or "blk 'd1'" in x for x in lines[off:enable])
+    print("VM1 read CID", cid, "submit/mask/callback/BME off/FLR", start, mask, done, off, flr)
+
+
 def validate():
     assert s.buf.count(b"SMMU fault SID/IOVA ") == 2
     for pair in (b"10/00000000c0030ffc", b"18/0000000080030ffc"):
         assert pair in s.buf
     assert not re.search(rb"IO FAIL|I/O error|controller is down|nobody cared", s.buf)
     resets = 0
-    seen = {4: [], 5: []}
+    seen = {4: [], 5: [], 6: []}
     translated = set()
-    for line in (run / "trace").open():
+    lines = (run / "trace").read_text().splitlines()
+    validate_drain(lines)
+    for line in lines:
         if line.startswith("pci_nvme_pci_reset "):
             resets += 1
         if line.startswith("gicv3_its_translation_write "):
@@ -59,14 +83,15 @@ def validate():
     assert translated == {16, 24}
     # Both controllers boot, then B brackets A's I/O. Following A's
     # FLR, B must progress before A's first new interrupt.
-    # Two power-on resets, two after the isolation probes, one on reboot.
-    assert resets == 5
+    # Two power-on resets, two probe resets, PSCI reboot and host kill.
+    assert resets == 6
     assert re.search("BA+B", "".join("A" if x == "0x10" else "B" for x in seen[4]))
-    assert seen[5].index("0x10") > 0
+    for epoch in (5, 6):
+        assert seen[epoch].index("0x10") > 0
     for i in (1, 2):
         with (run / f"d{i}").open("rb") as disk:
             assert disk.read(4096) == f"domain{i}\n".encode().ljust(4096, b"\0")
-    print("ITS events before/after VM1 FLR", len(seen[4]), len(seen[5]))
+    print("ITS events before/after VM1 FLR", len(seen[4]), len(seen[5]), len(seen[6]))
 
 
 if not __debug__:
@@ -104,11 +129,27 @@ try:
     attach(1)
     prepare(1)
     shell(s, 'check && rw')
+    # Consume VM1's read budget, then leave the second direct read outstanding.
+    shell(s, 'read128() { dd if=$d of=/dev/null iflag=direct bs=131072 count=1 skip=$1; }')
+    shell(s, 'pending() { read128 8 || return 1; read128 9 >/dev/null 2>&1 & pid=$!; '
+             'while read r w </sys/block/nvme0n1/inflight && test "$r" = 0; do kill -0 $pid || break; done; test "$r" -gt 0; }; pending')
+    recipes.escape_pump(s)
+    out = host(s, 'vmkill 1', 'killed (host authority)')
+    assert b'IO FLR complete' in out
+    attach(2)
+    stopped = count()
+    shell(s, 'kill -0 $job')
+    recipes.escape_pump(s)
+    host(s, 'vmcreate 1', 'vm1: CREATED')
+    host(s, 'vmrun 1', 'Linux userland ready')
+    attach(1)
+    prepare(1)
+    shell(s, 'check && rw')
     recipes.escape_pump(s)
     attach(2)
     shell(s, 'touch /tmp/end && wait $job && check')
     after = count()
-    assert after > during
+    assert after > stopped > during
     print("VM2 MSI", first, during, after)
     recipes.escape_pump(s)
     attach(1)
@@ -121,4 +162,4 @@ try:
 finally:
     s.close()
 validate()
-print("RESULT PASS dual Linux NVMe DMA/ITS and VM1 reset")
+print("RESULT PASS dual Linux NVMe DMA/ITS and VM1 reboot and in-flight stop")

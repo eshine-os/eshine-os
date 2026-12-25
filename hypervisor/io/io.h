@@ -36,6 +36,7 @@ struct eshine_vm;
 #define SPI(i) (80U + (i))
 void io_linux_init(void);
 void io_linux_add(struct eshine_vm *vm);
+void io_linux_start(u32 i);
 void io_linux_stop(u32 i);
 bool io_config(u32 i, u64 ipa, u64 iss, u64 *regs);
 #endif

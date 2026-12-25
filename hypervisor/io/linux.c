@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "drivers/include/vgic.h"
 #include "io.h"
+#include "kernel/include/spinlock.h"
 #include "kernel/include/sched.h"
 #include "kernel/include/vm_internal.h"
 #include "reset.h"
@@ -13,6 +14,8 @@ _Static_assert(PLAT_VM1_RAM_SIZE == 0x40000000 && PLAT_VM2_RAM_SIZE == 0x4000000
                    VM_RAM_IPA == 0x40000000,
                "unexpected DMA window");
 static const u64 ram[] = {PLAT_VM1_RAM_PA, PLAT_VM2_RAM_PA};
+static u64 cmd_lock, route_lock[2];
+static bool live[2];
 static u32 probe[2][6], msix[2];
 
 void io_fail(const char *why, u32 line)
@@ -33,10 +36,16 @@ void io_lpi(u64 id)
     u32 spi = SPI(i);
     struct eshine_vm *vm = &vm_table[i + 1];
 
+    u64 flags = el2_spin_acquire(&route_lock[i], true, false);
+    if (!live[i]) {
+        el2_spin_release(&route_lock[i], flags, false);
+        return;
+    }
     vgic_dist_mmio_write(&vm->vgic, 0x200 + (spi / 32) * 4, 1U << (spi % 32), 4);
     for (u32 v = 0; v < 2; v++)
         if (vgic_spi_pending_for(&vm->vgic, v))
             sched_poke_cpu(vm_host_cpu(i + 1, v));
+    el2_spin_release(&route_lock[i], flags, false);
 }
 
 /* Expose one function at slot 1. BAR sizing must never move the physical
@@ -104,7 +113,7 @@ static void setup(u32 i)
 }
 
 /* Issue a real Identify into the peer PA before either Linux starts.
- * Leave both private S2 roots installed for the native drivers. */
+ * Release the probe mappings before creating the guests. */
 static void denied(u32 i)
 {
     u64 b = BAR(i), cfg = CFG(i), base = ram[i] + 0x20000;
@@ -146,7 +155,7 @@ void io_linux_init(void)
         smmu_bind(i, ram[i], true);
         setup(i);
         denied(i);
-        its_bind(i, true);
+        smmu_detach(i);
     }
 }
 
@@ -158,13 +167,44 @@ void io_linux_add(struct eshine_vm *vm)
     vm->devices[vm->n_dev++] = (struct vm_device){BAR(0), BAR(i), 0x6000, S2_ATTR_DEVICE, 0};
 }
 
-/* This fixture exercises Linux's orderly shutdown only, with fixed ownership. */
+/* Serialize the shared command queues, never the NVMe drain. */
+void io_linux_start(u32 i)
+{
+    u64 flags = el2_spin_acquire(&cmd_lock, true, false);
+    smmu_bind(i, ram[i], true);
+    its_bind(i, true);
+    el2_spin_release(&cmd_lock, flags, false);
+
+    flags = el2_spin_acquire(&route_lock[i], true, false);
+    live[i] = true;
+    el2_spin_release(&route_lock[i], flags, false);
+}
+
+/* Last vCPU out. QEMU drains block requests on CC.EN clear. Keep DMA
+ * translations and the old guest's memory pinned until RDY clears. */
 void io_linux_stop(u32 i)
 {
-    u64 cfg = CFG(i);
+    u64 cfg = CFG(i), b = BAR(i);
+    u64 flags = el2_spin_acquire(&route_lock[i], true, false);
+    live[i] = false;
+    el2_spin_release(&route_lock[i], flags, false);
+
+    REG16(cfg + msix[i] + 2) = 0xc000; /* MSI-X enabled, function masked */
+    barrier_io();
+    if (REG16(cfg + 4) & 2) {
+        REG32(b + 0x14) = 0;
+        barrier_io();
+        for (u32 n = 0; n < 1000000 && (REG32(b + 0x1c) & 1); n++) {
+        }
+        REQUIRE(!(REG32(b + 0x1c) & 1));
+    }
     REG16(cfg + 4) = 0;
-    REG16(cfg + msix[i] + 2) = 0x8000;
+    barrier_io();
     REQUIRE(reset_function(cfg));
+    flags = el2_spin_acquire(&cmd_lock, true, false);
+    its_bind(i, false);
+    smmu_detach(i);
     smmu_check(i, 0);
+    el2_spin_release(&cmd_lock, flags, false);
     console_puts("IO FLR complete\n");
 }

@@ -25,11 +25,16 @@ for i in "${!files[@]}"; do
 done
 for i in 1 2; do
     truncate -s 32M "$run/d$i"
-    args+=(-drive "file=$run/d$i,format=raw,if=none,id=d$i"
+    throttle=
+    if ((i == 1)); then
+        throttle=,throttling.bps-read=32768
+    fi
+    args+=(-drive "file=$run/d$i,format=raw,if=none,id=d$i$throttle"
            -device "nvme,drive=d$i,serial=domain$i,addr=$((i+1)).0,msix-exclusive-bar=on")
 done
 "$ESHINE_QEMU" --version
-printf '%s\n' smmuv3_translate_success gicv3_its_translation_write pci_nvme_pci_reset > "$run/events"
+printf '%s\n' smmuv3_translate_success gicv3_its_translation_write pci_nvme_pci_reset \
+    pci_cfg_write pci_nvme_read pci_nvme_rw_cb pci_nvme_mmio_stopped > "$run/events"
 python3 scripts/checks/qemu-io/linux.py "$run" "$ESHINE_QEMU" \
     -trace "events=$run/events,file=$run/trace" \
     -M virt,virtualization=on,gic-version=3,its=on,iommu=smmuv3,highmem-ecam=off \
