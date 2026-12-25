@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#if defined(ESHINE_IO_TEST) || defined(ESHINE_IO_LINUX)
+#include "io/io.h"
+#endif
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
@@ -81,6 +84,11 @@ void main(void)
     obs_cpu_init(0U);
     sched_frt_init();
     vcpu_init();
+#ifdef ESHINE_IO_LINUX
+    io_linux_init();
+#elif defined(ESHINE_IO_TEST)
+    io_test();
+#endif
     console_puts("\n" ESHINE_BANNER "\n");
     LOG_INF("log core up, mods=%u\n", elog_mod_count());
     __asm__ volatile("msr daifclr, #2");

@@ -2,6 +2,9 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "kernel/include/spinlock.h"
 #include "kernel/include/err_handler.h"
+#ifdef ESHINE_IO_LINUX
+#include "io/io.h"
+#endif
 #include "arch/arm64/include/mm.h"
 #include "kernel/include/console.h"
 #include "kernel/include/obs.h"
@@ -212,6 +215,10 @@ static int create_reserved(u32 id)
         }
     }
 
+#ifdef ESHINE_IO_LINUX
+    if (vm_is_linux(id))
+        io_linux_add(vm);
+#endif
     if (stage2_build(&vm->space, vm->vmid, vm->mem, vm->n_mem,
                      vm->devices, vm->n_dev) != 0) {
         console_lock();
@@ -220,6 +227,10 @@ static int create_reserved(u32 id)
         console_unlock();
         return -1;
     }
+#ifdef ESHINE_IO_LINUX
+    if (vm_is_linux(id))
+        io_linux_start(id - 1);
+#endif
     flags = vm_slot_lock(id);
     vm_transition(vm, VM_CREATED);
     vm_slot_unlock(id, flags);
@@ -469,6 +480,10 @@ static u64 retire_slot(u32 id, u64 reason)
             console_puts("console -> host\n");
     }
     if (reason != VCPU_YIELD && reason != HOST_PAUSE) {
+#ifdef ESHINE_IO_LINUX
+        if (vm_is_linux(id))
+            io_linux_stop(id - 1);
+#endif
         virtio_net_reset(vm);
         virtio_rng_reset(vm);
         virtio_con_reset(vm);

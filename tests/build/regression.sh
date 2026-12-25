@@ -61,6 +61,13 @@ cmp original.elf eshine.elf
 test -s build/qemu_virt/8c4g/eshine.elf
 test -s build/qemu_virt/8c4g/eshine-vm1.dtb
 test -s build/qemu_virt/8c4g/eshine-linux.dtb
+# The optional Linux PCI fixture must leave the default images intact.
+cp build/qemu_virt/8c4g/eshine.elf dual.elf
+build ESHINE_PROFILE=8c4g ESHINE_IO_LINUX=1
+test -s build/qemu_virt/io-linux/eshine.elf
+cmp dual.elf build/qemu_virt/8c4g/eshine.elf
+reject 'ESHINE_IO_LINUX requires standalone' build ESHINE_IO_LINUX=1
+reject 'ESHINE_IO_LINUX requires standalone' build ESHINE_PROFILE=8c4g ESHINE_IO_LINUX=1 ESHINE_IO_TEST=1
 cmp original.elf eshine.elf
 reject '8c4g requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=8c4g
 build ESHINE_PROFILE=8c
@@ -105,4 +112,17 @@ for f in init bin/busybox bin/hello etc/motd; do echo test > "fixture/$f"; done
 python3 tools/image/mkinitcpio.py fixture --size 8388608 > slot.cpio
 python3 tools/image/check_initramfs.py slot.cpio
 reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
+# Cleanup spans profiles and must ignore stale dependency files.
+mkdir -p build/qemu_virt/io-linux build/rk3588 .work/host-test .work/cache
+touch .work/cache/keep .work/host-test/unit rtos.bin.123 tools/ramfs/bin/busybox
+echo 'invalid dependency' > build/qemu_virt/guest2.d
+for pass in 1 2; do
+    build ESHINE_PROFILE=8c4g DTC= distclean
+    for path in build eshine.elf guest2.bin rtos.bin rtos.bin.123 rtos/ramfs.cpio \
+                tools/ramfs/bin/{busybox,rtctl,rttest} .work/host-test; do
+        test ! -e "$path"
+    done
+    test -f .work/cache/keep
+    sha256sum -c shipped.sha256
+done
 echo 'build regression: PASS'

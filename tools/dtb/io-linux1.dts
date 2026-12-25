@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) 2026 Julian Chu */
+/include/ "linux1.dts"
+/include/ "io-linux.dtsi"
+&frame { arm,msi-base-spi = <80>; };
