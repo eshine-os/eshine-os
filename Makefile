@@ -53,6 +53,13 @@ endif
 BOARD_DIR := build/qemu_virt/io-test
 BOARD_CFLAGS += -DESHINE_IO_TEST
 endif
+ifeq ($(ESHINE_IO_LINUX),1)
+ifneq ($(BOARD)/$(ESHINE_PROFILE)/$(ESHINE_IO_TEST),qemu_virt/8c4g/)
+$(error ESHINE_IO_LINUX requires standalone qemu_virt/8c4g)
+endif
+BOARD_DIR := build/qemu_virt/io-linux
+BOARD_CFLAGS += -DESHINE_IO_LINUX
+endif
 RESOURCE_DIR := $(BOARD_DIR)/resources/$(ESHINE_PROFILE)
 BOARD_CFLAGS += -I$(RESOURCE_DIR)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
@@ -64,6 +71,9 @@ CSRCS := $(call by_name,$(wildcard hypervisor/kernel/*.c hypervisor/kernel/*/*.c
          $(wildcard hypervisor/arch/arm64/mm/*.c)
 ifeq ($(ESHINE_IO_TEST),1)
 CSRCS += hypervisor/io/smmu.c hypervisor/io/its.c hypervisor/io/passthrough.c
+endif
+ifeq ($(ESHINE_IO_LINUX),1)
+CSRCS += hypervisor/io/smmu.c hypervisor/io/its.c hypervisor/io/linux.c
 endif
 ASRCS := $(wildcard hypervisor/arch/arm64/*.S)
 OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core_el2.o common/shell_core_el2.o)
@@ -81,6 +91,10 @@ $(error $(ESHINE_PROFILE) requires dtc)
 endif
 $(BOARD_DIR)/eshine-vm1.dtb: private DTS := $(RESOURCE_DIR)/linux1.dts
 $(BOARD_DIR)/eshine-linux.dtb: private DTS := $(RESOURCE_DIR)/linux2.dts
+ifeq ($(ESHINE_IO_LINUX),1)
+$(BOARD_DIR)/eshine-vm1.dtb: private DTS := tools/dtb/io-linux1.dts
+$(BOARD_DIR)/eshine-linux.dtb: private DTS := tools/dtb/io-linux2.dts
+endif
 else
 all: guest2.bin
 endif
@@ -165,7 +179,7 @@ endif
 $(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE | resources
 	@mkdir -p $(@D)
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
-	$(if $(strip $(DTC)),$(DTC) -i tools/dtb -q -I dts -O dtb -o "$$tmp" $(or $(DTS),$<),cp tools/dtb/$(@F) "$$tmp"); \
+	$(if $(strip $(DTC)),$(DTC) $(if $(filter 1,$(ESHINE_IO_LINUX)),-i $(RESOURCE_DIR)) -i tools/dtb -q -I dts -O dtb -o "$$tmp" $(or $(DTS),$<),cp tools/dtb/$(@F) "$$tmp"); \
 	python3 scripts/build/check_dtb.py $(RESOURCE_DIR)/report.json $(@F) "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: private EL2_CFLAGS += -Wa,-I$(BOARD_DIR)

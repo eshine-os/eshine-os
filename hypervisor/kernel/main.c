@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-#ifdef ESHINE_IO_TEST
+#if defined(ESHINE_IO_TEST) || defined(ESHINE_IO_LINUX)
 #include "io/io.h"
 #endif
 #include "arch/arm64/include/mm.h"
@@ -84,7 +84,9 @@ void main(void)
     obs_cpu_init(0U);
     sched_frt_init();
     vcpu_init();
-#ifdef ESHINE_IO_TEST
+#ifdef ESHINE_IO_LINUX
+    io_linux_init();
+#elif defined(ESHINE_IO_TEST)
     io_test();
 #endif
     console_puts("\n" ESHINE_BANNER "\n");

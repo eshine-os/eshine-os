@@ -8,7 +8,7 @@
 #define TABLE __attribute__((aligned(65536)))
 static u8 device[65536] TABLE, collection[65536] TABLE;
 static u8 pending[65536] TABLE, property[65536] TABLE;
-static u8 itt[2][256] __attribute__((aligned(256)));
+static u8 itt[2][4096] __attribute__((aligned(256)));
 static u64 cmds[128][4] __attribute__((aligned(4096)));
 static u32 tail;
 
@@ -28,11 +28,19 @@ static void send(u64 op, u64 arg, u64 target)
 void its_bind(u32 i, bool bind)
 {
     u64 dev = SID(i) << 32;
+#ifdef ESHINE_IO_LINUX
+    if (!bind)
+        send(dev | 15, SPI(i), 0);
+    send(dev | 8, 6, (u64)itt[i] | (bind ? VALID : 0));
+    if (bind)
+        send(dev | 10, (LPI(i) << 32) | SPI(i), 0);
+#else
     if (!bind)
         send(dev | 15, 0, 0);                           /* DISCARD */
     send(dev | 8, 0, (u64)itt[i] | (bind ? VALID : 0)); /* MAPD */
     if (bind)
         send(dev | 10, LPI(i) << 32, 0); /* MAPTI event 0 */
+#endif
     send(5, 0, 0);                       /* SYNC redistributor 0 */
 }
 void its_init(void)

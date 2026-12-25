@@ -214,7 +214,7 @@ static void el2_mmu_build_tables(void)
         { PLAT_RAM_BASE, PLAT_RAM_SIZE },
     };
     static const struct el2_window dev_windows[] = {
-#ifdef ESHINE_IO_TEST
+#if defined(ESHINE_IO_TEST) || defined(ESHINE_IO_LINUX)
         { 0x09050000UL, 0x20000UL }, /* SMMUv3 */
         { 0x10000000UL, 0x400000UL }, /* NVMe and MSI-X BARs */
         { 0x3f000000UL, 0x200000UL }, /* low ECAM */

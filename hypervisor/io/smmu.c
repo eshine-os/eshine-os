@@ -56,6 +56,11 @@ void smmu_detach(u32 i)
 }
 void smmu_bind(u32 i, u64 ram, bool data)
 {
+#ifdef ESHINE_IO_LINUX
+    (void)data;
+    struct mem_region private = {0x40000000, ram, 0x40000000, S2_ATTR_NORMAL};
+    struct vm_device doorbell = {MSI & ~4095UL, MSI & ~4095UL, 4096, S2_ATTR_DEVICE, 0};
+#else
     /* Never share the CPU root. The SID can reach only its three queue/
      * scratch pages, the ITS doorbell page and an optional data page. */
     struct vm_device pages[] = {
@@ -63,10 +68,15 @@ void smmu_bind(u32 i, u64 ram, bool data)
         {MSI & ~4095UL, MSI & ~4095UL, 4096, S2_ATTR_DEVICE, 0},
         {DATA(i), ram + 0x20000, 4096, S2_ATTR_NORMAL, 0},
     };
+#endif
     struct vm_space *s = &dma[i];
     u64 *ste = streams[SID(i)];
     REQUIRE(!ste[0]);
+#ifdef ESHINE_IO_LINUX
+    REQUIRE(!stage2_build_ipa(s, i, 32, &private, 1, &doorbell, 1));
+#else
     REQUIRE(!stage2_build_ipa(s, i, 32, 0, 0, pages, data ? 3 : 2));
+#endif
     /* S2VMID, VTCR fields, AArch64 tables and recorded faults. */
     ste[2] = (i + 1) | ((s->vtcr & 0x7ffff) << 32) | (1UL << 51) | (1UL << 58);
     ste[3] = (u64)s->pgd;

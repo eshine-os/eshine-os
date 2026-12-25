@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
-#ifdef ESHINE_IO_TEST
+#if defined(ESHINE_IO_TEST) || defined(ESHINE_IO_LINUX)
 #include "io/io.h"
 #endif
 #include "kernel/include/err_handler.h"
@@ -129,7 +129,7 @@ static void guest_vtimer_irq(void)
 static u64 dispatch_irq(bool guest)
 {
     u64 intid = gicv3_claim();
-#ifdef ESHINE_IO_TEST
+#if defined(ESHINE_IO_TEST) || defined(ESHINE_IO_LINUX)
     if (intid >= 8192) {
         io_lpi(intid);
         gicv3_eoi_drop(intid);

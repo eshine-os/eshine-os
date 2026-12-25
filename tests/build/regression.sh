@@ -61,6 +61,13 @@ cmp original.elf eshine.elf
 test -s build/qemu_virt/8c4g/eshine.elf
 test -s build/qemu_virt/8c4g/eshine-vm1.dtb
 test -s build/qemu_virt/8c4g/eshine-linux.dtb
+# The optional Linux PCI fixture must leave the default images intact.
+cp build/qemu_virt/8c4g/eshine.elf dual.elf
+build ESHINE_PROFILE=8c4g ESHINE_IO_LINUX=1
+test -s build/qemu_virt/io-linux/eshine.elf
+cmp dual.elf build/qemu_virt/8c4g/eshine.elf
+reject 'ESHINE_IO_LINUX requires standalone' build ESHINE_IO_LINUX=1
+reject 'ESHINE_IO_LINUX requires standalone' build ESHINE_PROFILE=8c4g ESHINE_IO_LINUX=1 ESHINE_IO_TEST=1
 cmp original.elf eshine.elf
 reject '8c4g requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=8c4g
 build ESHINE_PROFILE=8c

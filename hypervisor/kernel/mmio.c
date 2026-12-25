@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
+#ifdef ESHINE_IO_LINUX
+#include "io/io.h"
+#endif
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/virtio.h"
@@ -47,6 +50,12 @@ void mmio_dispatch(struct vcpu *v, u64 esr)
     __asm__ volatile("mrs %0, far_el2" : "=r"(far));
     ipa = (hpfar << 8) | (far & 0xFFFUL);
 
+#ifdef ESHINE_IO_LINUX
+    if (vm_is_linux(vm->vmid) && io_config(vm->vmid - 1, ipa, iss, v->gprs)) {
+        v->pc += 4;
+        resume_or_preempt(v);
+    }
+#endif
     for (i = 0; i < vm->n_dev; i++) {
         const struct vm_device *d = &vm->devices[i];
 
