@@ -44,6 +44,11 @@ bootstrap_in_container() {
 }
 
 case "$cmd" in
+    pull)
+        image="${ESHINE_CONTAINER_IMAGE:-ghcr.io/eshine-os/eshine-build:latest}"
+        "$ENGINE" pull "$image"
+        printf 'ESHINE_CONTAINER_ENGINE=%q ESHINE_CONTAINER_IMAGE=%q scripts/container.sh run-lite\n' \
+            "$ENGINE" "$image" ;;
     build) build ;;
     make) run make "$@" ;;
     shell) run bash ;;
@@ -71,6 +76,7 @@ case "$cmd" in
     help|*)
         cat <<EOF
 usage: scripts/container.sh <command>
+  pull                  fetch the prebuilt toolchain image and show how to run it
   build                 build the pinned toolchain image
   bootstrap             build both Linux kernels, musl and both initramfs images inside container
   make [args]           run make inside the container
