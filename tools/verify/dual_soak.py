@@ -67,9 +67,14 @@ def experiment(s, rounds):
         result = re.search(rb'max_ns=(\d+) done', s.buf[p:])
         if not result:
             raise ValueError('missing wake measurement')
+        raw = re.search(rb'samples_ns((?: [0-9]+)+)\r*\n', s.buf[p:])
+        samples = sorted(map(int, raw[1].split())) if raw else []
+        if len(samples) != 200 or samples[0] < 1000000 or samples[-1] != int(result[1]):
+            raise ValueError(f'inconsistent wake samples: count={len(samples)}')
         recipes.escape_pump(s)
         print(f'round={cycle} peer={phase} max_ns={int(result[1])} '
-              f'peer_irq_delta={irq() - before}', flush=True)
+              f'peer_irq_delta={irq() - before} '
+              f'p50_ns={samples[99]} p95_ns={samples[189]} p99_ns={samples[197]}', flush=True)
 
     s.start(b'eshine-os ', retries=1)
     s.expect('hypervisor> ', 10)
