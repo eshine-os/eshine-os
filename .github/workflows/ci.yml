@@ -44,6 +44,10 @@ jobs:
             base="HEAD~1"
           fi
           python3 scripts/checks/check-commit-msg.py --range "$base..HEAD"
+      - name: install static build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler cpio
       - name: host independence
         run: scripts/checks/check-host-independence.sh
       - name: shell & python syntax
@@ -51,10 +55,7 @@ jobs:
       - name: gate registry & ledger tests
         run: python3 -m unittest discover -s tools/verify/tests -v
       - name: source archive and incremental builds
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu device-tree-compiler cpio
-          bash tests/build/regression.sh
+        run: bash tests/build/regression.sh
       - name: REUSE license compliance
         uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5 (runs reuse 6.x)
       - name: SBOM & REUSE integrity
