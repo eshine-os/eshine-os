@@ -3,7 +3,8 @@
 #ifndef RT_FSRV_INT_H
 #define RT_FSRV_INT_H
 
-#define SRV_OCB_MAX 8u
+#define SRV_OCB_MAX 16u
+#define RT_RAMFS_DIR_TAG 0x100u
 
 struct srv_ocb {
     u32 used;
@@ -16,6 +17,7 @@ int rt_srv_ocb_alloc(u32 node);
 struct srv_ocb *rt_srv_ocb_get(int id);
 int rt_srv_ocb_ref(int id);
 int rt_srv_ocb_release(int id);
+bool rt_srv_ocb_in_use(u32 node);
 
 void rt_srv_tty(void *arg);
 void rt_srv_ramfs(void *arg);

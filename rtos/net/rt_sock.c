@@ -239,6 +239,9 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         r = 0;
         break;
     }
+    case RT_FDOP_FSTAT:
+        r = ((long)0xC1B6u) << 32;
+        break;
     case RT_FDOP_DUP: {
         struct rt_sock *sk = sock_ocb(req.ocb);
 

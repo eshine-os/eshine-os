@@ -462,6 +462,9 @@ int rt_proc_create(struct rt_proc *parent, rt_task_t *leader, struct rt_proc **o
     }
     p->max_fd = RT_FD_MAX;
     p->max_child = limit;
+    p->umask = 022u;
+    p->cwd[0] = '/';
+    p->cwd[1] = '\0';
     p->pgid = p->pid;
     p->sid = p->pid;
     p->mpart = -1;

@@ -28,5 +28,13 @@
 #define ES_ENAMETOOLONG      36
 #define ES_EPERM             1
 #define ES_ESRCH             3
+#define ES_EBUSY             16
+#define ES_EXDEV             18
+#define ES_ENOTDIR           20
+#define ES_EISDIR            21
+#define ES_EMFILE            24
+#define ES_EROFS             30
+#define ES_ERANGE            34
+#define ES_ENOTEMPTY         39
 
 #endif

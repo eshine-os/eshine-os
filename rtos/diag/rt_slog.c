@@ -248,6 +248,7 @@ static void handle_slog(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         return;
     }
     case RT_FDOP_STAT:
+    case RT_FDOP_FSTAT:
         r = ((long)0x81A4u) << 32;
         break;
     case RT_FDOP_CLOSE: {

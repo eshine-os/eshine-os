@@ -6,6 +6,10 @@
 /* Fragment of rtos.h, included in place; not self-contained. */
 
 int  rt_fd_open(struct rt_proc *p, const char *kpath);
+int  rt_fd_open_flags(struct rt_proc *p, const char *kpath, u32 flags,
+                      bool *is_dir_out);
+int  rt_fd_create_flags(struct rt_proc *p, const char *kpath, u32 flags,
+                        bool strict_parent);
 int  rt_fd_close(struct rt_proc *p, int fd);
 long rt_fd_seek(struct rt_proc *p, int fd, u32 off);
 long rt_fd_read(struct rt_proc *p, int fd, char *kbuf, u32 len);
@@ -15,7 +19,14 @@ void rt_fd_close_all(struct rt_proc *p);
 long rt_fd_poll(struct rt_proc *p, int fd);
 long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len);
 long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode, u32 *size);
-long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd);
+long rt_fd_fstat(struct rt_proc *p, int fd, u32 *mode, u32 *size,
+                 char *path_out, u32 path_cap);
+long rt_fd_truncate(struct rt_proc *p, int fd, u32 length);
+long rt_fd_mkdir(struct rt_proc *p, const char *kpath);
+long rt_fd_unlink_flags(struct rt_proc *p, const char *kpath, u32 flags);
+long rt_fd_rename(struct rt_proc *p, const char *oldpath,
+                  const char *newpath, u32 flags);
+long rt_fd_dup3(struct rt_proc *p, int oldfd, int newfd, u64 flags);
 long rt_proc_child_alive(struct rt_proc *p, int pid);
 void rt_srv_boot(rt_task_t *shell);
 /* FD table operations shared by the file, socket, and pipe clients. */

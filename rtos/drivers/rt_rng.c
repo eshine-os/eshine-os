@@ -227,6 +227,9 @@ static void srv_random(void *arg)
             rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
             continue;
         }
+        case RT_FDOP_FSTAT:
+            r = ((long)0x21A4u) << 32;
+            break;
         case RT_FDOP_CLOSE:
         case RT_FDOP_DUP:
             r = 0;

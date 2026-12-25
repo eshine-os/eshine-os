@@ -100,6 +100,13 @@ typedef unsigned char u8;
 #define RT_FDOP_UDP_SEND 19u
 #define RT_FDOP_UDP_RECV 20u
 #define RT_FDOP_MMAP_PAGE 21u
+#define RT_FDOP_FSTAT    22u
+#define RT_FDOP_TRUNCATE 23u
+#define RT_FDOP_MKDIR    24u
+#define RT_FDOP_RENAME   25u
+#define RT_FDCREATE_STRICT_PARENT 1u
+#define RT_FDWRITE_APPEND         1u
+#define RT_FDUNLINK_DIR           1u
 #define RT_UDP_OCB      0x10000u
 #define RT_UDP_SEND_LOCAL (1u << 16)
 
@@ -129,6 +136,11 @@ struct rt_fdreq {
 _Static_assert(sizeof(struct rt_fdreq) == 60, "fd request size");
 _Static_assert(__builtin_offsetof(struct rt_fdreq, io.bytes) == 16, "fd data");
 _Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
+
+struct rt_fdrename {
+    struct rt_fdreq req;
+    char dst[RT_FD_DATA];
+};
 
 #define ES_NR_mq_open      570
 #define ES_NR_mq_send      571
@@ -219,12 +231,29 @@ _Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
 #define ES_NR_clone          220
 #define ES_NR_execve         221
 
+#define ES_NR_getcwd         17
+#define ES_NR_dup            23
 #define ES_NR_dup3           24
 #define ES_NR_fcntl          25
+#define ES_NR_mkdirat        34
+#define ES_NR_unlinkat       35
+#define ES_NR_renameat       38
+#define ES_NR_ftruncate      46
+#define ES_NR_faccessat      48
+#define ES_NR_chdir          49
+#define ES_NR_fchdir         50
+#define ES_NR_fchmodat       53
 #define ES_NR_openat         56
 #define ES_NR_close          57
+#define ES_NR_pipe2          59
 #define ES_NR_getdents64     61
 #define ES_NR_newfstatat     79
+#define ES_NR_fstat          80
+#define ES_NR_sync           81
+#define ES_NR_utimensat      88
+#define ES_NR_umask          166
+#define ES_NR_renameat2      276
+#define ES_NR_faccessat2     439
 #define ES_NR_setuid         105
 #define ES_NR_setgid         106
 #define ES_NR_clock_settime  112
@@ -312,6 +341,28 @@ _Static_assert(__builtin_offsetof(struct rt_fdreq, path.name) == 16, "fd path");
 #define SCHED_OTHER  0
 #define SCHED_FIFO   1
 #define FD_CLOEXEC   1
+
+/* Linux arm64 openat/at/fcntl flags. Note arm64 O_DIRECTORY is 040000. */
+#define ES_O_ACCMODE      0x3u
+#define ES_O_CREAT        0x40u
+#define ES_O_EXCL         0x80u
+#define ES_O_TRUNC        0x200u
+#define ES_O_APPEND       0x400u
+#define ES_O_DIRECTORY    0x4000u
+#define ES_O_CLOEXEC      0x80000u
+
+#define ES_AT_FDCWD       (-100)
+#define ES_AT_SYMLINK_NOFOLLOW 0x100u
+#define ES_AT_EACCESS     0x200u
+#define ES_AT_REMOVEDIR   0x200u
+#define ES_AT_EMPTY_PATH  0x1000u
+
+#define ES_F_DUPFD        0
+#define ES_F_GETFD        1
+#define ES_F_SETFD        2
+#define ES_F_GETFL        3
+#define ES_F_SETFL        4
+#define ES_F_DUPFD_CLOEXEC 1030
 
 enum {
     RT_U_SELFTEST = 1, RT_U_PS, RT_U_SPAWN, RT_U_FP, RT_U_SEMDEMO,
