@@ -169,6 +169,9 @@ run: all
 	    $(MAKE) rtos.bin || exit 1; \
 	fi
 ifeq ($(ESHINE_PROFILE),8c4g)
+	@if [ -z "$$ESHINE_VM1_LINUX_IMAGE" ]; then \
+	    bash scripts/build/build-linux-rt.sh --if-needed; \
+	fi
 	@if [ -z "$$ESHINE_INITRAMFS" ]; then \
 	    bash scripts/build/build-full-initramfs.sh --if-needed; \
 	fi

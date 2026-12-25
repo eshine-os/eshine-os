@@ -28,6 +28,7 @@ if [ "$MODE" = "prepare" ] || [ "$MODE" = "all" ]; then
     # gate fails with "run: open failed" against a busybox-less image.
     if [ "${CI_SKIP_FETCH:-0}" != "1" ]; then
         scripts/bootstrap.sh --fetch
+        bash scripts/build/build-linux-rt.sh --if-needed
     else
         make udp-demo
         bash scripts/build/build-initramfs.sh

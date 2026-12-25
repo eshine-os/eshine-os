@@ -76,7 +76,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'scripts/build/build-linux-rt.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
           restore-keys: eshine-work-${{ runner.os }}-
       - name: build toolchain image
         if: steps.work-cache.outputs.cache-hit != 'true'

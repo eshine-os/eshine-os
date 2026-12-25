@@ -13,6 +13,10 @@ case "$profile" in
   *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
 esac
 IMG="$ESHINE_LINUX_IMAGE"
+VM1_IMG="$IMG"
+if [[ $profile == 8c4g ]]; then
+  VM1_IMG="$ESHINE_LINUX_DIR/linux-6.6-rt15/arch/arm64/boot/Image"
+fi
 INITRD="$ESHINE_INITRAMFS"
 if [[ $profile == 8c4g && -z $initrd_override ]]; then
   INITRD="$ESHINE_LINUX_DIR/full.cpio"
@@ -25,7 +29,7 @@ QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
 } < "$build/resources/$profile/qemu.args"
 files=("$images/rtos.bin")
 if (( ${#LOADS[@]} == 5 )); then
-  files+=("${ESHINE_VM1_LINUX_IMAGE:-$IMG}" "${ESHINE_VM1_INITRAMFS:-$INITRD}")
+  files+=("${ESHINE_VM1_LINUX_IMAGE:-$VM1_IMG}" "${ESHINE_VM1_INITRAMFS:-$INITRD}")
 else
   files+=("$images/guest2.bin")
 fi

@@ -42,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         git \
         curl \
-        xz-utils \
+        patch xz-utils \
         bzip2 \
         file \
         gdb-multiarch \
