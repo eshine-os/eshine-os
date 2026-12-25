@@ -442,7 +442,7 @@ static void run_vmcreate(struct shell_call call)
     if (ok)
         vm_create(id);
     else
-        console_puts("usage: vmcreate <id>\n");
+        console_puts(call.usage);
 }
 
 static void run_vmrun(struct shell_call call)
@@ -455,7 +455,7 @@ static void run_vmrun(struct shell_call call)
     if (ok)
         vm_start(id);
     else
-        console_puts("usage: vmrun <id>\n");
+        console_puts(call.usage);
 }
 
 static void run_vmpause(struct shell_call call)
@@ -512,7 +512,7 @@ static void run_vmconsole(struct shell_call call)
         if (ok && id < ESHINE_MAX_VMS)
             console_to_vm(id);
         else
-            console_puts("usage: vmconsole <id|host>\n");
+            console_puts(call.usage);
     }
 }
 
@@ -575,7 +575,7 @@ static void run_xvmacl(struct shell_call call)
             console_puts(on ? "xvm: window granted\n"
                             : "xvm: window revoked\n");
     } else {
-        console_puts("usage: xvmacl <id> <on|off> (id 0|1)\n");
+        console_puts(call.usage);
     }
 }
 
@@ -586,7 +586,7 @@ static void run_vmnet(struct shell_call call)
     bool on = strncmp(args, "on", 64) == 0;
 
     if (!on && strncmp(args, "off", 64) != 0)
-        console_puts("usage: vmnet <on|off>\n");
+        console_puts(call.usage);
     else if (vm_net_configure(on) != 0)
         console_puts("vmnet: stop VM0 and VM2 first\n");
     else
@@ -640,7 +640,7 @@ static void run_vms2(struct shell_call call)
     if (ok && id < ESHINE_MAX_VMS)
         vm_s2_ram_dump(id);
     else
-        console_puts("usage: vms2 <id>\n");
+        console_puts(call.usage);
 }
 
 static void run_gdump(struct shell_call call)
@@ -768,7 +768,7 @@ static void run_vmkill(struct shell_call call)
     if (ok)
         vm_kill(id);
     else
-        console_puts("usage: vmkill <id>\n");
+        console_puts(call.usage);
 }
 
 static void run_echo(struct shell_call call)
