@@ -33,6 +33,7 @@ if [ "$MODE" = "prepare" ] || [ "$MODE" = "all" ]; then
         make udp-demo
         bash scripts/build/build-initramfs.sh
     fi
+    bash scripts/build/build-full-initramfs.sh --if-needed
     make -j"$(nproc)" ESHINE_PROFILE=8c4g all
     make ESHINE_PROFILE="${ESHINE_PROFILE:-4c}" -j"$(nproc)"
 

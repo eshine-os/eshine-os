@@ -17,7 +17,7 @@ else
 $(error unsupported BOARD=$(BOARD); supported: qemu_virt rk3588)
 endif
 
-QEMU_GOALS := run run-lite verify verify-fast verify-heavy verify-all ci-smoke container-verify
+QEMU_GOALS := prepare-8c4g verify-8c4g run run-lite verify verify-fast verify-heavy verify-all ci-smoke container-verify
 ifneq ($(BOARD),qemu_virt)
 ifneq ($(filter $(QEMU_GOALS),$(MAKECMDGOALS)),)
 $(error QEMU run and verification targets require BOARD=qemu_virt)
@@ -182,17 +182,34 @@ endif
 run-lite: all
 	./scripts/run_qemu.sh
 
+.PHONY: prepare-8c4g verify-8c4g
+prepare-8c4g:
+	$(MAKE) ESHINE_PROFILE=8c4g all
+	bash scripts/build/build-linux-rt.sh --if-needed
+	bash scripts/build/build-full-initramfs.sh --if-needed
+
+verify-8c4g: prepare-8c4g
+	ESHINE_PROFILE=8c4g python3 tools/verify/gate_suite.py --strict-artifacts --suite 8c4g
+
+ifeq ($(ESHINE_PROFILE),8c4g)
+# Mixed suites also need the bare-metal VM1 and the small VM2 initramfs.
+verify verify-all:
+	$(MAKE) ESHINE_PROFILE=4c $@
+else
 verify: $(TARGET) rtos.bin guest2.bin
+	$(MAKE) prepare-8c4g
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite green
+
+verify-all: $(TARGET) rtos.bin guest2.bin
+	$(MAKE) prepare-8c4g
+	python3 tools/verify/gate_suite.py --strict-artifacts --suite all
+endif
 
 verify-fast: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite smoke
 
 verify-heavy: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite heavy
-
-verify-all: $(TARGET) rtos.bin guest2.bin
-	python3 tools/verify/gate_suite.py --strict-artifacts --suite all
 
 ci-smoke: $(TARGET) rtos.bin guest2.bin
 	CI_NO_BUILD=1 bash scripts/ci/ci-smoke.sh

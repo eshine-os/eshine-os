@@ -40,7 +40,7 @@ run() {
 
 bootstrap_in_container() {
     run_with_net "${ESHINE_BOOTSTRAP_NETWORK:-bridge}" bash -ec \
-        'scripts/bootstrap.sh --fetch && make -j"$(nproc)" rtos.bin'
+        'scripts/bootstrap.sh --fetch && make -j"$(nproc)" prepare-8c4g'
 }
 
 case "$cmd" in
@@ -53,8 +53,8 @@ case "$cmd" in
     run)
         # Check and bootstrap inside the container so hosts without cross-gcc
         # or Linux build tools never fail; keep QEMU execution offline.
-        if ! run scripts/bootstrap.sh --check >/dev/null 2>&1; then
-            echo "== work root incomplete; fetching & building VM2 Linux artifacts inside container ==" >&2
+        if ! run bash -ec 'scripts/bootstrap.sh --check && test -s /work/linux/linux-6.6-rt15/arch/arm64/boot/Image' >/dev/null 2>&1; then
+            echo "== work root incomplete; fetching & building both Linux guests inside container ==" >&2
             bootstrap_in_container || exit 1
         fi
         run make run ;;
@@ -62,6 +62,7 @@ case "$cmd" in
         # The verifier's own preflight decides which artifacts this run
         # needs; --suite smoke must work on a clean work root.
         run make ESHINE_PROFILE=4c -B -j"$(nproc)"
+        run make -j"$(nproc)" ESHINE_PROFILE=8c4g all
         run python3 tools/verify/gate_suite.py "$@" ;;
     selftest)
         build
@@ -71,10 +72,10 @@ case "$cmd" in
         cat <<EOF
 usage: scripts/container.sh <command>
   build                 build the pinned toolchain image
-  bootstrap             fetch & build Linux 6.6 / musl / busybox inside container
+  bootstrap             build both Linux kernels, musl and both initramfs images inside container
   make [args]           run make inside the container
   run-lite              instant QEMU boot (EL2 + VM0 RTOS + VM1, no Linux download)
-  run                   full QEMU boot (auto-bootstraps VM2 Linux inside container)
+  run                   full QEMU boot (auto-bootstraps both Linux guests)
   verify [--suite ...|--gates ...]  in-container build + verify (preflight-driven)
   selftest              build image, make -B, verify --suite smoke
   shell                 interactive shell in the container

@@ -35,7 +35,10 @@ class RegistryTest(unittest.TestCase):
         green = selection.select(suite="green").gates
         smoke = selection.select(suite="smoke").gates
         heavy = selection.select(suite="heavy").gates
-        self.assertEqual(len(green), 69)
+        self.assertEqual(len(green), 72)
+        self.assertEqual([g.id for g in green[-3:]], [
+            "72.linux.full_userland", "73.linux.dual_boot", "74.rt.dual_domain"])
+        self.assertEqual(selection.select(suite="8c4g").gates, green[-3:])
         self.assertEqual(len(smoke), 4)
         self.assertEqual(len(heavy), 2)
 
@@ -76,6 +79,8 @@ class RegistryTest(unittest.TestCase):
             seen.extend(sg)
             weights.append(sum(item[1] for item in sg))
             gate_ids = {item[3].id for item in sg if item[2] == "gate"}
+            self.assertLessEqual(
+                len(gate_ids & {"73.linux.dual_boot", "74.rt.dual_domain"}), 1)
             self.assertEqual(
                 len(gate_ids & linux_boots), 1,
                 "shard %d/3 must carry exactly 1 Linux boot: %s" % (k, gate_ids))

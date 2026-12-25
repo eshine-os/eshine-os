@@ -10,7 +10,7 @@ dir="$ESHINE_LINUX_DIR"
 image="$dir/full.cpio"
 if [[ ${1:-} == --if-needed && -f $image && $(stat -c %s "$image") == 67108864 ]]; then
     fresh=true
-    for input in "$0" "$REPO"/tools/{artifacts.json,image/{mkinitcpio,cpio_newc}.py,ramfs/bin/{hello,udpdemo}}; do
+    for input in "$0" "$REPO"/tools/{artifacts.json,verify/rt_period.c,image/{mkinitcpio,cpio_newc}.py,ramfs/bin/{hello,udpdemo}}; do
         [[ -f $input && $image -nt $input ]] || fresh=false
     done
     if "$fresh"; then exit 0; fi
@@ -36,6 +36,7 @@ for lib in ld-linux-aarch64.so.1 $("${CROSS}readelf" -d busybox |
     cp -L "$("${CROSS}gcc" -print-file-name="$lib")" "$root/lib/$lib"
 done
 cp "$REPO/tools/ramfs/bin/"{hello,udpdemo} "$root/bin/"
+"${CROSS}gcc" -O2 -Wall -Werror "$REPO/tools/verify/rt_period.c" -o "$root/bin/rt-period"
 ln -s sbin/init "$root/init"
 echo 'root:x:0:0:root:/root:/bin/sh' > "$root/etc/passwd"
 echo 'root:x:0:' > "$root/etc/group"

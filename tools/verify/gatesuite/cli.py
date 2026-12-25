@@ -19,7 +19,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="fixture-based gate suite (independent QEMU fixtures)")
     p.add_argument("--suite", choices=SUITES, default="all",
-                   help="smoke | green | heavy | all (default all)")
+                   help="8c4g | smoke | green | heavy | all (default all)")
     p.add_argument("--gates", help="gate IDs, numbers/ranges, or subsystems, e.g. 02.host.mmu,1-5,rtos.*,net")
     p.add_argument("--fixture", action="append", default=None,
                    help="only gates on this fixture (repeatable)")
@@ -140,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     print("verify: suite=%s gates=%d partial=%s"
           % (sel.suite, len(sel.gates), sel.partial))
     env = artifacts.load_env()
+    if env.profile == "8c4g" and any("8c4g" not in g.suites for g in sel.gates):
+        print("Use --suite 8c4g or unset ESHINE_PROFILE for mixed suites.", file=sys.stderr)
+        return 2
     report = run(sel, env, RunOptions(
         retries=max(1, args.retries),
         boot_retries=max(1, args.boot_retries),

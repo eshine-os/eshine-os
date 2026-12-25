@@ -21,6 +21,20 @@ class Fixture:
         recipes.boot_host(s, env)
 
 
+class FullLinuxFixture(Fixture):
+    """Use the production launcher and the default full initramfs in both slots."""
+    key = "8c4g"
+    artifacts = ("8c4g",)
+
+    def qemu_args(self, env, sock, gdb_port=None):
+        return ["env", "-u", "ESHINE_VM1_LINUX_IMAGE", "-u", "ESHINE_VM1_INITRAMFS",
+                "-u", "ESHINE_INITRAMFS", "-u", "ESHINE_VM2_DISK", "-u", "ESHINE_VM2_EXTNET",
+                "ESHINE_PROFILE=8c4g", f"ESHINE_QEMU={env.qemu}",
+                f"ESHINE_LINUX_DIR={env.full_linux_dir}", f"ESHINE_LINUX_IMAGE={env.linux_img}",
+                env.repo + "/scripts/run_qemu.sh", "-monitor", "none",
+                "-serial", f"unix:{sock},server=on,wait=on"]
+
+
 class HostFixture(Fixture):
     key = "host"
 
@@ -124,6 +138,7 @@ class MultiFixture(Fixture):
 
 
 FIXTURES: dict[str, Fixture] = {
+    "8c4g": FullLinuxFixture(),
     "host": HostFixture(),
     "vm0": VM0Fixture(),
     "vm0boot": VM0BootFixture(),
@@ -138,6 +153,7 @@ FIXTURES: dict[str, Fixture] = {
 
 FIXTURE_WEIGHTS: dict[str | None, int] = {
     None: 1,
+    "8c4g": 36,
     "host": 2,
     "vm0boot": 2,
     "vm0ready": 3,

@@ -17,7 +17,7 @@ SKIP = "SKIP"
 BLOCKED = "BLOCKED"
 FLAKY = "FLAKY"
 
-SUITES = ("smoke", "green", "heavy", "all")
+SUITES = ("8c4g", "smoke", "green", "heavy", "all")
 TIMING_SUITE = "timing"
 
 

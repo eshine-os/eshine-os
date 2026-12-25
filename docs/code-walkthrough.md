@@ -384,7 +384,7 @@ VM0 内部链路：
 - **VM2 Linux**：`vm_cfg.c` 第 2 项（2 vCPU 绑 pCPU1/2，128 MiB，入口 IPA+`0x80000`，DTB 在 RAM 尾）；EL2 模拟 GIC/PL011/virtio-blk/net/rng/con/vsock；`scripts/build/build-linux.sh` 构建上游 6.6。
 - **RTOS 其余子系统**：`rt_thr/rt_shm/rt_mq/rt_pipe/rt_sock/rt_udp/rt_blk/rt_xvm/rt_part/rt_crash/rt_ham/rt_log_be/rt_slog/rt_procfs` 等（与 `sys_proc/sys_mm/sys_ipc/sys_fs/sys_time` 系统调用实现配套）；`common/eshine_log_core.c` 以 EL2/RT 两套 CFLAGS 编译为 `elog_core_el2.o` 与 `elog_core_rt.o`。
 - **测试与工具**：
-  - `tools/verify/gate_suite.py`：fixture 门禁；`--suite smoke`（4 门：01, 02, 05, 06）、`--suite green`（69 门）、`--suite heavy`（55, 56 两门）、`--suite all`（71 门）；`--gates <id>` 单门复现；`--strict-artifacts`；门定义在 `tools/verify/gatesuite/gates/*.py`。
+  - `tools/verify/gate_suite.py`：fixture 门禁；`--suite smoke`（4 门：01, 02, 05, 06）、`--suite green`（72 门，含 8c4g 的 72–74）、`--suite heavy`（55, 56 两门）、`--suite all`（74 门）；`--gates <id>` 单门复现；`--strict-artifacts`；门定义在 `tools/verify/gatesuite/gates/*.py`。
   - `make host-test`（`tests/unit/` 宿主单测）；`scripts/bootstrap.sh`、`scripts/container.sh`、`scripts/build/setup-yocto.sh` 等构建/环境脚本；`meta-eshine/` Yocto 层；`3rd/` 第三方账本。
 
 ---

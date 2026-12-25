@@ -12,17 +12,23 @@ eshine-os runs its own SMP RTOS alongside two Linux 6.6 guests by default on QEM
 
 <a id="qemu-demos"></a>
 
-## One ELF on RTOS and Linux
+## Default QEMU configuration
 
-These QEMU serial excerpts use a BusyBox-enabled VM0. Run `/bin/hello` at `ash>` in VM0 and at `~ #` in VM2. Both guests run the [same static musl binary](tools/ramfs/bin/hello). Both print `musl: hello from /bin/hello`.
+The default `8c4g` profile uses eight CPUs and 4 GiB of RAM. CPUs 6 and 7 remain idle.
 
-[![VM0 and VM2 run /bin/hello and both report VM_RUNNING](https://www.eshine-os.org/assets/demo-boot.v8.gif)](https://www.eshine-os.org/#demos)
+| Guest | System | Physical CPUs | Private RAM |
+| --- | --- | --- | --- |
+| VM0 | SMP RTOS | 0, 3 | 16 MiB |
+| VM1 | Linux 6.6-rt15 with PREEMPT_RT | 4, 5 | 1 GiB |
+| VM2 | Standard Linux 6.6 | 1, 2 | 1 GiB |
 
-[Watch demo](https://www.eshine-os.org/#demos) · [RTOS test](tools/verify/gatesuite/gates/userland.py) · [Linux test](tools/verify/gatesuite/gates/linux.py)
+[Watch all three guests boot](https://www.eshine-os.org/#panel-boot) · [Watch both real-time domains under load](https://www.eshine-os.org/#panel-rt) · [Reproduce the checks](#verification)
+
+Run `make run` on native Linux or `scripts/container.sh build` followed by `scripts/container.sh run` in Docker. At `hypervisor>`, enter `vmcreate 0` and `vmrun 0`. Repeat for 1 and 2, waiting for each guest to boot. Enter `vmconsole 1` to inspect VM1 and press **Ctrl+]** to return to EL2. All three guests can run the [same static musl binary](tools/ramfs/bin/hello).
 
 ## Quick start
 
-### 1. Boot without downloading Linux
+### 1. Boot the 4c test fixture without downloading Linux
 
 Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) ([27.04-dev](VERSION)).
 
@@ -57,7 +63,7 @@ On 8c4g, VM0 runs the SMP RTOS, VM1 runs Linux 6.6-rt15 with PREEMPT_RT and VM2 
 
 On 8c1g both guests use the ordinary kernel. Set `ESHINE_LINUX_IMAGE` to override the ordinary kernel and `ESHINE_INITRAMFS` to override the shared root image. VM1-specific overrides `ESHINE_VM1_LINUX_IMAGE` and `ESHINE_VM1_INITRAMFS` take precedence in either profile. Use an Image with a zero text offset, loaded at the 2 MiB-aligned RAM base. The Image must fit in 64 MiB. The initramfs limit is 64 MiB on 8c4g and 8 MiB on 8c1g.
 
-For an optional interference and recovery run, build with `make ESHINE_PROFILE=8c1g all`, set the Linux Image variables above, then run `python3 tools/verify/dual_soak.py --rounds 1` from the repository root on Linux. This uses `aarch64-linux-gnu-gcc` and replaces both initramfs inputs for this run only. Use kernels with PL011 console and the two-CPU SMP boot message shown by Linux 6.1. Keep the printed serial log directory under `ESHINE_WORK` (default `.work`) and capture stdout for comparisons.
+For an optional interference and recovery run, build with `make ESHINE_PROFILE=8c1g all`, set the Linux Image variables above, then run `python3 tools/verify/dual_soak.py --rounds 1` from the repository root on Linux. This uses `aarch64-linux-gnu-gcc` and replaces both initramfs inputs for this run only. Use kernels with PL011 console and the two-CPU SMP boot message shown by Linux 6.6. Keep the printed serial log directory under `ESHINE_WORK` (default `.work`) and capture stdout for comparisons.
 
 Each round reports VM2's maximum and nearest-rank p50, p95 and p99 elapsed times across 200 relative 1 ms sleeps (including the requested sleep) under three VM1 conditions. VM1 first waits for input, then repeatedly requests 100 µs sleeps, then updates an 8 MiB buffer at 64-byte intervals. `peer_wakes` counts completed sleeps between VM1 console samples. `peer_irq_delta` counts all VM1 IRQ traps observed by EL2 around the VM2 measurement, including console switching and sample output. The serial log preserves all 200 elapsed times in acquisition order after each measurement. Neither counter measures IRQ latency.
 
@@ -65,7 +71,7 @@ The script kills and rebuilds each Linux VM, checking that its peer responds bef
 
 At the host prompt, issue `vmcreate 1`, `vmrun 1`, then repeat for VM2. To restart VM1, issue `vmkill 1`, wait for the kill acknowledgement, then repeat its create and run commands. EL2 reloads that slot from a private boot reservation. Check VM2 with `vmconsole 2` and press Ctrl+] to return. Reverse the IDs to restart VM2. Use the original profiles for bare-metal VM1 fault injection.
 
-For the Linux-free quick start below, run `make ESHINE_PROFILE=4c run-lite`. The verification suites and release package also use 4c.
+For the Linux-free quick start below, run `make ESHINE_PROFILE=4c run-lite`. The smoke suite, bare-metal fault tests and release package use 4c. The regular CI suite covers both profiles.
 
 </details>
 
@@ -113,7 +119,7 @@ Start a new session with `scripts/container.sh run` or `make run` on native Linu
 
 ## Stage-2 fault isolation
 
-[![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v7.gif)](https://www.eshine-os.org/#panel-security)
+[![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v7.gif)](https://www.eshine-os.org/assets/demo-security.v7.mp4)
 
 1. Use the 4c run-lite session from step 2 with VM0 running. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
 2. Enter `vmconsole 1`. Press Enter if the prompt is hidden. At `vm1>`, run `xvm` and wait for `xvm: acked`. Press **Ctrl+]** to return to EL2.
@@ -135,7 +141,7 @@ python3 \
 
 ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third-party certification has not started.
 
-![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
+![EL2 isolates the VM0 RTOS, VM1 PREEMPT_RT and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v8.svg)
 
 Build-time resource definitions in [resources.py](scripts/build/resources.py) generate the platform and domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB. The same source builds the default 8c4g configuration, the four-core fixture, an isolated eight-core profile (`ESHINE_PROFILE=8c`), and a scalable 12-core / 8 GiB profile (`ESHINE_PROFILE=12c8g`) with high-PA backing above 4 GiB, waking idle secondary cores via directed GICv3 SGIs. At EL2, Stage-1 MMU maps multiple RAM and device windows from a bounded page-table pool using hardware `PARange` for `TCR_EL2.PS`, while Guest Stage-2 supports multi-window memory and passthrough devices, variable IPA widths (32–39 bits via per-VM `VTCR_EL2`), and transactional allocation with teardown reclamation from a bounded pool. The hypervisor also preserves full guest EL1/EL0 register context across vCPU switches, decouples console focus from scheduling eligibility, reserves hardware VMID 0 to avoid redundant switch-time TLB invalidations, and reports per-pCPU and per-vCPU runtime counters through `cpustat`.
 
@@ -145,7 +151,19 @@ The [RK3588 guide](docs/rk3588.md) covers the build and boot bundle. On-board bo
 
 ## Verification
 
-[GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports results by commit. Run `python3 tools/verify/gate_suite.py --list` to inspect the [69 regular checks and two heavy release checks](tools/verify/).
+[GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports results by commit. Run `python3 tools/verify/gate_suite.py --list` to inspect the [72 regular checks and two heavy release checks](tools/verify/).
+
+On native Linux, run `scripts/bootstrap.sh --fetch` once to prepare the ordinary kernel, musl and BusyBox. Then run `make verify-8c4g` to build the RT kernel and full initramfs and run [gates 72–74](tools/verify/gatesuite/gates/full_linux.py). In Docker, use `scripts/container.sh bootstrap` followed by `scripts/container.sh verify --suite 8c4g --strict-artifacts`.
+
+| Gate | Required evidence |
+| --- | --- |
+| 72 | Eight CPUs, 4 GiB, both kernel slots, a 64 MiB root image, ARM64 binaries, the glibc loader, init and syslogd |
+| 73 | Both Linux guests boot with two CPUs and 1 GiB each. Both run init, syslogd and `/bin/hello`, and writes to one root stay private. |
+| 74 | VM0 passes its high-resolution timer test while VM1 runs a FIFO priority 50 task at 10 ms intervals and two VM2 workers accumulate CPU time. All three guests remain running after cleanup. |
+
+Gate 74 reports wake-up lateness for the last 100 absolute deadlines on VM1. These QEMU observations do not establish hardware latency limits.
+
+`make verify` runs the same 72 checks as the three CI shards combined. The 69 existing checks retain the 4c fixture where needed, including VM1 fault injection and the small VM2 root image. `make verify-fast` runs four smoke checks. `make verify-heavy` runs the two release checks (55 and 56). `make verify-all` runs all 74. A missing, skipped, blocked or flaky result fails strict CI.
 
 - [Gate 19](tools/verify/gatesuite/gates/rtos.py) tests `W^X` in the RTOS. EL0 cannot write executable pages or execute writable pages. EL2 also enforces `W^X`.
 - [Gate 63](tools/verify/gatesuite/gates/ham_policy.py) checks that VM0 restarts a failing service once and stops after the second failure.

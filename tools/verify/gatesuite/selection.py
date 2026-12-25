@@ -11,9 +11,9 @@ import re
 from typing import Iterable
 
 from . import registry
-from .model import Gate
+from .model import Gate, SUITES
 
-SUITE_NAMES = ("smoke", "green", "heavy", "all")
+SUITE_NAMES = SUITES
 QUARANTINE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "quarantine.txt")
 

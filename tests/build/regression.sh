@@ -56,6 +56,13 @@ build BOARD=rk3588
 cmp build/rk3588/eshine.elf eshine.elf
 build
 cmp original.elf eshine.elf
+# A plain build must produce the default dual Linux layout without touching 4c.
+(unset ESHINE_PROFILE; build)
+test -s build/qemu_virt/8c4g/eshine.elf
+test -s build/qemu_virt/8c4g/eshine-vm1.dtb
+test -s build/qemu_virt/8c4g/eshine-linux.dtb
+cmp original.elf eshine.elf
+reject '8c4g requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=8c4g
 build ESHINE_PROFILE=8c
 test -f build/qemu_virt/8c/eshine.elf
 cmp original.elf eshine.elf

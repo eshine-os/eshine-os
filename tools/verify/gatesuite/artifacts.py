@@ -34,6 +34,8 @@ class Env:
     banner: bytes
     profile: str = "4c"
 
+    full_linux_dir: str = ""
+
     def ensure_dirs(self) -> None:
         os.makedirs(self.run_dir, exist_ok=True)
         os.makedirs(self.log_dir, exist_ok=True)
@@ -52,11 +54,12 @@ def _build_env(environ: Mapping[str, str]) -> Env:
     with open(os.path.join(REPO, "VERSION"), encoding="utf-8") as vf:
         version = vf.read().strip()
     profile = environ.get("ESHINE_PROFILE", "4c")
-    if profile not in ("4c", "8c", "12c8g"):
+    if profile not in ("4c", "8c", "8c4g", "12c8g"):
         raise ValueError(f"unsupported QEMU profile {profile}")
     images = REPO if profile == "4c" else os.path.join(REPO, "build", "qemu_virt", profile)
     return Env(
         profile=profile,
+        full_linux_dir=linux_dir,
         repo=REPO,
         work=work,
         run_dir=run_dir,
@@ -109,6 +112,14 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
     out: list[str] = []
     if tag == "none":
         return out
+    if tag == "8c4g":
+        build = os.path.join(env.repo, "build/qemu_virt/8c4g")
+        for path in (os.path.join(build, "eshine.elf"), os.path.join(build, "rtos.bin"),
+                     os.path.join(build, "resources/8c4g/qemu.args"), env.linux_img,
+                     os.path.join(env.full_linux_dir, "linux-6.6-rt15/arch/arm64/boot/Image"),
+                     os.path.join(env.full_linux_dir, "full.cpio")):
+            if not os.path.isfile(path):
+                out.append(f"missing {path} (run make prepare-8c4g)")
     if tag == "elf":
         for p in (env.elf, env.rtos_bin, env.guest2):
             if not os.path.exists(p):
