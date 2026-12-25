@@ -35,8 +35,10 @@ LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
 BOARD_DIR := build/$(BOARD)
-ESHINE_PROFILE ?= 4c
-ifneq ($(filter 8c 8c1g 12c8g,$(ESHINE_PROFILE)),)
+FIXTURE_GOALS := verify verify-fast verify-heavy verify-all ci-smoke container-verify host-test host-cov
+ESHINE_PROFILE ?= $(if $(or $(filter rk3588,$(BOARD)),$(filter $(FIXTURE_GOALS),$(MAKECMDGOALS))),4c,8c4g)
+export ESHINE_PROFILE
+ifneq ($(filter 8c 8c1g 8c4g 12c8g,$(ESHINE_PROFILE)),)
 ifneq ($(BOARD),qemu_virt)
 $(error $(ESHINE_PROFILE) requires BOARD=qemu_virt)
 endif
@@ -63,11 +65,12 @@ GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
 GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-vm1.dtb eshine-linux.dtb)
 
 all: $(TARGET) rtos.bin
-ifeq ($(ESHINE_PROFILE),8c1g)
+ifneq ($(filter 8c1g 8c4g,$(ESHINE_PROFILE)),)
 ifeq ($(strip $(DTC)),)
-$(error 8c1g requires dtc)
+$(error $(ESHINE_PROFILE) requires dtc)
 endif
-$(BOARD_DIR)/eshine-vm1.dtb: private DTS := tools/dtb/eshine-linux-vm1.dts
+$(BOARD_DIR)/eshine-vm1.dtb: private DTS := $(RESOURCE_DIR)/linux1.dts
+$(BOARD_DIR)/eshine-linux.dtb: private DTS := $(RESOURCE_DIR)/linux2.dts
 else
 all: guest2.bin
 endif
@@ -152,7 +155,7 @@ endif
 $(GUEST_DTBS): $(BOARD_DIR)/%.dtb: tools/dtb/%.dts FORCE | resources
 	@mkdir -p $(@D)
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
-	$(if $(strip $(DTC)),$(DTC) -q -I dts -O dtb -o "$$tmp" $(or $(DTS),$<),cp tools/dtb/$(@F) "$$tmp"); \
+	$(if $(strip $(DTC)),$(DTC) -i tools/dtb -q -I dts -O dtb -o "$$tmp" $(or $(DTS),$<),cp tools/dtb/$(@F) "$$tmp"); \
 	python3 scripts/build/check_dtb.py $(RESOURCE_DIR)/report.json $(@F) "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 $(BOARD_DIR)/hypervisor/kernel/dtb.o: private EL2_CFLAGS += -Wa,-I$(BOARD_DIR)
@@ -165,9 +168,14 @@ run: all
 	    scripts/bootstrap.sh --fetch || exit 1; \
 	    $(MAKE) rtos.bin || exit 1; \
 	fi
+ifeq ($(ESHINE_PROFILE),8c4g)
+	@if [ -z "$$ESHINE_INITRAMFS" ]; then \
+	    bash scripts/build/build-full-initramfs.sh --if-needed; \
+	fi
+endif
 	./scripts/run_qemu.sh
 
-# Fast boot without fetching/building Linux 6.6 (EL2 Hypervisor + VM0 RTOS + VM1).
+# Boot with existing artifacts only.
 run-lite: all
 	./scripts/run_qemu.sh
 

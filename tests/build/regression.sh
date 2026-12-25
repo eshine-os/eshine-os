@@ -13,6 +13,8 @@ git archive HEAD | tar -x -C "$tmp"
 cd "$tmp"
 export ESHINE_WORK="$tmp/.work"
 unset ESHINE_MUSL_DIR MUSL_BUILD_DIR ESHINE_LINUX_DIR ESHINE_INITRAMFS
+# The archive fixture checks the four-core prebuilt DTBs and root-level images.
+export ESHINE_PROFILE=4c
 build() { make -s -j4 "$@"; }
 reject() {
     local reason=$1

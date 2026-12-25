@@ -6,6 +6,7 @@
 /build/*/resources/
 /build/qemu_virt/8c/
 /build/qemu_virt/8c1g/
+/build/qemu_virt/8c4g/
 /build/qemu_virt/12c8g/
 /build/*/vm0-profile.h
 /build/*/eshine-vm.dtb

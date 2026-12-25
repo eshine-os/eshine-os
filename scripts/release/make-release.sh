@@ -43,7 +43,7 @@ quiet() { local log="$1"; shift; "$@" > "$log" 2>&1 || {
     quiet "$ESHINE_LOG_DIR/release-zlib.log" bash tools/deps/build-zlib.sh
     quiet "$ESHINE_LOG_DIR/release-demos.log" make demos
     quiet "$ESHINE_LOG_DIR/release-make.log" \
-        make RAMFS_ALLOWLIST="$ALLOWLIST_REL" -B
+        make ESHINE_PROFILE=4c RAMFS_ALLOWLIST="$ALLOWLIST_REL" -B
 )
 grep -qE "warning:|error:" "$ESHINE_LOG_DIR/release-make.log" && {
     echo "build not clean (warnings/errors in make -B)" >&2; exit 1; }

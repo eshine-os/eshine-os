@@ -32,7 +32,8 @@ if [ "$MODE" = "prepare" ] || [ "$MODE" = "all" ]; then
         make udp-demo
         bash scripts/build/build-initramfs.sh
     fi
-    make -j"$(nproc)"
+    make -j"$(nproc)" ESHINE_PROFILE=8c4g all
+    make ESHINE_PROFILE="${ESHINE_PROFILE:-4c}" -j"$(nproc)"
 
     # Hard artifact assertion: never run the suite against a ramfs that
     # lacks busybox.  A cache/order regression here is a silent fixture

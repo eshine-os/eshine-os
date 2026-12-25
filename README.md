@@ -3,7 +3,7 @@
 
 # eshine-os
 
-eshine-os runs its own SMP RTOS alongside Linux 6.6 on QEMU `virt`. Its ARM64 Type-1 hypervisor uses Stage-2 page tables at EL2 to isolate guest memory.
+eshine-os runs its own SMP RTOS alongside two Linux 6.6 guests by default on QEMU `virt`. Its ARM64 Type-1 hypervisor uses Stage-2 page tables at EL2 to isolate guest memory.
 
 [Quick start](#quick-start) · [Stage-2](#stage-2-fault-isolation) · [Design](#system-architecture) · [中文](https://www.eshine-os.org/zh/)
 
@@ -36,7 +36,7 @@ scripts/container.sh build
 scripts/container.sh run-lite
 ```
 
-On a fresh checkout, `Linux Image absent` and `initramfs absent` are expected. Only VM2 needs those files.
+On a fresh checkout, `Linux Image absent` and `initramfs absent` are expected. The container run-lite shortcut uses the four-core fixture with a bare-metal VM1. Only VM2 needs those files.
 
 <details>
 <summary>Podman or native Linux</summary>
@@ -45,13 +45,15 @@ For Podman, export `ESHINE_CONTAINER_ENGINE=podman` before running the container
 
 For native Linux, install Git, Make, Python 3, AArch64 GCC and binutils, `dtc` and `qemu-system-aarch64`. See the [Ubuntu packages](docker/Dockerfile.build). CI uses QEMU 10.2.1.
 
-Run `make resources` to validate the default four-core layout in `scripts/build/resources.py` without compiling. Normal builds do this automatically. The generated platform and domain headers and `report.json` live under `build/<board>/resources/4c/`. The linker uses `layout.ld` from the same directory. Builds check each guest DTB against its RAM, CPU and device layout. VM1 inherits the VM0 device tree with one CPU and one redistributor frame. QEMU launchers and packaging use `qemu.args` for machine options, loader addresses and size limits. RK3588 packaging uses `rk3588.args` and the board-specific binaries. Rebuild the images after changing the layout.
+Run `make resources` to validate the default 8-core, 4 GiB layout in `scripts/build/resources.py` without compiling. Normal builds do this automatically. The generated platform and domain headers and `report.json` live under `build/qemu_virt/8c4g/resources/8c4g/`. The linker uses `layout.ld` from the same directory. Builds check each guest DTB against its RAM, CPU and device layout. Both Linux device trees use the generated RAM and initrd ranges. QEMU launchers and packaging use `qemu.args` for machine options, loader addresses and size limits. RK3588 packaging uses `rk3588.args` and the board-specific binaries. Rebuild the images after changing the layout.
 
 On native Linux, `make ESHINE_PROFILE=8c run` boots QEMU with eight physical CPUs and 512 MiB. VM0 keeps CPUs 0 and 3, VM1 shares CPU0 and VM2 keeps CPUs 1 and 2. CPUs 4–7 report `idle` and wait for interrupts. The eight-core build lives under `build/qemu_virt/8c/` and leaves the default images untouched. Use `make ESHINE_PROFILE=8c` followed by `ESHINE_PROFILE=8c python3 tools/verify/gate_suite.py --gates 52 --strict-artifacts` for the three-guest boot check. For high-PA and multi-window Stage-1/Stage-2 testing, `make ESHINE_PROFILE=12c8g` builds an isolated 12-core, 8 GiB QEMU profile under `build/qemu_virt/12c8g/` (36-bit guest IPA, VM1/VM2/XVM backed above 4 GiB, CPUs 4–11 idle). RK3588 remains four-core.
 
-For dual Linux on QEMU, use `make ESHINE_PROFILE=8c1g run` with `dtc` installed. VM0 keeps CPUs 0 and 3. VM1 owns CPUs 4–5 and VM2 owns CPUs 1–2. Each Linux guest has 128 MiB of private RAM. VM1 has no XVM or network access. VM2 retains the network and optional persistent disk.
+For dual Linux, run `make run` (default `8c4g`, requires `dtc` and `libc6-dev-arm64-cross`). Each guest has 1 GiB of private RAM and its own writable, volatile root. The [Linux userland builder](scripts/build/build-full-initramfs.sh) builds BusyBox 1.36.1 with glibc, init, syslogd, a serial root shell and the default applets except tc. It mounts proc, sysfs, devtmpfs, devpts and a tmpfs for /run. At each shell, try `ps`, `free`, `busybox --list` and `/bin/hello`. This development image has no login challenge. Use `make run-lite` to reuse existing images.
 
-With existing images, use `make ESHINE_PROFILE=8c1g run-lite`. Both slots default to `ESHINE_LINUX_IMAGE` and `ESHINE_INITRAMFS`. Override `ESHINE_VM1_LINUX_IMAGE` and `ESHINE_VM1_INITRAMFS` to run a different ARM64 Image and initramfs in VM1, for example when VM2 uses PREEMPT_RT. Use an Image with a zero text offset, loaded at the 2 MiB-aligned RAM base. The Image must fit in 64 MiB. The initramfs slot is 8 MiB.
+For the smaller dual Linux layout with the minimal static initramfs, use `make ESHINE_PROFILE=8c1g run`. Each Linux guest gets 128 MiB. Both layouts use the same CPU assignment. VM0 keeps CPUs 0 and 3. VM1 owns CPUs 4–5 and VM2 owns CPUs 1–2. VM1 has no XVM or network access. VM2 retains the network and optional persistent disk.
+
+Both Linux slots share the input files by default. Override `ESHINE_LINUX_IMAGE` and `ESHINE_INITRAMFS` to supply your own images. Override `ESHINE_VM1_LINUX_IMAGE` and `ESHINE_VM1_INITRAMFS` to run a different ARM64 Image and initramfs in VM1, for example when VM2 uses PREEMPT_RT. Use an Image with a zero text offset, loaded at the 2 MiB-aligned RAM base. The Image must fit in 64 MiB. The initramfs limit is 64 MiB on 8c4g and 8 MiB on 8c1g.
 
 For an optional interference and recovery run, build with `make ESHINE_PROFILE=8c1g all`, set the Linux Image variables above, then run `python3 tools/verify/dual_soak.py --rounds 1` from the repository root on Linux. This uses `aarch64-linux-gnu-gcc` and replaces both initramfs inputs for this run only. Use kernels with PL011 console and the two-CPU SMP boot message shown by Linux 6.1. Keep the printed serial log directory under `ESHINE_WORK` (default `.work`) and capture stdout for comparisons.
 
@@ -61,7 +63,7 @@ The script kills and rebuilds each Linux VM, checking that its peer responds bef
 
 At the host prompt, issue `vmcreate 1`, `vmrun 1`, then repeat for VM2. To restart VM1, issue `vmkill 1`, wait for the kill acknowledgement, then repeat its create and run commands. EL2 reloads that slot from a private boot reservation. Check VM2 with `vmconsole 2` and press Ctrl+] to return. Reverse the IDs to restart VM2. Use the original profiles for bare-metal VM1 fault injection.
 
-After cloning, run `cd eshine-os` and `make run-lite`.
+For the Linux-free quick start below, run `make ESHINE_PROFILE=4c run-lite`. The verification suites and release package also use 4c.
 
 </details>
 
@@ -98,10 +100,10 @@ Gate 06 checks VM0's default `ash>` prompt, so build BusyBox once first (`script
 
 ### 4. Optional — run the same binary on Linux
 
-Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build/build-initramfs.sh) copies VM0's `/bin/hello` into VM2.
+Start a new session with `scripts/container.sh run` or `make run` on native Linux. The first run builds Linux 6.6, musl, BusyBox and the initramfs. The [initramfs builder](scripts/build/build-full-initramfs.sh) copies VM0's `/bin/hello` into VM2.
 
 1. Repeat step 2 (with BusyBox built, VM0 boots directly into `ash>` for `/bin/hello`) and leave VM0 running. At `hypervisor>`, enter `vmcreate 2`, then `vmrun 2`.
-2. Wait for `Run /init as init process`. Enter `vmconsole 2` and press Enter to reveal `~ #`.
+2. Wait for `Linux userland ready`. Enter `vmconsole 2` and press Enter to reveal `~ #`.
 3. Run `/bin/hello` and compare the greeting with VM0's.
 4. Press **Ctrl+]** and run `vmstat`. Both `[0]` and `[2]` should show `VM_RUNNING`.
 
@@ -111,7 +113,7 @@ Start a new session with `scripts/container.sh run` or `make run` on native Linu
 
 [![VM1 faults on a revoked shared page while VM0 stays running in QEMU](https://www.eshine-os.org/assets/demo-security.v7.gif)](https://www.eshine-os.org/#panel-security)
 
-1. Leave VM0 running after step 2. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
+1. Use the 4c run-lite session from step 2 with VM0 running. At `hypervisor>`, enter `vmcreate 1`, then `vmrun 1`. Wait for `[vm1] uart irq on`.
 2. Enter `vmconsole 1`. Press Enter if the prompt is hidden. At `vm1>`, run `xvm` and wait for `xvm: acked`. Press **Ctrl+]** to return to EL2.
 3. Run `xvmacl 1 off`. After `xvm: window revoked`, enter `vmconsole 1`, press Enter for `vm1>`, and run `xvm` again.
 4. The access triggers a Stage-2 fault. Press Enter and run `vmstat` at EL2. Look for `[0] VM_RUNNING` and `[1] VM_DEAD`.
@@ -133,7 +135,7 @@ ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets. Formal third
 
 ![EL2 isolates the VM0 RTOS, VM1 test guest and VM2 Linux on ARM64](https://www.eshine-os.org/assets/architecture.v6.svg)
 
-Build-time resource definitions in [resources.py](scripts/build/resources.py) generate the platform and domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB. The same source builds the default four-core configuration, an isolated eight-core profile (`ESHINE_PROFILE=8c`), and a scalable 12-core / 8 GiB profile (`ESHINE_PROFILE=12c8g`) with high-PA backing above 4 GiB, waking idle secondary cores via directed GICv3 SGIs. At EL2, Stage-1 MMU maps multiple RAM and device windows from a bounded page-table pool using hardware `PARange` for `TCR_EL2.PS`, while Guest Stage-2 supports multi-window memory and passthrough devices, variable IPA widths (32–39 bits via per-VM `VTCR_EL2`), and transactional allocation with teardown reclamation from a bounded pool. The hypervisor also preserves full guest EL1/EL0 register context across vCPU switches, decouples console focus from scheduling eligibility, reserves hardware VMID 0 to avoid redundant switch-time TLB invalidations, and reports per-pCPU and per-vCPU runtime counters through `cpustat`.
+Build-time resource definitions in [resources.py](scripts/build/resources.py) generate the platform and domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB. The same source builds the default 8c4g configuration, the four-core fixture, an isolated eight-core profile (`ESHINE_PROFILE=8c`), and a scalable 12-core / 8 GiB profile (`ESHINE_PROFILE=12c8g`) with high-PA backing above 4 GiB, waking idle secondary cores via directed GICv3 SGIs. At EL2, Stage-1 MMU maps multiple RAM and device windows from a bounded page-table pool using hardware `PARange` for `TCR_EL2.PS`, while Guest Stage-2 supports multi-window memory and passthrough devices, variable IPA widths (32–39 bits via per-VM `VTCR_EL2`), and transactional allocation with teardown reclamation from a bounded pool. The hypervisor also preserves full guest EL1/EL0 register context across vCPU switches, decouples console focus from scheduling eligibility, reserves hardware VMID 0 to avoid redundant switch-time TLB invalidations, and reports per-pCPU and per-vCPU runtime counters through `cpustat`.
 
 VM0 runs on two vCPUs with BusyBox `ash` as its default shell, controlled `rtctl`/`rttest` admin requests gated by per-request operator confirmation, and a minimal `rescue>` fallback when BusyBox is absent. It can save thread state in an [ELF core dump](rtos/diag/rt_crash.c) and retain a panic summary across restarts. VM2 uses separate virtio-net interfaces for private traffic with VM0 and external traffic.
 

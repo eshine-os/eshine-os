@@ -45,7 +45,7 @@ docker run --rm -e GCC_PIN="$GCC_PIN" -e BINUTILS_PIN="$BINUTILS_PIN" \
     quiet /work/logs/cjson.log bash tools/deps/build-cjson.sh
     quiet /work/logs/zlib.log bash tools/deps/build-zlib.sh
     quiet /work/logs/demos.log make demos
-    quiet /work/logs/make.log make -B
+    quiet /work/logs/make.log make ESHINE_PROFILE=4c -B
     grep -qE "warning:|error:" /work/logs/make.log && {
         echo "build not clean (warnings/errors in make -B)"; exit 21; }
 

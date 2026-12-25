@@ -14,7 +14,7 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 cd "$REPO"
 
 if [ "${CI_NO_BUILD:-0}" != "1" ]; then
-    make -j"$(nproc)"
+    make ESHINE_PROFILE="${ESHINE_PROFILE:-4c}" -j"$(nproc)"
 fi
 
 bash scripts/checks/syntax.sh

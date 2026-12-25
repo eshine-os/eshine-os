@@ -49,7 +49,7 @@ case "$cmd" in
     shell) run bash ;;
     bootstrap) bootstrap_in_container ;;
     run-lite)
-        run bash -ec 'make -j"$(nproc)" && make run-lite' ;;
+        run bash -ec 'export ESHINE_PROFILE=4c; make -j"$(nproc)" && make run-lite' ;;
     run)
         # Check and bootstrap inside the container so hosts without cross-gcc
         # or Linux build tools never fail; keep QEMU execution offline.
@@ -61,11 +61,11 @@ case "$cmd" in
     verify)
         # The verifier's own preflight decides which artifacts this run
         # needs; --suite smoke must work on a clean work root.
-        run make -B -j"$(nproc)"
+        run make ESHINE_PROFILE=4c -B -j"$(nproc)"
         run python3 tools/verify/gate_suite.py "$@" ;;
     selftest)
         build
-        run make -B -j"$(nproc)"
+        run make ESHINE_PROFILE=4c -B -j"$(nproc)"
         run python3 tools/verify/gate_suite.py --suite smoke ;;
     help|*)
         cat <<EOF

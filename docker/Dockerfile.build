@@ -32,6 +32,7 @@ ARG http_proxy=
 ARG https_proxy=
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc-aarch64-linux-gnu \
+        libc6-dev-arm64-cross \
         binutils-aarch64-linux-gnu \
         gcc \
         libc6-dev \

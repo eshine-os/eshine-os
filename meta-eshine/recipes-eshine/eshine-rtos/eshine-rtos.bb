@@ -36,7 +36,7 @@ S = "${WORKDIR}/eshine-os-${PV}"
 INHIBIT_DEFAULT_DEPS = "1"
 DEPENDS = ""
 
-EXTRA_OEMAKE = "CROSS=aarch64-linux-gnu- RAMFS_ALLOWLIST=tools/ramfs-release.allowlist"
+EXTRA_OEMAKE = "ESHINE_PROFILE=4c CROSS=aarch64-linux-gnu- RAMFS_ALLOWLIST=tools/ramfs-release.allowlist"
 
 do_compile () {
     make ${EXTRA_OEMAKE}

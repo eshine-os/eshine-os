@@ -3,16 +3,20 @@
 # Copyright (c) 2026 Julian Chu
 set -euo pipefail
 D="$(cd "$(dirname "$0")/.." && pwd)"
+initrd_override=${ESHINE_INITRAMFS:-}
 . "$D/scripts/env.sh"
-profile=${ESHINE_PROFILE:-4c}
+profile=${ESHINE_PROFILE:-8c4g}
 build="$D/build/qemu_virt"
 case "$profile" in
   4c) images="$D" ;;
-  8c|8c1g|12c8g) build="$build/$profile"; images="$build" ;;
+  8c|8c1g|8c4g|12c8g) build="$build/$profile"; images="$build" ;;
   *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
 esac
 IMG="$ESHINE_LINUX_IMAGE"
 INITRD="$ESHINE_INITRAMFS"
+if [[ $profile == 8c4g && -z $initrd_override ]]; then
+  INITRD="$ESHINE_LINUX_DIR/full.cpio"
+fi
 QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
 {
   read -r -a MACHINE
@@ -20,7 +24,7 @@ QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
   read -r -a LIMITS
 } < "$build/resources/$profile/qemu.args"
 files=("$images/rtos.bin")
-if [[ $profile == 8c1g ]]; then
+if (( ${#LOADS[@]} == 5 )); then
   files+=("${ESHINE_VM1_LINUX_IMAGE:-$IMG}" "${ESHINE_VM1_INITRAMFS:-$INITRD}")
 else
   files+=("$images/guest2.bin")
@@ -29,7 +33,7 @@ files+=("$IMG" "$INITRD")
 EXTRA=()
 for i in "${!files[@]}"; do
   file=${files[i]}
-  if [[ $profile != 8c1g && $i -ge 2 && ! -f $file ]]; then
+  if [[ ${#LOADS[@]} == 4 && $i -ge 2 && ! -f $file ]]; then
     echo "WARNING: missing $file for vm2, run scripts/bootstrap.sh --fetch" >&2
     continue
   fi

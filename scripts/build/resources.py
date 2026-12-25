@@ -47,6 +47,7 @@ class Profile(NamedTuple):
     ipa_bits: int
     # Empty selects VM-wide Legacy FRT. None reserves an exclusive CPU.
     vcpu_ms: tuple = ()
+    initrd: tuple = INITRD
     linux_source: int = 0  # Optional pristine Image/initrd outside guest RAM
 
 
@@ -73,6 +74,13 @@ PROFILES = {
         (GUESTS_DEFAULT[0], GUESTS_DEFAULT[2]._replace(pa=0x60000000, entry=0, pin=(4, 5), vnet=False),
          GUESTS_DEFAULT[2]._replace(entry=0)), 32, ((50, None), (None, None), (None, None)),
         linux_source=0x68000000),
+    ("qemu_virt", "8c4g"): Profile(
+        tuple(range(8)), 8, (0x40000000, 4096 * MIB), EL2_DEFAULT, XVM_DEFAULT,
+        (GUESTS_DEFAULT[0],
+         Guest(0x80000000, 1024 * MIB, (4, 5), 90, 0, 1023 * MIB, False, False, False),
+         Guest(0xc0000000, 1024 * MIB, (1, 2), 90, 0, 1023 * MIB, False, False, True)),
+        32, ((50, None), (None, None), (None, None)),
+        initrd=(64 * MIB, 64 * MIB), linux_source=0x60000000),
     ("qemu_virt", "12c8g"): Profile(
         tuple(range(12)), 12, RAM_8G, EL2_DEFAULT, XVM_HIGH, GUESTS_HIGH_PA, 36,
         ((50, None), (40,), (90, 90))),
@@ -145,9 +153,9 @@ def validate(board, profile, spec, online, ipa):
                         f"CPU{cpu} invalid vCPU budget {ms}")
                 totals[cpu] = totals.get(cpu, 0) + ms
                 require(totals[cpu] <= FRAME_MS, f"CPU{cpu} overcommitted")
-    offset, length = INITRD
+    offset, length = spec.initrd
     require(spec.guests[2].entry < offset and length > 0 and offset + length <= spec.guests[2].dtb,
-            f"VM2 initrd {INITRD} must fit between Image and DTB")
+            f"VM2 initrd {spec.initrd} must fit between Image and DTB")
     if spec.linux_source:
         require(spec.guests[1].entry == spec.guests[2].entry and
                 offset + length <= spec.guests[1].dtb, "incompatible Linux slots")
@@ -190,7 +198,7 @@ def header(spec, online):
     define("PLAT_FRAME_MS", f"{FRAME_MS}UL")
     define("PLAT_DTB_LIMIT", hex(DTB_LIMIT) + "UL")
     define("PLAT_LINUX_SOURCE", hex(spec.linux_source) + "UL")
-    define("PLAT_LINUX_BYTES", hex(sum(INITRD)) + "UL")
+    define("PLAT_LINUX_BYTES", hex(sum(spec.initrd)) + "UL")
     define("PLAT_PER_VCPU", int(bool(spec.vcpu_ms)))
     rows = spec.vcpu_ms or tuple((g.budget_ms,) for g in spec.guests)
     values = ["{ " + ", ".join(str(ms or 0) for ms in row) + " }" for row in rows]
@@ -232,9 +240,11 @@ def write(path, content):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("board", choices=("qemu_virt", "rk3588"))
-    parser.add_argument("--profile", default="4c")
+    parser.add_argument("--profile")
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
+    if args.profile is None:
+        args.profile = "8c4g" if args.board == "qemu_virt" else "4c"
     ipa = constants("guest/include/ipa.h", "PLAT_GUEST_")
     irq = constants("hypervisor/drivers/include/gicv3.h", "GIC_SPI_")
     spec = PROFILES.get((args.board, args.profile))
@@ -249,13 +259,13 @@ def main():
                   EL2_SEC_STACK_BYTES=(capacity - 1) * SEC_STACK_SIZE,
                   BOOT_SP=base + BOOT_SP_OFF, VM0_RECORD=base + BOOT_SP_OFF - 4096,
                   VM0_DTB=base + spec.guests[0].dtb, VM1_DTB=base + spec.guests[1].dtb)
-    loads = [hex(g.pa + g.entry) for g in spec.guests] + [hex(spec.guests[2].pa + INITRD[0])]
-    limits = [spec.guests[0].dtb, spec.guests[1].dtb, INITRD[0] - spec.guests[2].entry, INITRD[1]]
+    loads = [hex(g.pa + g.entry) for g in spec.guests] + [hex(spec.guests[2].pa + spec.initrd[0])]
+    limits = [spec.guests[0].dtb, spec.guests[1].dtb, spec.initrd[0] - spec.guests[2].entry, spec.initrd[1]]
     if spec.linux_source:
         loads = loads[:1]
         for i in (1, 2):
-            source = spec.linux_source + (i - 1) * sum(INITRD)
-            loads.extend([hex(source + spec.guests[i].entry), hex(source + INITRD[0])])
+            source = spec.linux_source + (i - 1) * sum(spec.initrd)
+            loads.extend([hex(source + spec.guests[i].entry), hex(source + spec.initrd[0])])
         limits = limits[:1] + limits[2:] * 2
     report = dict(board=args.board, profile=args.profile, capacity=capacity, online=online,
                   boot_cpu=BOOT_CPU, affinity=spec.affinity,
@@ -263,10 +273,17 @@ def main():
                   ram=spec.ram, el2=spec.el2, xvm=spec.xvm, ipa_bits=spec.ipa_bits,
                   frame_ms=FRAME_MS, vcpu_ms=spec.vcpu_ms, dtb_limit=DTB_LIMIT,
                   ipa=ipa, intid=irq, layout=layout, load_pa=loads, load_limit=limits,
-                  guests=[g._asdict() for g in spec.guests], initrd=INITRD,
+                  guests=[g._asdict() for g in spec.guests], initrd=spec.initrd,
                   checks="topology, sharing, budgets, PA, offsets, ACL, vnet passed")
     args.out.mkdir(parents=True, exist_ok=True)
     if args.board == "qemu_virt":
+        if spec.linux_source:
+            for vm, template in ((1, "eshine-linux-vm1"), (2, "eshine-linux")):
+                write(args.out / f"linux{vm}.dts",
+                      f'/include/ "{template}.dts"\n'
+                      f'/ {{ memory@{base:x} {{ reg = <0 {base:#x} 0 {spec.guests[vm].size:#x}>; }};\n'
+                      f'    chosen {{ linux,initrd-start = <0 {base + spec.initrd[0]:#x}>;\n'
+                      f'             linux,initrd-end = <0 {base + sum(spec.initrd):#x}>; }}; }};\n')
         machine = ["-cpu", "cortex-a57", "-m", str(spec.ram[1] // MIB), "-smp", str(len(online))]
         report.update(machine=machine)
         target, boot = "qemu.args", " ".join(machine)

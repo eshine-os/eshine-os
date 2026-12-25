@@ -61,7 +61,7 @@ def check(cfg, name, blob):
     expect(f"/pl011@{uart:x}", "reg", 0, uart, 0, 4096)
     expect(f"/pl011@{uart:x}", "interrupts", 0, irq["UART"] - 32, 4)
     slots = {ipa["VIRTIO_BLK_IPA"]: "VIRTIO"}
-    if vm == 2 or (vm == 1 and cfg["profile"] == "8c1g"):
+    if vm == 2 or (vm == 1 and cfg["profile"] in ("8c1g", "8c4g")):
         offset, size = cfg["initrd"]
         expect("/chosen", "linux,initrd-start", 0, base + offset)
         expect("/chosen", "linux,initrd-end", 0, base + offset + size)
