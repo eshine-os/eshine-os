@@ -165,6 +165,8 @@ Gate 74 reports wake-up lateness for the last 100 absolute deadlines on VM1. The
 
 `make verify` runs the same 72 checks as the three CI shards combined. The 69 existing checks retain the 4c fixture where needed, including VM1 fault injection and the small VM2 root image. `make verify-fast` runs four smoke checks. `make verify-heavy` runs the two release checks (55 and 56). `make verify-all` runs all 74. A missing, skipped, blocked or flaky result fails strict CI.
 
+For a standalone QEMU model check, run [`bash scripts/checks/qemu-io/run.sh`](scripts/checks/qemu-io/run.sh) after building the ordinary Linux 6.6 Image. It needs the AArch64 cross compiler with static libc, cpio and QEMU with SMMUv3, GICv3 ITS and PCIe NVMe (tested on 11.2.0). Linux boots directly with a temporary initramfs. Two diskless controllers exercise DMA isolation, mapping revocation, MSI-X routing and controller reset. Two translation faults are expected. This optional check runs outside the 74 gates and does not exercise EL2 passthrough or physical devices.
+
 - [Gate 19](tools/verify/gatesuite/gates/rtos.py) tests `W^X` in the RTOS. EL0 cannot write executable pages or execute writable pages. EL2 also enforces `W^X`.
 - [Gate 63](tools/verify/gatesuite/gates/ham_policy.py) checks that VM0 restarts a failing service once and stops after the second failure.
 - [Gate 64](tools/verify/gatesuite/gates/vm2_io.py) checks that VM2 reads back disk data after a cold boot.
