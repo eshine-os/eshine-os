@@ -43,6 +43,16 @@ static const char *const group_labels[] = {
     [CMD_SYSTEM] = "  System:  ",
 };
 
+#ifdef ESHINE_IO_LINUX
+#include "io/io.h"
+static void run_ioswap(struct shell_call call)
+{
+    (void)call;
+    console_puts(io_linux_swap() ? "NVMe assignments swapped\n" :
+                                  "denied: both Linux slots must be dead and unreserved\n");
+}
+#endif
+
 static shell_handler run_help;
 static shell_handler run_version;
 static shell_handler run_tick;
@@ -82,6 +92,9 @@ static const struct shell_command command_help[] = {
       "  The tick limit can throttle a VM even when cycles remain.\n"
       "  Traps and exits sum all vCPUs this generation. MMIO counts dispatch attempts.\n"
       "  Software DMA rejects count failed private RAM translations this generation.\n", SHELL_WORDS, NULL },
+#ifdef ESHINE_IO_LINUX
+    { CMD_VM, "ioswap", 0, 0, run_ioswap, "Usage: ioswap\n  Exchange NVMe functions after killing both Linux VMs. Disk contents follow the function.\n", SHELL_WORDS, NULL },
+#endif
     { CMD_VM, "vmcreate", 1, 1, run_vmcreate, "Usage: vmcreate <id>\n  Create VM 0, 1, or 2.\n", SHELL_WORDS, NULL },
     { CMD_VM, "vmrun", 1, 1, run_vmrun, "Usage: vmrun <id>\n  Start or resume a VM in the background.\n", SHELL_WORDS, NULL },
     { CMD_VM, "vmpause", 1, 1, run_vmpause, "Usage: vmpause 1\n"

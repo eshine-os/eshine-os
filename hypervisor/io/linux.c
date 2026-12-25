@@ -16,6 +16,29 @@ _Static_assert(PLAT_VM1_RAM_SIZE == 0x40000000 && PLAT_VM2_RAM_SIZE == 0x4000000
 static const u64 ram[] = {PLAT_VM1_RAM_PA, PLAT_VM2_RAM_PA};
 static u64 cmd_lock, route_lock[2];
 static bool live[2];
+static u32 swapped;
+
+/* Slot reservations pin this permutation through teardown. VM_DEAD is
+ * published only after FLR, ITS/SMMU detach and CPU Stage-2 destruction. */
+bool io_linux_swap(void)
+{
+    u64 first = vm_slot_lock(1);
+    u64 second = vm_slot_lock(2);
+    bool ready = vm_table[1].state == VM_DEAD && !vm_life[1].reserved &&
+                 vm_table[2].state == VM_DEAD && !vm_life[2].reserved;
+
+    if (ready)
+        swapped ^= 1U;
+    vm_slot_unlock(2, second);
+    vm_slot_unlock(1, first);
+    return ready;
+}
+
+u32 io_linux_device(u32 slot)
+{
+    return slot ^ swapped;
+}
+
 static u32 probe[2][6], msix[2];
 
 void io_fail(const char *why, u32 line)
@@ -52,6 +75,7 @@ void io_lpi(u64 id)
  * decoder, even transiently. Only Command and MSI-X control are writable. */
 bool io_config(u32 i, u64 ipa, u64 iss, u64 *regs)
 {
+    i = io_linux_device(i);
     u32 reg = (iss >> 16) & 31, size = 1U << ((iss >> 22) & 3);
     bool write = iss & 64;
     u32 val = reg == 31 ? 0 : regs[reg];
@@ -161,33 +185,35 @@ void io_linux_init(void)
 
 void io_linux_add(struct eshine_vm *vm)
 {
-    u32 i = vm->vmid - 1;
+    u32 i = io_linux_device(vm->vmid - 1);
     REQUIRE(vm->n_dev < ESHINE_MAX_DEV);
     setup(i);
     vm->devices[vm->n_dev++] = (struct vm_device){BAR(0), BAR(i), 0x6000, S2_ATTR_DEVICE, 0};
 }
 
 /* Serialize the shared command queues, never the NVMe drain. */
-void io_linux_start(u32 i)
+void io_linux_start(u32 slot)
 {
+    u32 i = io_linux_device(slot);
     u64 flags = el2_spin_acquire(&cmd_lock, true, false);
-    smmu_bind(i, ram[i], true);
-    its_bind(i, true);
+    smmu_bind(i, ram[slot], true);
+    its_bind(slot, true);
     el2_spin_release(&cmd_lock, flags, false);
 
-    flags = el2_spin_acquire(&route_lock[i], true, false);
-    live[i] = true;
-    el2_spin_release(&route_lock[i], flags, false);
+    flags = el2_spin_acquire(&route_lock[slot], true, false);
+    live[slot] = true;
+    el2_spin_release(&route_lock[slot], flags, false);
 }
 
 /* Last vCPU out. QEMU drains block requests on CC.EN clear. Keep DMA
  * translations and the old guest's memory pinned until RDY clears. */
-void io_linux_stop(u32 i)
+void io_linux_stop(u32 slot)
 {
+    u32 i = io_linux_device(slot);
     u64 cfg = CFG(i), b = BAR(i);
-    u64 flags = el2_spin_acquire(&route_lock[i], true, false);
-    live[i] = false;
-    el2_spin_release(&route_lock[i], flags, false);
+    u64 flags = el2_spin_acquire(&route_lock[slot], true, false);
+    live[slot] = false;
+    el2_spin_release(&route_lock[slot], flags, false);
 
     REG16(cfg + msix[i] + 2) = 0xc000; /* MSI-X enabled, function masked */
     barrier_io();
@@ -202,7 +228,7 @@ void io_linux_stop(u32 i)
     barrier_io();
     REQUIRE(reset_function(cfg));
     flags = el2_spin_acquire(&cmd_lock, true, false);
-    its_bind(i, false);
+    its_bind(slot, false);
     smmu_detach(i);
     smmu_check(i, 0);
     el2_spin_release(&cmd_lock, flags, false);

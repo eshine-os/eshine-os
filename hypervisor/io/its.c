@@ -27,14 +27,17 @@ static void send(u64 op, u64 arg, u64 target)
 }
 void its_bind(u32 i, bool bind)
 {
-    u64 dev = SID(i) << 32;
 #ifdef ESHINE_IO_LINUX
+    /* DeviceID and ITT follow the function. Event and LPI follow the slot. */
+    u32 function = io_linux_device(i);
+    u64 dev = SID(function) << 32;
     if (!bind)
         send(dev | 15, SPI(i), 0);
-    send(dev | 8, 6, (u64)itt[i] | (bind ? VALID : 0));
+    send(dev | 8, 6, (u64)itt[function] | (bind ? VALID : 0));
     if (bind)
         send(dev | 10, (LPI(i) << 32) | SPI(i), 0);
 #else
+    u64 dev = SID(i) << 32;
     if (!bind)
         send(dev | 15, 0, 0);                           /* DISCARD */
     send(dev | 8, 0, (u64)itt[i] | (bind ? VALID : 0)); /* MAPD */
