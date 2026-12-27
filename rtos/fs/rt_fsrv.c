@@ -915,7 +915,7 @@ void rt_fd_fork(struct rt_proc *pp, struct rt_proc *cp)
     /* The child is still private. Share the open descriptions locally. */
     cp->max_fd = pp->max_fd;
     cp->umask = pp->umask;
-    fd_copy_path(cp->cwd, pp->cwd, sizeof(cp->cwd));
+    rt_cwd_init(cp, pp);
     for (i = 0; i < RT_FD_MAX; i++) {
         if (pp->fds[i].reserved)
             continue;

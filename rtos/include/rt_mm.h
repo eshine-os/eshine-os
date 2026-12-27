@@ -110,7 +110,6 @@ struct rt_proc {
     u32 max_fd;
     u32 max_child;
     u32 umask;
-    char cwd[RT_FD_DATA];
     int pgid;
     int sid;
     u64 sig_altsp;

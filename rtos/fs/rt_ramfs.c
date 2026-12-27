@@ -184,7 +184,55 @@ struct rf_dir {
     u32 used;
     char prefix[RT_FD_DATA];
 };
-static struct rf_dir rf_dirs[RF_DIR_MAX];
+/* The server owns directory handles. Each process slot also has one
+ * binding, reset before publication. Empty means detached, never root. */
+static struct rf_dir rf_dirs[RF_DIR_MAX + RT_PROC_MAX];
+static unsigned long dir_lock;
+static u64 dir_epoch;
+
+static char *rf_cwd(struct rt_proc *p)
+{
+    return rf_dirs[RF_DIR_MAX + p->pid - 1].prefix;
+}
+
+void rt_cwd_init(struct rt_proc *p, struct rt_proc *parent)
+{
+    u64 d = rt_spin_lock(&dir_lock);
+
+    rf_strcpy(rf_cwd(p), parent ? rf_cwd(parent) : "/");
+    rt_spin_unlock(&dir_lock, d);
+}
+
+u64 rt_dir_epoch(void)
+{
+    return __atomic_load_n(&dir_epoch, __ATOMIC_ACQUIRE);
+}
+
+int rt_cwd_set(struct rt_proc *p, const char *path, u64 epoch)
+{
+    u64 d = rt_spin_lock(&dir_lock);
+    int rc = epoch == rt_dir_epoch() ? 0 : -ES_EAGAIN;
+
+    if (!rc)
+        rf_strcpy(rf_cwd(p), path);
+    rt_spin_unlock(&dir_lock, d);
+    return rc;
+}
+
+int rt_dir_path(struct rt_proc *p, struct rt_open_file *file, char *out)
+{
+    u64 d = rt_spin_lock(&dir_lock);
+    const char *path = rf_cwd(p);
+
+    if (file) {
+        u32 id = file->ocb - RT_RAMFS_DIR_TAG;
+
+        path = id && id <= RF_DIR_MAX ? rf_dirs[id - 1].prefix : file->path;
+    }
+    rf_strcpy(out, path);
+    rt_spin_unlock(&dir_lock, d);
+    return out[0] ? 0 : -ES_ENOENT;
+}
 
 static int rf_under(const char *b, const char *pre, u32 dl)
 {
@@ -196,6 +244,34 @@ static int rf_under(const char *b, const char *pre, u32 dl)
         if (b[j] != pre[j])
             return 0;
     return b[dl] == '/' || b[dl] == '\0';
+}
+
+/* Called only by the serial RAMFS server. No IPC under dir_lock. */
+static void rf_move_dirs(const char *src, const char *dst)
+{
+    u32 sl = rf_strlen(src), dl = dst ? rf_strlen(dst) : 0;
+    u64 d = rt_spin_lock(&dir_lock);
+
+    for (u32 i = 0; i < RF_DIR_MAX + RT_PROC_MAX; i++) {
+        char *path = rf_dirs[i].prefix;
+        char tmp[RT_FD_DATA];
+
+        if (!path[0])
+            continue;
+        if (dst && rf_streq(path, dst)) {
+            path[0] = '\0';
+        } else if (rf_under(path, src, sl)) {
+            if (!dst || dl + rf_strlen(path) - sl >= RT_FD_DATA) {
+                path[0] = '\0';
+                continue;
+            }
+            rf_strcpy(tmp, dst);
+            rf_strcpy(tmp + dl, path + sl);
+            rf_strcpy(path, tmp);
+        }
+    }
+    __atomic_store_n(&dir_epoch, rt_dir_epoch() + 1, __ATOMIC_RELEASE);
+    rt_spin_unlock(&dir_lock, d);
 }
 
 static int rf_has_children(const char *pre)
@@ -256,12 +332,16 @@ static int rf_parent_check(const char *path)
     return rf_has_children(parent) ? 0 : -ES_ENOENT;
 }
 
-static void rf_free_node_storage(struct rf_node *nd, u32 idx)
+static void rf_unlink_node(u32 idx)
 {
-    if (idx < RF_NODE_MAX && nd->cow && !rt_srv_ocb_in_use(idx)) {
+    struct rf_node *nd = &rf_nodes[idx];
+
+    nd->path[0] = '\0';
+    if (rt_srv_ocb_in_use(idx))
+        return;
+    if (nd->cow)
         rt_as_page_free(nd->cow);
-        nd->cow = 0;
-    }
+    *nd = (struct rf_node){0};
 }
 
 /* Service-owned nodes never enter the page allocator or the COW path. */
@@ -359,12 +439,10 @@ static long rf_handle_rename(int chid, struct rt_recvinfo ri,
         }
     }
 
-    if (didx >= 0) {
-        rf_free_node_storage(&rf_nodes[didx], (u32)didx);
-        rf_nodes[didx].path[0] = '\0';
-        rf_nodes[didx].size = 0;
-        rf_nodes[didx].is_dir = 0;
-    }
+    if (didx >= 0)
+        rf_unlink_node((u32)didx);
+    if (src_dir)
+        rf_move_dirs(src, dst);
 
     if (sidx >= 0)
         rf_strcpy(rf_nodes[sidx].path, dst);
@@ -543,12 +621,8 @@ void rt_srv_ramfs(void *arg)
                 u32 node = o ? o->node : RF_TOTAL_MAX;
 
                 r = rt_srv_ocb_release((int)req.ocb);
-                if (r == 0 && node < RF_NODE_MAX &&
-                    !rf_nodes[node].path[0] && rf_nodes[node].cow &&
-                    !rt_srv_ocb_in_use(node)) {
-                    rt_as_page_free(rf_nodes[node].cow);
-                    rf_nodes[node].cow = 0;
-                }
+                if (!r && node < RF_NODE_MAX && !rf_nodes[node].path[0])
+                    rf_unlink_node(node);
             }
             break;
         case RT_FDOP_POLL: {
@@ -707,6 +781,7 @@ void rt_srv_ramfs(void *arg)
                     r = -ES_ENOTEMPTY;
                     break;
                 }
+                rf_move_dirs(norm, NULL);
                 if (idx >= 0) {
                     rf_nodes[idx].path[0] = '\0';
                     rf_nodes[idx].is_dir = 0;
@@ -723,9 +798,7 @@ void rt_srv_ramfs(void *arg)
                 r = -ES_EISDIR;
                 break;
             }
-            rf_free_node_storage(&rf_nodes[idx], (u32)idx);
-            rf_nodes[idx].path[0] = '\0';
-            rf_nodes[idx].size = 0;
+            rf_unlink_node((u32)idx);
             r = 0;
             break;
         }
@@ -818,6 +891,10 @@ void rt_srv_ramfs(void *arg)
                 if (!dir) {
                     rt_msg_reply(chid, ri.rcvid, NULL, 0, -ES_EBADF);
                     continue;
+                }
+                if (!dir->prefix[0]) {
+                    r = -ES_ENOENT;
+                    break;
                 }
                 dl = rf_strlen(dir->prefix);
                 for (i = cur; i < RF_TOTAL_MAX && !answered; i++) {
@@ -954,10 +1031,6 @@ void rt_srv_ramfs(void *arg)
                 break;
             }
             nd = &rf_nodes[o->node];
-            if (!nd->path[0]) {
-                r = -ES_ENOENT;
-                break;
-            }
             if (nd->is_dir) {
                 r = -ES_EISDIR;
                 break;

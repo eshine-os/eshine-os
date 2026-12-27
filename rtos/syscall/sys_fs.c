@@ -141,32 +141,6 @@ static int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
     return -ES_ENAMETOOLONG;
 }
 
-static void fs_copy_cwd(struct rt_proc *p, char *dst, u32 cap)
-{
-    u64 d = rt_spin_lock(&p->fd_lock);
-    u32 i;
-
-    for (i = 0; i + 1 < cap && p->cwd[i]; i++)
-        dst[i] = p->cwd[i];
-    dst[i] = '\0';
-    if (!dst[0] && cap >= 2) {
-        dst[0] = '/';
-        dst[1] = '\0';
-    }
-    rt_spin_unlock(&p->fd_lock, d);
-}
-
-static void fs_set_cwd(struct rt_proc *p, const char *path)
-{
-    u64 d = rt_spin_lock(&p->fd_lock);
-    u32 i;
-
-    for (i = 0; i + 1 < sizeof(p->cwd) && path[i]; i++)
-        p->cwd[i] = path[i];
-    p->cwd[i] = '\0';
-    rt_spin_unlock(&p->fd_lock, d);
-}
-
 int sys_resolve_path(struct rt_proc *p, int dirfd, u64 upath, char *out,
                      u32 cap, bool allow_empty, bool *trailing_slash)
 {
@@ -202,24 +176,23 @@ int sys_resolve_path(struct rt_proc *p, int dirfd, u64 upath, char *out,
         char base[RT_NAME_PATH];
         u32 blen = 0;
 
-        if (dirfd == ES_AT_FDCWD) {
-            fs_copy_cwd(p, base, sizeof(base));
-        } else {
-            struct rt_open_file *file = rt_fd_get(p, dirfd, NULL);
+        struct rt_open_file *file = NULL;
+        int rc;
 
+        if (dirfd != ES_AT_FDCWD) {
+            file = rt_fd_get(p, dirfd, NULL);
             if (!file)
                 return -ES_EBADF;
-            if (!file->is_dir || !file->path[0]) {
+            if (!file->is_dir) {
                 rt_fd_put(file);
                 return -ES_ENOTDIR;
             }
-            u32 k;
-
-            for (k = 0; k + 1 < sizeof(base) && file->path[k]; k++)
-                base[k] = file->path[k];
-            base[k] = '\0';
-            rt_fd_put(file);
         }
+        rc = rt_dir_path(p, file, base);
+        if (file)
+            rt_fd_put(file);
+        if (rc < 0)
+            return rc;
         while (base[blen])
             blen++;
         if (blen + 1u + raw_len >= sizeof(combined))
@@ -723,7 +696,8 @@ long sys_getcwd(u64 *frame)
 
     if (!p)
         return -ES_EINVAL;
-    fs_copy_cwd(p, kcwd, sizeof(kcwd));
+    if (rt_dir_path(p, NULL, kcwd) < 0)
+        return -ES_ENOENT;
     while (kcwd[len])
         len++;
     len++;
@@ -739,6 +713,7 @@ long sys_chdir(u64 *frame)
     struct rt_proc *p = rt_cur->proc;
     char kpath[RT_FD_DATA];
     u32 mode = 0, size = 0;
+    u64 epoch = rt_dir_epoch();
     long r;
 
     if (!p)
@@ -752,8 +727,7 @@ long sys_chdir(u64 *frame)
         return r;
     if ((mode & 0xF000u) != 0x4000u)
         return -ES_ENOTDIR;
-    fs_set_cwd(p, kpath);
-    return 0;
+    return rt_cwd_set(p, kpath, epoch);
 }
 
 long sys_fchdir(u64 *frame)
@@ -761,7 +735,8 @@ long sys_fchdir(u64 *frame)
     struct rt_proc *p = rt_cur->proc;
     struct rt_open_file *file;
     char kpath[RT_NAME_PATH];
-    u32 mode = 0, size = 0, i;
+    u32 mode = 0, size = 0;
+    u64 epoch = rt_dir_epoch();
     long r;
 
     if (!p)
@@ -773,18 +748,17 @@ long sys_fchdir(u64 *frame)
         rt_fd_put(file);
         return -ES_ENOTDIR;
     }
-    for (i = 0; i + 1 < sizeof(kpath) && file->path[i]; i++)
-        kpath[i] = file->path[i];
-    kpath[i] = '\0';
+    r = rt_dir_path(p, file, kpath);
     rt_fd_put(file);
+    if (r < 0)
+        return r;
 
     r = rt_fd_fstatat(p, kpath, &mode, &size);
     if (r < 0)
         return r;
     if ((mode & 0xF000u) != 0x4000u)
         return -ES_ENOTDIR;
-    fs_set_cwd(p, kpath);
-    return 0;
+    return rt_cwd_set(p, kpath, epoch);
 }
 
 long sys_mkdirat(u64 *frame)

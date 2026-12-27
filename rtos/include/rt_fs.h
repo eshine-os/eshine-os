@@ -14,6 +14,7 @@ int  rt_fd_close(struct rt_proc *p, int fd);
 long rt_fd_seek(struct rt_proc *p, int fd, u32 off);
 long rt_fd_read(struct rt_proc *p, int fd, char *kbuf, u32 len);
 long rt_fd_write(struct rt_proc *p, int fd, const char *kbuf, u32 len);
+void rt_cwd_init(struct rt_proc *p, struct rt_proc *parent);
 void rt_fd_fork(struct rt_proc *pp, struct rt_proc *cp);
 void rt_fd_close_all(struct rt_proc *p);
 long rt_fd_poll(struct rt_proc *p, int fd);

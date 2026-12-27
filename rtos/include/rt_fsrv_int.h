@@ -19,6 +19,10 @@ int rt_srv_ocb_ref(int id);
 int rt_srv_ocb_release(int id);
 bool rt_srv_ocb_in_use(u32 node);
 
+u64 rt_dir_epoch(void);
+int rt_dir_path(struct rt_proc *p, struct rt_open_file *file, char *out);
+int rt_cwd_set(struct rt_proc *p, const char *path, u64 epoch);
+
 void rt_srv_tty(void *arg);
 void rt_srv_ramfs(void *arg);
 u32 rt_ramfs_node_count(void);
