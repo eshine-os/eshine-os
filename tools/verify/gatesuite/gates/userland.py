@@ -32,6 +32,7 @@ def gate_user_proc_lifecycle(ctx):
     s.expect("fork: child alive", 45.0, start=p)
     s.expect("fork: reaped pid=", 45.0, start=p)
     s.expect("code=42", 30.0, start=p)
+    s.expect("group: remote cancel expiry ready blocked race ok", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo exe", approve=True)
     s.expect("exec: phase2 entered arg=42", 45.0, start=p)

@@ -490,7 +490,14 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
 void rt_thr_exit(void);
 void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t);
 bool rt_thr_single_leader(struct rt_proc *p);
-void rt_thr_group_kill(struct rt_proc *p);
+u32 rt_group_pin(struct rt_proc *p);
+void rt_group_release(u32 mask);
+void rt_migrate_current(void);
+void rt_fp_release_cpu(rt_task_t *t);
+bool rt_stop_member(rt_task_t *t);
+bool rt_ptimer_idle(struct rt_proc *p);
+bool rt_sleep_drain(rt_task_t *t);
+u32 rt_thr_group_kill(struct rt_proc *p);
 void rt_fp_trap_cur(void);
 struct rt_proc *rt_proc_of(rt_task_t *t);
 void rt_proc_publish(struct rt_proc *p);

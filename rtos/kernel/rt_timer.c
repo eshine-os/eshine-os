@@ -377,31 +377,46 @@ int rt_hrtimer_start_ns(struct rt_hrtimer *ht, u64 rel_ns)
     return rc;
 }
 
+static bool try_cancel(struct rt_hrtimer *ht)
+{
+    u32 c = ht->cpu;
+    struct rt_hrtimer_cpu *hc;
+    u64 d;
+
+    if (c >= RT_NCPU)
+        return false;
+    hc = &hr_cpu[c];
+    d = rt_spin_lock(&hc->lock);
+    if (ht->state == RT_HRTIMER_RUNNING) {
+        rt_spin_unlock(&hc->lock, d);
+        return false;
+    }
+    if (ht->state == RT_HRTIMER_ARMED) {
+        heap_remove_locked(hc, ht);
+        ht->state = RT_HRTIMER_IDLE;
+        if (c == rt_cpu_id() && hc->online)
+            vtimer_program_locked(hc);
+    }
+    rt_spin_unlock(&hc->lock, d);
+    return true;
+}
+
 void rt_hrtimer_cancel(struct rt_hrtimer *ht)
 {
-    for (;;) {
-        u32 c = ht->cpu;
-        struct rt_hrtimer_cpu *hc;
-        u64 d;
-
-        if (c >= RT_NCPU)
-            return;
-        hc = &hr_cpu[c];
-        d = rt_spin_lock(&hc->lock);
-        if (ht->state == RT_HRTIMER_RUNNING) {
-            rt_spin_unlock(&hc->lock, d);
-            __asm__ volatile("yield" ::: "memory");
-            continue;
-        }
-        if (ht->state == RT_HRTIMER_ARMED) {
-            heap_remove_locked(hc, ht);
-            ht->state = RT_HRTIMER_IDLE;
-            if (c == rt_cpu_id() && hc->online)
-                vtimer_program_locked(hc);
-        }
-        rt_spin_unlock(&hc->lock, d);
+    if (ht->cpu >= RT_NCPU)
         return;
-    }
+    while (!try_cancel(ht))
+        __asm__ volatile("yield" ::: "memory");
+}
+
+bool rt_sleep_drain(rt_task_t *t)
+{
+    if (t->sleep_timer && !try_cancel(t->sleep_timer))
+        return false;
+    t->retirement.callback = t->last_callback;
+    t->retirement.drained = rt_lifecycle_stamp();
+    t->sleep_timer = NULL;
+    return true;
 }
 
 static void rt_hrtimer_clock_was_set(void)
@@ -454,8 +469,10 @@ static void hrtimer_wake_cb(struct rt_hrtimer *ht)
     rt_task_t *t = (rt_task_t *)ht->arg;
 
     __atomic_store_n(&ht->fired, 1u, __ATOMIC_RELEASE);
-    if (t)
+    if (t) {
         rt_ready_push(t);
+        t->last_callback = rt_lifecycle_stamp();
+    }
 }
 
 int rt_hrtimer_sleep_until(u64 deadline_cycles, u32 clock_id, u8 is_abstime,
@@ -483,9 +500,11 @@ int rt_hrtimer_sleep_until(u64 deadline_cycles, u32 clock_id, u8 is_abstime,
     self->wait_mask = 0;
     self->pend_deadline = 0;
     self->sig_intr = 0;
+    self->sleep_timer = &ht;
     self->wait_src = RT_WSRC_HRTIMER;
     rt_rdy_leave(self, RT_BLOCK);
     if (hrtimer_arm_local(&hr_cpu[ht.cpu], &ht) != 0) {
+        self->sleep_timer = NULL;
         self->wait_src = RT_WSRC_NONE;
         rt_ready_push(self);
         rt_daif_load(d);
@@ -503,6 +522,7 @@ int rt_hrtimer_sleep_until(u64 deadline_cycles, u32 clock_id, u8 is_abstime,
     }
 
     rt_hrtimer_cancel(&ht);
+    self->sleep_timer = NULL;
     self->wait_src = RT_WSRC_NONE;
     return self->sig_intr ? -ES_EINTR : 0;
 }

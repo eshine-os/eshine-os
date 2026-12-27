@@ -112,37 +112,66 @@ void rt_thr_exit(void)
     __builtin_unreachable();
 }
 
-/*
- * Close thread publication before scanning the group. Unpublished slots
- * remain owned by their creators, including a failed clone.
- */
-void rt_thr_group_kill(struct rt_proc *p)
+/* Only the leader enters here. A tick is the fallback wakeup for
+ * progress on the other CPU. No queue or object lock crosses a wait. */
+u32 rt_thr_group_kill(struct rt_proc *p)
 {
-    unsigned int idx;
-    u64 d;
-    rt_task_t *t;
+    u64 d = rt_spin_lock(&thread_publish_lock);
+    u64 deadline = rt_ticks + RT_HZ;
+    u32 members, pending;
 
-    if (!p)
-        return;
-    d = rt_spin_lock(&thread_publish_lock);
     __atomic_store_n(&p->state, RT_PROC_EXITING, __ATOMIC_RELEASE);
+    members = rt_group_pin(p);
     rt_spin_unlock(&thread_publish_lock, d);
 
-    d = rt_daif_save();
-    for (t = rt_ps_first(&idx); t; t = rt_ps_next(&idx)) {
-        if (t->state == RT_FREE || t->state == RT_DEAD ||
-            t->state == RT_CREATING || t == p->leader || t->proc != p)
+    for (unsigned phase = 0; phase < 2; phase++) {
+        pending = members;
+        for (;;) {
+            for (u32 bits = pending; bits; bits &= bits - 1) {
+                u32 i = __builtin_ctz(bits);
+                rt_task_t *t = rt_pool_base() + i;
+
+                if (!phase) {
+                    if (!rt_stop_member(t))
+                        continue;
+                    t->retirement.generation = t->incarnation;
+                    t->retirement.stopped = rt_lifecycle_stamp();
+                    t->retirement.drained = 0;
+                    t->retirement.released = 0;
+                    t->retirement.reused = 0;
+                } else if (!rt_sleep_drain(t)) {
+                    continue;
+                }
+                pending &= ~(1u << i);
+            }
+            if (!pending && (!phase || rt_ptimer_idle(p)))
+                break;
+            if ((s64)(rt_ticks - deadline) >= 0) {
+                rt_puts_u64("group exit frozen phase=", phase, " ");
+                rt_puts_hex("pending=", pending, "\n");
+                for (;;) {
+                    rt_rdy_leave(rt_cur, RT_BLOCK);
+                    rt_sched();
+                }
+            }
+            rt_sleep_ticks(1);
+        }
+    }
+    for (u32 bits = members; bits; bits &= bits - 1) {
+        rt_task_t *t = rt_pool_base() + __builtin_ctz(bits);
+
+        if (t->state == RT_DEAD)
             continue;
-        rt_rdy_leave(t, RT_BLOCK);
         rt_msg_abandon_task(t);
-        rt_fd_abandon_task(t);
-        rt_futex_pi_owner_exit(p, t, false);
         if (t->pend_qh)
             rt_timeout_unpend(t);
+        rt_fd_abandon_task(t);
+        rt_futex_pi_owner_exit(p, t, false);
+        rt_fp_drop_task(t);
         t->pend_deadline = 0;
         t->wait_mask = 0;
         rt_crash_snapshot(t, NULL);
         rt_rdy_leave(t, RT_DEAD);
     }
-    rt_daif_load(d);
+    return members;
 }

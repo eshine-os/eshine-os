@@ -8,6 +8,47 @@ volatile u64 rt_ticks;
 
 static rt_task_t pool[RT_POOL_MAX];
 static unsigned long task_slot_lock;
+static u32 pinned;
+_Static_assert(RT_POOL_MAX <= 32, "group bitmap");
+
+/* Publication has closed. Include a member in its final switch, even
+ * when it has already published DEAD. Never wait under the slot lock. */
+u32 rt_group_pin(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&task_slot_lock);
+    u32 mask = 0;
+
+    for (u32 i = 0; i < RT_POOL_MAX; i++) {
+        rt_task_t *t = &pool[i];
+
+        if (t->state != RT_FREE && t->state != RT_CREATING &&
+            t != p->leader && t->proc == p)
+            mask |= 1u << i;
+    }
+    pinned |= mask;
+    rt_spin_unlock(&task_slot_lock, d);
+    return mask;
+}
+
+void rt_group_release(u32 mask)
+{
+    u64 d = rt_spin_lock(&task_slot_lock);
+
+    for (u32 bits = mask; bits; bits &= bits - 1) {
+        u32 i = __builtin_ctz(bits);
+        rt_task_t *t = &pool[i];
+
+        if (t->state != RT_DEAD || !t->retirement.stopped ||
+            t->retirement.drained < t->retirement.stopped ||
+            t->retirement.drained < t->retirement.callback ||
+            t->sleep_timer || t->pend_qh || t->fd_pins[0] || t->fd_pins[1])
+            rt_panic("group reference retained", i);
+        t->proc = NULL;
+        t->retirement.released = rt_lifecycle_stamp();
+    }
+    pinned &= ~mask;
+    rt_spin_unlock(&task_slot_lock, d);
+}
 
 /* Zero denotes RT_READY. Mark every slot free before creating tasks. */
 void rt_task_pool_init(void)
@@ -43,18 +84,29 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     u64 d = rt_spin_lock(&task_slot_lock);
 
     for (i = 0; i < RT_POOL_MAX; i++) {
+        if (pinned & (1u << i))
+            continue;
         if (pool[i].state == RT_FREE || pool[i].state == RT_DEAD) {
             unsigned int c;
             int hosting = 0;
 
             if (pool[i].state == RT_DEAD) {
                 for (c = 0; c < RT_NCPU; c++)
-                    if (rt_cur_arr[c] == &pool[i])
+                    if (__atomic_load_n(&rt_cur_arr[c], __ATOMIC_ACQUIRE) == &pool[i])
                         hosting = 1;
                 if (hosting)
                     continue;
             }
             t = &pool[i];
+            if (t->incarnation && t->retirement.generation == t->incarnation) {
+                if (!t->retirement.released)
+                    rt_panic("early task reuse", i);
+                t->retirement.reused = rt_lifecycle_stamp();
+            }
+            t->last_callback = 0;
+            t->incarnation++;
+            t->stop = t->parked = 0;
+            t->sleep_timer = NULL;
             t->proc = NULL;
             t->tid = 0;
             t->state = RT_CREATING;
@@ -111,6 +163,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->cpart = 0;
     t->el0 = 0;                     /* Clear stale user state. */
     t->cpu = (cpu < RT_NCPU) ? cpu : rt_cpu_id();
+    t->target_cpu = t->cpu;
     rt_frame_init(t, task_stacks[slot] + sizeof(task_stacks[slot]), entry, arg);
     return t;
 }
@@ -194,10 +247,8 @@ void rt_task_exit(void)
     /* Drop FP ownership on all CPUs before another task can reuse this slot. */
     rt_fp_drop_task(rt_cur);
     next = rt_pick_ready();
-    if (!next) {
-        rt_daif_load(d);
-        rt_idle_loop();
-    }
+    if (!next)
+        next = rt_idle_task(rt_cpu_id());
     next->state = RT_RUN;
     rt_switch_to(next, d);
     __builtin_unreachable();

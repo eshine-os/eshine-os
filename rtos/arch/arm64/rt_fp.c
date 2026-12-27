@@ -121,6 +121,21 @@ void rt_fp_trap_cur(void)
     rt_spin_unlock(&fp_lk, d);
 }
 
+/* Called on the outgoing CPU with IRQs masked. */
+void rt_fp_release_cpu(rt_task_t *t)
+{
+    u64 d = rt_spin_lock(&fp_lk);
+
+    if (rt_fp_owner == t) {
+        __asm__ volatile("mrs x9, cpacr_el1\n\t"
+                         "orr x9, x9, #0x300000\n\t"
+                         "msr cpacr_el1, x9\n\tisb" ::: "x9", "memory");
+        fp_frame_save(t);
+        rt_fp_owner = NULL;
+    }
+    rt_spin_unlock(&fp_lk, d);
+}
+
 void rt_fp_drop_task(rt_task_t *t)
 {
     u64 d = rt_spin_lock(&fp_lk);

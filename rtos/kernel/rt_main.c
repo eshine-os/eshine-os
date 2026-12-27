@@ -176,7 +176,9 @@ rt_task_t *rt_irq_dispatch(void)
     if (iar != GUEST_INTID_SPURIOUS)
         gic_eoir(iar);
     active_irq[rt_cpu_id()] = 0;
-    if (rt_need_switch() || rt_cur->state != RT_RUN) {
+    /* Let the syscall finish publishing its wait at rt_sched. */
+    if (cur_st != RT_BLOCK && cur_st != RT_SLEEP &&
+        (rt_need_switch() || rt_cur->state != RT_RUN)) {
         rt_clear_need_switch();
         next = rt_pick_ready();
 

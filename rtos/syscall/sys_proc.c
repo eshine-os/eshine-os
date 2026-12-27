@@ -71,6 +71,10 @@ long sys_exit(u64 *frame)
     long code = (long)FR(0);
     struct rt_proc *p = rt_cur->proc;
 
+    u32 members = 0;
+
+    if (p && p->leader == rt_cur)
+        members = rt_thr_group_kill(p);
     rt_msg_abandon_task(rt_cur);
     rt_fd_abandon_task(rt_cur);
     if (p) {
@@ -83,12 +87,13 @@ long sys_exit(u64 *frame)
         if (p->console_root)
             rt_console_revoke(p);
         rt_robust_exit_walk(p, rt_cur);
-        /* cancel task pins before dropping the table */
-        rt_thr_group_kill(p);
+        rt_fp_drop_task(rt_cur);
         sys_ptimer_exit_all(p);
         rt_msg_exit(p);
         rt_fd_close_all(p);
         rt_proc_exit(p, (int)code);
+        rt_group_release(members);
+        rt_cur->proc = NULL;
 
         d = rt_spin_lock(&proc_wait_lock);
 
@@ -587,7 +592,8 @@ long sys_sched_setaffinity(u64 *frame)
     mask &= 3u;
     if (!mask)
         return -ES_EINVAL;
-    t->cpu = (mask & 1u) ? 0 : 1;  /* Takes effect on the next enqueue. */
+    __atomic_store_n(&t->target_cpu, (mask & 1u) ? 0 : 1, __ATOMIC_RELEASE);
+    rt_ipi(__atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE));
     return 0;
 }
 
@@ -598,7 +604,7 @@ long sys_sched_getaffinity(u64 *frame)
 
     if (!t)
         return -ES_ESRCH;
-    mask = 1u << t->cpu;
+    mask = 1u << __atomic_load_n(&t->target_cpu, __ATOMIC_ACQUIRE);
     return sys_copy_to_user_checked((void *)FR(2), &mask, sizeof(mask))
            ? -ES_EFAULT : (long)sizeof(mask);
 }

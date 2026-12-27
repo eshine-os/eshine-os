@@ -29,6 +29,88 @@ void cmd_utest(void)
         ux_puts("EL0 syscall FAIL\n");
 }
 
+static u64 exit_stack[512] __attribute__((aligned(16)));
+static u32 exit_stage, exit_case, exit_word, exit_dest;
+
+static void exit_worker(void) __attribute__((noreturn));
+static void exit_worker(void)
+{
+    u32 cpu = ~0u, mask = 2;
+    u64 req[2] = {0, exit_case == 2 ? 2000000 :
+                      exit_case == 5 ? 10000000 : 500000000};
+
+    if (exit_case != 3 && ux_sys3(ES_NR_sched_setaffinity, 0, sizeof(mask), (long)&mask))
+        goto fail;
+    if (ux_sys2(ES_NR_getcpu, (long)&cpu, 0) || cpu != 1)
+        goto fail;
+    __atomic_store_n(&exit_stage, 1, __ATOMIC_RELEASE);
+    if (exit_case == 1 || exit_case == 2 || exit_case == 5) {
+        if (ux_sys4(ES_NR_clock_nanosleep, ES_CLOCK_MONOTONIC, 0, (long)req, 0))
+            goto fail;
+        __atomic_store_n(&exit_stage, 2, __ATOMIC_RELEASE);
+    } else if (exit_case == 4) {
+        if (ux_sys4(ES_NR_futex, (long)&exit_word, RT_FUTEX_WAIT, 0, 0) ||
+            ux_sys2(ES_NR_getcpu, (long)&cpu, 0) || cpu != 0)
+            goto fail;
+        __atomic_store_n(&exit_stage, 2, __ATOMIC_RELEASE);
+        ux_sys4(ES_NR_futex, (long)&exit_word, RT_FUTEX_WAIT, 0, 0);
+    }
+    for (;;)
+        __asm__ volatile("yield");
+fail:
+    __atomic_store_n(&exit_stage, 99, __ATOMIC_RELEASE);
+    for (;;)
+        ux_sys1(ES_NR_exit, 1);
+}
+
+static int group_case(u32 mode)
+{
+    long child = ux_sys0(ES_NR_fork);
+    u64 status = 0;
+
+    if (child == (long)RT_FORK_MAGIC) {
+        u32 mask = 2;
+        long tid;
+
+        exit_case = mode;
+        exit_stage = exit_word = 0;
+        tid = ux_sys6(ES_NR_clone, RT_CLONE_NEEDS, (long)(exit_stack + 512),
+                      0, 0, 0, 0);
+        if (!tid)
+            exit_worker();
+        if (tid < 0 || (mode == 3 &&
+            ux_sys3(ES_NR_sched_setaffinity, tid, sizeof(mask), (long)&mask)))
+            ux_sys1(ES_NR_exit, 1);
+        for (u32 i = 0; i < RT_HZ; i++) {
+            u32 stage = __atomic_load_n(&exit_stage, __ATOMIC_ACQUIRE);
+
+            if (stage == 99)
+                break;
+            if (stage == 1 && mode == 4 && mask == 2) {
+                /* Moving the waiter proves that it is actually blocked. */
+                long moved = ux_sys6(ES_NR_futex, (long)&exit_word, RT_FUTEX_REQUEUE,
+                                     0, 1, (long)&exit_dest, 0);
+
+                if (!moved) {
+                    ux_sys0(ES_NR_sched_yield);
+                    continue;
+                }
+                mask = 1;
+                if (moved != 1 || ux_sys3(ES_NR_sched_setaffinity, tid, sizeof(mask), (long)&mask) ||
+                    ux_sys4(ES_NR_futex, (long)&exit_dest, RT_FUTEX_WAKE, 1, 0) != 1)
+                    break;
+            }
+            if ((mode == 5 && stage) ||
+                stage == ((mode == 2 || mode == 4) ? 2u : 1u))
+                ux_sys1(ES_NR_exit, 51 + mode);
+            ux_sleep_ticks(1);
+        }
+        ux_sys1(ES_NR_exit, 2);
+    }
+    return child > 0 && ux_sys3(ES_NR_wait4, child, (long)&status, 0) == child &&
+           status == 51 + mode;
+}
+
 void cmd_forkdemo(void)
 {
     long r = ux_sys0(ES_NR_fork);
@@ -51,6 +133,15 @@ void cmd_forkdemo(void)
         ux_put_dec(st);
         ux_puts("\n");
     }
+    for (u32 i = 0; i < 6; i++) {
+        if (!group_case(i)) {
+            ux_puts("group: FAIL case=");
+            ux_put_dec(i);
+            ux_puts("\n");
+            return;
+        }
+    }
+    ux_puts("group: remote cancel expiry ready blocked race ok\n");
 }
 
 void cmd_mmapdemo(void)

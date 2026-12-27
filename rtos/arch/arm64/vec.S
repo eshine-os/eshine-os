@@ -113,8 +113,6 @@ guest_park:
 1:  orr     x12, x12, #RT_FPEN_MASK
     msr     cpacr_el1, x12
 2:
-    ldr     x1, =rt_cur_arr
-    str     x0, [x1, x9, lsl #3]
     ldr     x3, [x0]
     ldr     x11, [x0, #RT_KSTK_OFF]
     cbz     x11, 7f
@@ -138,6 +136,10 @@ guest_park:
 3:
     msr     ttbr0_el1, x3
     isb
+    /* Publish departure only after leaving the old stack and TTBR. */
+    ldr     x1, =rt_cur_arr
+    add     x1, x1, x9, lsl #3
+    stlr    x0, [x1]
 .endm
 
 .Lbk_viol_arm:
@@ -545,6 +547,10 @@ rt_switch_to:
     stp     x2, x1, [sp, #-16]!
     ldr     x0, [sp, #16]
     RT_SWITCH_BOOKKEEP
+    ldr     x1, =rt_handoff
+    ldr     x0, [x1, x9, lsl #3]
+    cbz     x0, .Lpop
+    bl      rt_finish_handoff
     b       .Lpop
 .Lcoop_ret:
     stp     x12, x13, [sp, #-16]!

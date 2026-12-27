@@ -76,6 +76,22 @@ unsigned long rt_ipi_rx(u32 cpu)
     return ipi_rx_count[cpu];
 }
 
+/* A migration publishes a new owner only while detached. A waiter
+ * that sampled the old CPU must reacquire the new queue before mutation. */
+static u64 lock_owner(rt_task_t *t, u32 *cpu)
+{
+    for (;;) {
+        u32 c = __atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE);
+        u64 d = rt_spin_lock(&rdy_lk[c]);
+
+        if (__atomic_load_n(&t->cpu, __ATOMIC_ACQUIRE) == c) {
+            *cpu = c;
+            return d;
+        }
+        rt_spin_unlock(&rdy_lk[c], d);
+    }
+}
+
 static void enqueue_locked(rt_task_t *t, int set_ready)
 {
     u32 c = t->cpu;
@@ -85,6 +101,8 @@ static void enqueue_locked(rt_task_t *t, int set_ready)
      * Idle tasks run only when the ready queue is empty. Never enqueue them.
      */
     if (!rt_task_in_pool(t) || t->state == RT_DEAD || t->state == RT_FREE)
+        return;
+    if (t->stop && t->parked)
         return;
     if (set_ready)
         t->state = RT_READY;
@@ -99,12 +117,12 @@ static void enqueue_locked(rt_task_t *t, int set_ready)
 
 static void rdy_enqueue_core(rt_task_t *t, int set_ready)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 c;
+    u64 d = lock_owner(t, &c);
 
     /* A second wake must not duplicate a ready entry or a RUN token. */
     if (set_ready) {
-        if (t->state != RT_READY && t->state != RT_RUN)
+        if (!t->stop && t->state != RT_READY && t->state != RT_RUN)
             enqueue_locked(t, 1);
     } else if (t->state == RT_RUN) {
         enqueue_locked(t, 0);
@@ -125,9 +143,9 @@ void rt_ready_push(rt_task_t *t)
  */
 void rt_wake_sleeping(rt_task_t *t)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
-    bool due = t->cpu == c && t->state == RT_SLEEP &&
+    u32 c;
+    u64 d = lock_owner(t, &c);
+    bool due = !t->stop && t->cpu == c && t->state == RT_SLEEP &&
                (s64)(rt_ticks - t->wake_tick) >= 0;
 
     if (due)
@@ -161,7 +179,8 @@ rt_task_t *rt_pick_ready(void)
         rt_spin_unlock(&rdy_lk[c], d);
         rt_panic("zombie picked (rdy corruption)", (unsigned)rt_task_slot(t));
     }
-    /* Mark the task running before dropping the queue lock. */
+    /* A selected frame is owned even before rt_cur is installed. */
+    t->parked = 0;
     t->state = RT_RUN;
     rt_spin_unlock(&rdy_lk[c], d);
     return t;
@@ -204,8 +223,8 @@ static bool unlink_locked(rt_task_t *t)
  */
 void rt_rdy_leave(rt_task_t *t, u32 state)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 c;
+    u64 d = lock_owner(t, &c);
 
     unlink_locked(t);
     t->state = state;
@@ -218,8 +237,8 @@ void rt_rdy_leave(rt_task_t *t, u32 state)
  */
 static void pi_refresh_one(rt_task_t *t, u32 base, int nice)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 c;
+    u64 d = lock_owner(t, &c);
     rt_task_t *pool = rt_pool_base();
     u32 prio;
     bool notify = false;
@@ -279,8 +298,8 @@ void rt_set_nice(rt_task_t *t, int nice)
 
 bool rt_rdy_orphan(rt_task_t *t)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 c;
+    u64 d = lock_owner(t, &c);
     bool orphan = false;
 
     if (t->cpu == c && t->state == RT_READY) {
@@ -325,7 +344,8 @@ static int audit_locked(u32 c, int *c_out, int *p_out, unsigned long *v1,
                 *v1 = (unsigned long)cur; *v2 = (unsigned long)prev;
                 return 3;
             }
-            if (cur->state != RT_READY && cur->state != RT_RUN) {
+            if (cur->cpu != c || cur->prio != p ||
+                (cur->state != RT_READY && cur->state != RT_RUN)) {
                 *c_out = (int)c; *p_out = (int)p;
                 *v1 = (unsigned long)cur;
                 *v2 = (u64)cur->state;
@@ -369,8 +389,8 @@ void rt_ready_requeue(rt_task_t *t)
 
 void rt_preempt_requeue(rt_task_t *t)
 {
-    u32 c = t->cpu;
-    u64 d = rt_spin_lock(&rdy_lk[c]);
+    u32 c;
+    u64 d = lock_owner(t, &c);
 
     unlink_locked(t);
     enqueue_locked(t, 1);
@@ -389,6 +409,77 @@ int rt_higher_ready_than(rt_task_t *cur)
     return higher;
 }
 
+/* Only a cooperative boundary can abandon a syscall stack. An EL1
+ * interrupt may have saved a frame in the middle of a resource update. */
+bool rt_stop_member(rt_task_t *t)
+{
+    u32 c;
+    u64 d = lock_owner(t, &c);
+    bool safe;
+
+    __atomic_store_n(&t->stop, 1, __ATOMIC_RELEASE);
+    safe = t->parked || t->state == RT_DEAD;
+    if (safe && t->state != RT_DEAD) {
+        unlink_locked(t);
+        t->state = RT_BLOCK;
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
+    for (u32 i = 0; i < RT_NCPU; i++)
+        if (__atomic_load_n(&rt_cur_arr[i], __ATOMIC_ACQUIRE) == t)
+            safe = false;
+    if (!safe)
+        rt_ipi(c);
+    return safe;
+}
+
+static void leave_cooperative(rt_task_t *t)
+{
+    u32 c;
+    u64 d = lock_owner(t, &c);
+
+    t->parked = 1;
+    if (t->stop || t->state == RT_RUN) {
+        unlink_locked(t);
+        if (t->stop)
+            t->state = RT_BLOCK;
+        else
+            enqueue_locked(t, 1);
+    }
+    rt_spin_unlock(&rdy_lk[c], d);
+}
+
+/* Only the owner migrates, at EL0 return. Ready tasks first dispatch on
+ * their owner, sleepers first complete their original wake/cancel path.
+ * The idle frame provides a private stack for the detached handoff. */
+rt_task_t *rt_handoff[RT_NCPU];
+
+void rt_migrate_current(void)
+{
+    rt_task_t *t = rt_cur;
+    u32 c = rt_cpu_id();
+
+    if (__atomic_load_n(&t->target_cpu, __ATOMIC_ACQUIRE) == c)
+        return;
+    rt_fp_release_cpu(t);
+    rt_rdy_leave(t, RT_RUN);
+    rt_handoff[c] = t;
+    rt_switch_to(rt_idle_task(c), rt_daif_save());
+}
+
+/* Called on the idle stack, with the old TTBR retired and IRQs masked. */
+void rt_finish_handoff(rt_task_t *t)
+{
+    u32 c;
+    u64 d = lock_owner(t, &c);
+    u32 dest = __atomic_load_n(&t->target_cpu, __ATOMIC_ACQUIRE);
+
+    rt_handoff[c] = NULL;
+    __atomic_store_n(&t->cpu, dest, __ATOMIC_RELEASE);
+    rt_spin_unlock(&rdy_lk[c], d);
+    rt_preempt_requeue(t);
+    rt_ipi(dest);
+}
+
 void rt_sched(void)
 {
     rt_task_t *next;
@@ -400,7 +491,11 @@ void rt_sched(void)
          * between could strand the selected task off the ready queue.
          */
         d = rt_daif_save();
+        if (__atomic_load_n(&rt_cur->stop, __ATOMIC_ACQUIRE))
+            rt_rdy_leave(rt_cur, RT_BLOCK);
         next = rt_pick_ready();
+        if (!next && rt_task_in_pool(rt_cur) && rt_cur->state != RT_RUN)
+            next = rt_idle_task(rt_cpu_id());
         if (!next) {
             if (rt_task_in_pool(rt_cur) && rt_cur->state == RT_RUN) {
                 rt_daif_load(d);
@@ -418,8 +513,8 @@ void rt_sched(void)
             return;
         }
         next->state = RT_RUN;
-        if (rt_cur->state == RT_RUN)
-            rt_preempt_requeue(rt_cur);
+        if (rt_task_in_pool(rt_cur))
+            leave_cooperative(rt_cur);
         rt_switch_to(next, d);
         return;
     }

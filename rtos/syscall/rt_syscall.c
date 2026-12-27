@@ -240,6 +240,12 @@ void rt_el0_return(u64 *frame)
 
     if (!rt_cur->proc || (frame[1] & 0x1f))
         rt_panic_fault("invalid EL0 return mode or task");
+    do {
+        if (__atomic_load_n(&rt_cur->stop, __ATOMIC_ACQUIRE))
+            rt_sched();
+        rt_migrate_current();
+    } while (__atomic_load_n(&rt_cur->target_cpu, __ATOMIC_ACQUIRE) != rt_cpu_id() ||
+             __atomic_load_n(&rt_cur->stop, __ATOMIC_ACQUIRE));
     term = rt_sig_deliver(frame);
     if (!term && (frame[0] < 0x40000000UL || frame[0] >= 0x80000000UL ||
                   (frame[0] & 3) || rt_cur->usp < 0x40200000UL ||

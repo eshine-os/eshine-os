@@ -62,6 +62,12 @@ struct rt_task {
     /* per-thread robust futex list (0 = unset) */
     u64 robust_head;
     u32 robust_len;
+    u32 stop, parked, target_cpu;
+    u64 incarnation, last_callback;
+    struct {
+        u64 generation, stopped, callback, drained, released, reused;
+    } retirement;
+    struct rt_hrtimer *sleep_timer;
     unsigned long *pend_lock; /* semaphore or queue owning the linked wait */
 };
 typedef struct rt_task rt_task_t;
@@ -102,6 +108,14 @@ static inline u32 rt_cpu_id(void)
 }
 
 #define rt_cur (rt_cur_arr[rt_cpu_id()])
+
+static inline u64 rt_lifecycle_stamp(void)
+{
+    u64 cycles;
+
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(cycles) :: "memory");
+    return cycles;
+}
 
 static inline char *rt_cur_sp(void)
 {

@@ -9,6 +9,17 @@ static unsigned long ptimer_slots_lock;
 /* Protected by ptimer_slots_lock. Detect replacement or rearming during copyout. */
 static u64 timer_generation[8];
 static u64 timer_retired[8];
+/* Delivery runs outside the slot lock and can outlive deletion or rearm. */
+static u32 delivering[RT_PROC_MAX];
+
+bool rt_ptimer_idle(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&ptimer_slots_lock);
+    bool idle = !delivering[p->pid - 1];
+
+    rt_spin_unlock(&ptimer_slots_lock, d);
+    return idle;
+}
 
 static void ptimer_fire(void *arg, u64 generation)
 {
@@ -22,7 +33,7 @@ static void ptimer_fire(void *arg, u64 generation)
     /* An expiry claimed before delete or rearm belongs to the old slot. */
     if (timer_generation[pt - ptimer_pool] != generation)
         goto out;
-    if (!p || !p->used || p->state == RT_PROC_EXITING ||
+    if (!p || !p->used || __atomic_load_n(&p->state, __ATOMIC_ACQUIRE) == RT_PROC_EXITING ||
         p->state == RT_PROC_ZOMBIE) {
         rt_timer_stop(&pt->tm);
         goto out;
@@ -37,9 +48,11 @@ static void ptimer_fire(void *arg, u64 generation)
     tid = t->tid;
     signo = (u32)pt->signo;
     value = pt->value;
+    delivering[p->pid - 1]++;
     rt_spin_unlock(&ptimer_slots_lock, d);
     rt_sig_queueinfo_ctx((long)tid, signo, value);
-    return;
+    d = rt_spin_lock(&ptimer_slots_lock);
+    delivering[p->pid - 1]--;
 out:
     rt_spin_unlock(&ptimer_slots_lock, d);
 }
