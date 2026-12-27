@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 Julian Chu -->
+
 # VM0 signals and faults
 
 The native VM0 signal ABI accepts numbers 1 through 31. Standard signals coalesce. Signals 24 through 31 use an eight-entry process queue. The following rules describe the native ABI, including the raw status seen by native wait4.

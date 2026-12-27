@@ -146,7 +146,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 双 Linux 专项在停机时按物理 SID 收集翻译故障。故障所属槽在退役时冻结，排空或 FLR 失败同样冻结。EL2 保留 RAM、页表、ITS 路由和设备，拒绝重建及换盘，健康域继续运行。共享队列状态不可信时请求关机。
 
-[可选三域实验](tests/README.md#three-domain-experiments)覆盖 8c4g 逐域重建和唤醒迟到采样，并提供 4c 长稳夹具，均独立于 CI。
+[可选三域实验](tests/README.md#three-domain-experiments)覆盖 8c4g 逐域重建和唤醒迟到采样，并提供 4c 长稳夹具，均独立于 CI。预检契约、超时上限与编译基线见[门禁证据与超时语义](docs/gate-evidence.md)。
 
 更多配置项（`8c` / `8c1g` / `12c8g`、`dual_soak.py`、`ioswap` 细节、排障说明）请以英文版 [README.md](README.md) 为准。
 

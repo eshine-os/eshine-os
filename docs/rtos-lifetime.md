@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 Julian Chu -->
+
 # VM0 thread lifetime and CPU affinity
 
 Raw `exit` (93) ends the calling thread. When the leader exits first,

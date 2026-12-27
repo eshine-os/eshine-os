@@ -9,6 +9,7 @@
 /build/qemu_virt/8c4g/
 /build/qemu_virt/io-test/
 /build/qemu_virt/io-linux/
+/build/qemu_virt/io-wrap/
 /build/qemu_virt/12c8g/
 /build/*/vm0-profile.h
 /build/*/eshine-vm.dtb

@@ -9,7 +9,7 @@ criteria. Keep serial logs and board identifiers in local evidence storage.
 
 ## Build and retain the bundle
 
-[macOS/Ubuntu · Bash] From the repository root with the project container
+From the repository root with the project container
 and dtc available, run one build and package the resulting 4c files.
 
 ```bash

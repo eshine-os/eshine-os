@@ -106,7 +106,7 @@ Tracked separately from target firmware defects:
 
 ## 6. Host-Test Scope & Static/Runtime Analysis Rollout Plan
 
-`make host-test` compiles only `tests/unit/main.c`, `common/eshine_log_core.c`, and `hypervisor/arch/arm64/mm/stage2.c` plus included policy headers (13/13 PASS in `eshine-build:27.04-dev`: `log_ring`, `log_filter`, `log_format`, `log_ratelimit`, `stage2`, `exc_policy`, `vgic_ctx`, `psci_lifecycle`, `resource_policy_contract`, `frt`, `hrtimer`, `chacha`, `cpio`). Results cover only executed host paths—not EL2/RTOS runtime, MMU/GIC hardware, or SMP concurrency.
+`make host-test` compiles only `tests/unit/main.c`, `common/eshine_log_core.c`, and `hypervisor/arch/arm64/mm/stage2.c` plus included policy headers (14/14 PASS in `eshine-build:27.04-dev`: `log_ring`, `log_filter`, `log_format`, `log_ratelimit`, `stage2`, `exc_policy`, `vgic_ctx`, `psci_lifecycle`, `resource_policy_contract`, `virtio_latency_contract`, `frt`, `hrtimer`, `chacha`, `cpio`). Results cover only executed host paths—not EL2/RTOS runtime, MMU/GIC hardware, or SMP concurrency.
 
 The following checks are deferred for separate approval (no package installs, forced `-Werror`, or new CI gates are added in A5):
 

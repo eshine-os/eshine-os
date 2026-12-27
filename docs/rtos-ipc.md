@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 Julian Chu -->
+
 # VM0 IPC authorization
 
 User channel and connection handles are opaque positive integers. Never infer a slot from the value. The kernel allocates fresh handles until the signed integer range is exhausted, then rejects new allocations. The message layout and syscall numbers are unchanged.

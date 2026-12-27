@@ -166,7 +166,7 @@ VM0 applies CPU affinity at the next return to user mode. Raw `exit` (93) ends o
 
 VM0 checks pending signals on return to user mode, including after an interrupt. SIGKILL cannot be masked. Job control is unavailable and SIGSTOP returns ENOSYS. See [signal and fault handling](docs/rtos-signals.md).
 
-[GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports strict CI status by commit (`skip=0`, `blocked=0`, `flaky=0`). List all [72 regular and 2 heavy release gates](tools/verify/) with `python3 tools/verify/gate_suite.py --list`.
+[GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports strict CI status by commit (`skip=0`, `blocked=0`, `flaky=0`). List all [72 regular and 2 heavy release gates](tools/verify/) with `python3 tools/verify/gate_suite.py --list`. See [gate evidence and timeout semantics](docs/gate-evidence.md) for preflight contracts, timeout caps, and compiler baselines.
 
 | Command | Scope | Notes |
 | --- | --- | --- |

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Julian Chu
 .PHONY: minimal
 minimal:
 	mkdir -p build/qemu_virt/io-wrap
