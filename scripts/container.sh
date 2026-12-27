@@ -73,14 +73,14 @@ case "$cmd" in
         run make run ;;
     verify)
         # The verifier's own preflight decides which artifacts this run
-        # needs; --suite smoke must work on a clean work root.
+        # needs; use selftest to prepare BusyBox on a clean work root.
         run make ESHINE_PROFILE=4c -B -j"$(nproc)"
         run make -j"$(nproc)" ESHINE_PROFILE=8c4g all
         run python3 tools/verify/gate_suite.py "$@" ;;
     selftest)
         build
-        run make ESHINE_PROFILE=4c -B -j"$(nproc)"
-        run python3 tools/verify/gate_suite.py --suite smoke ;;
+        run_with_net "${ESHINE_BOOTSTRAP_NETWORK:-bridge}" make prepare-smoke
+        run make -j"$(nproc)" verify-fast ;;
     help|*)
         cat <<EOF
 usage: scripts/container.sh <command>
@@ -91,7 +91,7 @@ usage: scripts/container.sh <command>
   run-lite              instant QEMU boot (EL2 + VM0 RTOS + VM1, no Linux download)
   run                   full QEMU boot (auto-bootstraps both Linux guests)
   verify [--suite ...|--gates ...]  in-container build + verify (preflight-driven)
-  selftest              build image, make -B, verify --suite smoke
+  selftest              build image, prepare BusyBox, run strict 4c smoke
   shell                 interactive shell in the container
 environment: ESHINE_CONTAINER_ENGINE (docker/podman), ESHINE_WORK,
   ESHINE_CONTAINER_IMAGE, ESHINE_CONTAINER_NETWORK (default none),

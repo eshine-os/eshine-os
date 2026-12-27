@@ -252,6 +252,10 @@ verify-all: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite all
 endif
 
+.PHONY: prepare-smoke
+prepare-smoke:
+	@test -s tools/ramfs/bin/busybox || tools/deps/build-busybox.sh
+
 verify-fast: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite smoke
 
@@ -308,8 +312,8 @@ RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
 RAMFS_TOOLS := tools/ramfs/bin/rtctl tools/ramfs/bin/rttest
 $(RAMFS_TOOLS): tools/ramfs/bin/%: userland/%/main.c userland/rtctl/start.S \
                               userland/include/rt-tool.h userland/include/rt-admin.h \
-                              common/rt_admin.h rtos/rtos.h userland/linker.lds Makefile
-	$(CC) $(filter-out -MMD -MP -g,$(RT_CFLAGS)) -Iuserland/include -nostdlib -static \
+                              common/rt_admin.h common/rt_tool_abi.h userland/linker.lds Makefile
+	$(CC) $(filter-out -MMD -MP -g -Ihypervisor -Iguest/include,$(CFLAGS)) -Iuserland/include -nostdlib -static \
 		-Wl,--build-id=none,-z,max-page-size=0x1000 -T userland/linker.lds \
 		-o $@ $(filter %.c %.S,$^)
 

@@ -140,8 +140,8 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
             if result.returncode:
                 out.append(result.stderr.strip() or "invalid initramfs")
     if tag == "busybox":
-        if not os.path.exists(env.busybox):
-            out.append("missing musl busybox %s (tools/deps/build-busybox.sh)"
+        if not os.path.isfile(env.busybox) or not os.path.getsize(env.busybox):
+            out.append("missing musl busybox %s (make prepare-smoke)"
                        % env.busybox)
     if tag == "yocto":
         poky = os.path.join(env.work, "poky")

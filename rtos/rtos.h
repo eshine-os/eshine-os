@@ -29,14 +29,12 @@ typedef unsigned char u8;
 
 #include "include/rt_sched.h"
 
+#include "rt_tool_abi.h"
 #include "include/rt_errno.h"
 
 #define ES_NR_read        63
-#define ES_NR_write       64
 #define ES_NR_getpid      172
 #define ES_NR_sysinfo     512
-#define ES_NR_hvc         513
-#define ES_NR_demo        514
 #define ES_NR_MAX         600
 
 #define ES_NR_exit        93
@@ -60,9 +58,6 @@ typedef unsigned char u8;
 #define RT_CHF_UNBLOCK     1u
 #define RT_PULSE_UNBLOCK   (-1)
 
-#define ES_NR_fdopen      550
-#define ES_NR_fdclose     551
-#define ES_NR_fdread      552
 #define ES_NR_fdwrite     553
 
 #define ES_NR_fdcreate    554
@@ -283,7 +278,6 @@ struct rt_fdrename {
 #define ES_NR_uuid_get   582
 #define ES_NR_rlimit_self 583
 #define ES_NR_console_fork 584
-#define ES_NR_admin_request 585
 /* Private wait-any metadata for init's console child. Low 16 bits keep
  * the normal wait status, including an explicit exit(126) or exit(127). */
 #define RT_CONSOLE_NOEXEC     (1u << 16)
@@ -368,27 +362,6 @@ struct rt_fdrename {
 #define ES_F_GETFL        3
 #define ES_F_SETFL        4
 #define ES_F_DUPFD_CLOEXEC 1030
-
-enum {
-    RT_U_SELFTEST = 1, RT_U_PS, RT_U_SPAWN, RT_U_FP, RT_U_SEMDEMO,
-    RT_U_MUTEXDEMO, RT_U_PIDEMO, RT_U_FPDUAL, RT_U_EVENTDEMO,
-    RT_U_QUEUEDEMO, RT_U_SMPDEMO, RT_U_IPIDEMO, RT_U_FPSMP,
-    RT_U_TMODEMO, RT_U_SWTDEMO, RT_U_IRQDEMO, RT_U_LOWDEMO,
-    RT_U_STKDEMO, RT_U_STACKCHECK, RT_U_OVERFLOW, RT_U_FPSTAT,
-    RT_U_HB, RT_U_SLEEP, RT_U_IPCDEMO, RT_U_PULSEDEMO, RT_U_ABORTDEMO,
-    RT_U_LONGDEMO, RT_U_CALLTRACE,
-    RT_U_FUPOKE,
-    RT_U_APS, RT_U_MPART_ALLOC, RT_U_MPART_ATTACH, RT_U_MPART_FREE,
-    RT_U_PARTS, RT_U_CRASHINFO, RT_U_XVM, RT_U_HEALTH,
-    RT_U_LOGDEMO, RT_U_LOGLEVEL, RT_U_LOGMODS, RT_U_LOGDUMP,
-    RT_U_LOGCTRL,
-    RT_U_HAM_ADD, RT_U_HAM_BEAT, RT_U_HAM_LS,
-    RT_U_DBGDEMO,
-    RT_U_PSCIDEMO, RT_U_PSCIOFF, RT_U_PSCIRESET,
-    RT_U_SMPSTAT,
-    RT_U_HAM_ARM, RT_U_HAM_POLL, RT_U_HAM_EXIT,
-    RT_U_TASK_PRIO,
-};
 
 void k_logdemo(u64 n);
 void k_loglevel_args(const char *uargs);

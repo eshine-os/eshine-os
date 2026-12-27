@@ -33,8 +33,11 @@ If neither is available, they fall back to
 
 ```bash
 make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)
+make prepare-smoke    # Build VM0 BusyBox for gate 06 (ash prompt)
 make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
 ```
+
+For Docker, `scripts/container.sh selftest` builds the toolchain image, prepares BusyBox with network access, then runs strict 4c smoke offline.
 
 ## Pull Request Guidelines
 
@@ -57,6 +60,6 @@ make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
    - Before opening a PR, run:
      ```bash
      scripts/checks/check-host-independence.sh
-     make verify-fast
+     make prepare-smoke && make verify-fast
      ```
      Include the verification output in your PR description.

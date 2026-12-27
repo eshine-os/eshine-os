@@ -117,14 +117,21 @@ make ESHINE_PROFILE=4c run-lite
 
 `Linux Image absent` and `initramfs absent` messages are expected on a fresh checkout. Enter `vmcreate 0`, `vmrun 0`, wait for `init: inittab processed`, and enter `vmconsole 0`. Without BusyBox built, VM0 opens `rescue>`: run `hello` and expect `run: exited code=0`.
 
-To run the smoke suite (`make verify-fast`), build BusyBox once first with `scripts/container.sh tools/deps/build-busybox.sh` (Docker) or `tools/deps/build-busybox.sh` (native Linux) so gate 06 sees VM0’s default `ash>` prompt.
+For 4c smoke, prepare musl and BusyBox first. Only preparation needs network access on a cache miss. The second command repacks VM0 RAMFS and checks for `ash>` in gate 06.
+
+```bash
+ESHINE_CONTAINER_NETWORK=bridge scripts/container.sh make prepare-smoke
+scripts/container.sh make verify-fast
+```
+
+Alternatively, `scripts/container.sh selftest` builds the toolchain image and runs both steps. On native Linux use `make prepare-smoke && make verify-fast`.
 
 </details>
 
 <details>
 <summary>Troubleshooting & clean targets</summary>
 
-- If `gate 06` reports `unexpected rescue`, build `/bin/busybox` via `tools/deps/build-busybox.sh` and re-run `make verify-fast`.
+- If `gate 06` reports `unexpected rescue`, check that the image includes `/bin/busybox`, run `make prepare-smoke` and re-run `make verify-fast`.
 - If Ubuntu QEMU reports missing `efi-virtio.rom`, install `ipxe-qemu`.
 - If a long checkout path triggers `AF_UNIX path too long`, run `ESHINE_RUN_DIR=.work/run make verify-fast`.
 - `make clean` clears only the selected profile. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
@@ -163,7 +170,7 @@ VM0 checks pending signals on return to user mode, including after an interrupt.
 
 | Command | Scope | Notes |
 | --- | --- | --- |
-| `make verify-fast` | 4 smoke checks | Requires BusyBox (`tools/deps/build-busybox.sh`); Docker: `scripts/container.sh make verify-fast` |
+| `make verify-fast` | 4 smoke checks | Run `make prepare-smoke` first; Docker: `scripts/container.sh make verify-fast` |
 | `make verify-8c4g` | Gates 72–74 (`8c4g`) | Run `scripts/bootstrap.sh --fetch` once first; Docker: `scripts/container.sh bootstrap && scripts/container.sh verify --suite 8c4g --strict-artifacts` |
 | `make verify` | 72 regular checks | Matches all three CI shards combined (uses `4c` fixture where required) |
 | `make verify-heavy` | Gates 55, 56 | Heavy release checks |

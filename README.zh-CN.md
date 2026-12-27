@@ -99,7 +99,16 @@ scripts/container.sh run-lite
 make ESHINE_PROFILE=4c run-lite
 ```
 
-首次启动出现 `Linux Image absent` 与 `initramfs absent` 属正常现象；未构建 BusyBox 时 VM0 会进入 `rescue>`，输入 `hello` 预期输出 `run: exited code=0`。运行冒烟检查 `make verify-fast` 前需先构建一次 BusyBox（`tools/deps/build-busybox.sh`）。
+首次启动出现 `Linux Image absent` 与 `initramfs absent` 属正常现象；未构建 BusyBox 时 VM0 会进入 `rescue>`，输入 `hello` 预期输出 `run: exited code=0`。
+
+4 核冒烟检查先准备 musl 和 BusyBox，缓存未命中时准备步骤需要联网。第二步重新打包 VM0 RAMFS，Gate 06 必须看到 `ash>`。
+
+```bash
+ESHINE_CONTAINER_NETWORK=bridge scripts/container.sh make prepare-smoke
+scripts/container.sh make verify-fast
+```
+
+也可用 `scripts/container.sh selftest` 构建工具链镜像并执行上述两步。原生 Linux 使用 `make prepare-smoke && make verify-fast`。
 
 </details>
 
@@ -128,7 +137,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 | 入口 | 覆盖范围 | 说明 |
 | --- | --- | --- |
-| `make verify-fast` | 4 项冒烟检查 | 需先构建 BusyBox（`tools/deps/build-busybox.sh`） |
+| `make verify-fast` | 4 项冒烟检查 | 先执行 `make prepare-smoke` |
 | `make verify-8c4g` | 门禁 72–74 | 需先运行 `scripts/bootstrap.sh --fetch`；覆盖 `8c4g` 完整用户态、双 Linux 启动隔离及双实时域负载验证 |
 | `make verify` / `verify-heavy` / `verify-all` | 72 常规 / 2 发布专项 / 全部 74 项 | 与 GitHub Actions 三分片口径一致 |
 | `scripts/checks/qemu-io/{el2,linux,run}.sh` | 可选 NVMe 直通专项 | 位于 74 项门禁之外，依赖 QEMU 11.2.0（SMMUv3/ITS/NVMe/trace） |

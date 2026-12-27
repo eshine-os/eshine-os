@@ -13,7 +13,7 @@ from ..registry import gate
 
 
 @gate("06.rtos.boot", "vm0 boot stream (fdt/pl011/gicv3/virtio/rtos up) + RX wake attach/escape",
-      fixture="vm0boot", suites=("smoke", "green"), isolated=True)
+      fixture="vm0boot", artifacts=("elf", "busybox"), suites=("smoke", "green"), isolated=True)
 def gate_rtos_boot(ctx):
     s = ctx.s
     p = ctx.mark()

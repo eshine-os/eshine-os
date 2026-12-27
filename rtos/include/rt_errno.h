@@ -8,7 +8,6 @@
 #define ES_ENOSYS            38
 #define ES_ERESTARTSYS       (-512)
 #define ES_EINVAL            22
-#define ES_EINTR             4
 #define ES_EAFNOSUPPORT      97
 #define ES_EPIPE             32
 #define ES_EPFNOSUPPORT      96
@@ -26,7 +25,6 @@
 #define ES_EACCES            13
 #define ES_EDEADLK           35
 #define ES_ENAMETOOLONG      36
-#define ES_EPERM             1
 #define ES_ESRCH             3
 #define ES_EBUSY             16
 #define ES_EXDEV             18

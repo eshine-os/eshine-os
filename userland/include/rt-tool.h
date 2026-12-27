@@ -3,8 +3,8 @@
 #ifndef RT_TOOL_H
 #define RT_TOOL_H
 
-/* Use the in-tree syscall and operation numbers directly. */
-#include "rtos.h"
+#include <stddef.h>
+#include "rt_tool_abi.h"
 
 static inline long tool_syscall(long nr, long a, long b, long c)
 {
