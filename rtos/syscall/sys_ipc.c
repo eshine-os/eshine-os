@@ -3,14 +3,21 @@
 #include "rtos.h"
 #include "sys_internal.h"
 
+/* Slot numbers are reserved for kernel service entry points. */
+static int user_channel(u64 handle)
+{
+    return rt_cur->proc && handle > RT_CH_MAX && handle <= 0x7fffffff ?
+           (int)handle : 0;
+}
+
 long sys_ch_create(u64 *frame)
 {
-    return rt_msg_ch_create((u32)FR(0));
+    return rt_msg_user_create((u32)FR(0));
 }
 
 long sys_ch_destroy(u64 *frame)
 {
-    return rt_msg_ch_destroy((int)FR(0));
+    return rt_msg_ch_destroy(user_channel(FR(0)));
 }
 
 long sys_name_attach(u64 *frame)
@@ -19,7 +26,7 @@ long sys_name_attach(u64 *frame)
 
     if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
         return -ES_EFAULT;
-    return rt_msg_name_attach(kpath, (int)FR(1));
+    return rt_msg_name_attach(kpath, user_channel(FR(1)));
 }
 
 long sys_name_detach(u64 *frame)
@@ -28,7 +35,7 @@ long sys_name_detach(u64 *frame)
 
     if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
         return -ES_EFAULT;
-    return rt_msg_name_detach(kpath);
+    return rt_msg_user_unlink(kpath);
 }
 
 long sys_name_open(u64 *frame)
@@ -37,12 +44,12 @@ long sys_name_open(u64 *frame)
 
     if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
         return -ES_EFAULT;
-    return rt_msg_name_open(kpath);
+    return rt_msg_user_open(kpath);
 }
 
 long sys_conn_detach(u64 *frame)
 {
-    return rt_msg_conn_detach((int)FR(0));
+    return rt_msg_user_detach((int)FR(0));
 }
 
 /*
@@ -70,7 +77,7 @@ long sys_msg_send(u64 *frame)
 
 long sys_msg_recv(u64 *frame)
 {
-    int chid = (int)FR(0);
+    int chid = user_channel(FR(0));
     void *buf = (void *)FR(1);
     u32 buflen = (u32)FR(2), copied;
     struct rt_recvinfo ki, *uinfo = (struct rt_recvinfo *)FR(4);
@@ -103,7 +110,7 @@ long sys_msg_reply(u64 *frame)
         return -ES_EINVAL;
     if (rlen && (!sys_access_ok(rbuf, rlen) || rt_copy_from_user(reply, rbuf, rlen)))
         return -ES_EFAULT;
-    return rt_msg_reply((int)FR(0), FR(1), reply, rlen, (long)FR(4));
+    return rt_msg_reply(user_channel(FR(0)), FR(1), reply, rlen, (long)FR(4));
 }
 
 long sys_msg_pulse(u64 *frame)
@@ -161,7 +168,7 @@ long sys_msg_read(u64 *frame)
 
     if (!sys_access_ok(dst, len))
         return -ES_EFAULT;
-    r = rt_msg_read((int)FR(0), FR(1), FR(2), data, len);
+    r = rt_msg_read(user_channel(FR(0)), FR(1), FR(2), data, len);
     if (r > 0 && rt_copy_to_user(dst, data, (u64)r))
         return -ES_EFAULT;
     return r;

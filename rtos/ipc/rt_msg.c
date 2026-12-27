@@ -56,28 +56,58 @@ static void msg_zero(void *dst, u32 n)
         *d++ = 0;
 }
 
-int rt_msg_ch_create(u32 flags)
+/* EL0 handles never alias internal slot numbers or wrap into a stale grant.
+ * All grants, including inheritance and revocation, are serialized by msg_lock. */
+static int last_handle = RT_CH_MAX + RT_CONN_MAX;
+static u64 last_receipt;
+
+static int channel_slot(int handle)
+{
+    for (u32 i = 0; i < RT_CH_MAX; i++) {
+        struct rt_chan *ch = &chans[i];
+
+        if (ch->used && ch->handle == handle &&
+            (!ch->owner || ch->owner == rt_cur->proc))
+            return (int)i + 1;
+    }
+    return 0;
+}
+
+static int channel_create(u32 flags, struct rt_proc *owner, bool public_ipc)
 {
     u64 d = rt_spin_lock(&msg_lock);
     u32 i;
 
     /* Claim and initialize one slot before another creator can select it. */
     for (i = 0; i < RT_CH_MAX; i++) {
-        if (!chans[i].used) {
+        if (!chans[i].used && (!owner || last_handle < 0x7fffffff)) {
             u64 generation = chans[i].generation + 1;
 
             msg_zero(&chans[i], sizeof(chans[i]));
             chans[i].generation = generation;
             chans[i].flags = flags;
-            chans[i].owner_pid = rt_cur->proc ? rt_cur->proc->pid : 0;
+            chans[i].owner = owner;
+            chans[i].public_ipc = public_ipc;
+            int handle = owner ? ++last_handle : (int)i + 1;
+            chans[i].handle = handle;
             rt_sem_init(&chans[i].msgs, 0);
             chans[i].used = 1;
             rt_spin_unlock(&msg_lock, d);
-            return (int)i + 1;
+            return handle;
         }
     }
     rt_spin_unlock(&msg_lock, d);
     return -12;
+}
+
+int rt_msg_ch_create(u32 flags)
+{
+    return channel_create(flags, NULL, false);
+}
+
+int rt_msg_user_create(u32 flags)
+{
+    return rt_cur->proc ? channel_create(flags, rt_cur->proc, true) : -ES_EPERM;
 }
 
 int rt_msg_ch_destroy(int chid)
@@ -85,14 +115,13 @@ int rt_msg_ch_destroy(int chid)
     struct rt_chan *ch;
     u64 d;
 
-    if (chid <= 0 || (u32)chid > RT_CH_MAX)
-        return -22;
     d = rt_spin_lock(&msg_lock);
-    ch = &chans[chid - 1];
-    if (!ch->used) {
+    chid = channel_slot(chid);
+    if (!chid) {
         rt_spin_unlock(&msg_lock, d);
         return -22;
     }
+    ch = &chans[chid - 1];
     /*
      * Preserve ordinary channel destruction and client deadlines. FD requests
      * must finish before this channel can be recycled.
@@ -108,12 +137,22 @@ int rt_msg_ch_destroy(int chid)
             continue;
         if (m->sender) {
             m->receiver = NULL;
-            m->state = MSG_ORPHANED;
+            if (ch->owner) {
+                /* A user server can exit while a client waits indefinitely. */
+                m->state = MSG_REPLIED;
+                m->status = -ES_ESRCH;
+                msg_post(&m->reply_sem);
+            } else {
+                m->state = MSG_ORPHANED;
+            }
         } else {
             long_free(m->long_idx);
             m->used = 0;
         }
     }
+    for (u32 i = 0; i < RT_NAME_MAX; i++)
+        if (names[i].used && names[i].chid == chid)
+            names[i].used = 0;
     ch->queue = NULL;
     ch->used = 0;
     while (ch->msgs.wq_head)
@@ -140,7 +179,86 @@ static struct rt_chan *connection_channel(int coid)
     return ch->used && ch->generation == conn->generation ? ch : NULL;
 }
 
-static int conn_attach_locked(int chid)
+static int holder_index(struct rt_conn *conn, struct rt_proc *p)
+{
+    for (u32 i = 0; i < RT_PROC_MAX; i++)
+        if (conn->holders[i] == p)
+            return (int)i;
+    return -1;
+}
+
+static int user_connection(int handle)
+{
+    if (rt_cur->proc && handle > 0)
+        for (u32 i = 0; i < RT_CONN_MAX; i++)
+            if (conns[i].used && conns[i].handle == handle &&
+                holder_index(&conns[i], rt_cur->proc) >= 0)
+                return (int)i + 1;
+    return 0;
+}
+
+static void drop_holder(struct rt_conn *conn, struct rt_proc *p)
+{
+    int index = holder_index(conn, p);
+
+    if (index >= 0) {
+        conn->holders[index] = NULL;
+        if (--conn->refcnt == 0)
+            conn->used = 0;
+    }
+}
+
+int rt_msg_user_detach(int handle)
+{
+    u64 d = rt_spin_lock(&msg_lock);
+    int slot = user_connection(handle);
+
+    if (slot)
+        drop_holder(&conns[slot - 1], rt_cur->proc);
+    rt_spin_unlock(&msg_lock, d);
+    return slot ? 0 : -ES_EINVAL;
+}
+
+void rt_msg_fork(struct rt_proc *parent, struct rt_proc *child)
+{
+    u64 d = rt_spin_lock(&msg_lock);
+
+    for (u32 i = 0; i < RT_CONN_MAX; i++) {
+        struct rt_conn *c = &conns[i];
+
+        if (c->used && c->handle && holder_index(c, parent) >= 0) {
+            /* The unpublished child occupies one of RT_PROC_MAX slots. */
+            int free_slot = holder_index(c, NULL);
+
+            if (free_slot < 0)
+                rt_panic_fault("IPC holder table inconsistent");
+            c->holders[free_slot] = child;
+            c->refcnt++;
+        }
+    }
+    rt_spin_unlock(&msg_lock, d);
+}
+
+void rt_msg_exit(struct rt_proc *p)
+{
+    u64 d = rt_spin_lock(&msg_lock);
+
+    for (u32 i = 0; i < RT_CONN_MAX; i++)
+        if (conns[i].used && conns[i].handle)
+            drop_holder(&conns[i], p);
+    for (u32 i = 0; i < RT_CH_MAX; i++) {
+        if (chans[i].used && chans[i].owner == p) {
+            int handle = chans[i].handle;
+
+            rt_spin_unlock(&msg_lock, d);
+            rt_msg_ch_destroy(handle);
+            d = rt_spin_lock(&msg_lock);
+        }
+    }
+    rt_spin_unlock(&msg_lock, d);
+}
+
+static int conn_attach_locked(int chid, bool user)
 {
     struct rt_chan *ch;
     u32 i;
@@ -149,17 +267,20 @@ static int conn_attach_locked(int chid)
         return -22;
     ch = &chans[chid - 1];
     for (i = 0; i < RT_CONN_MAX; i++) {
-        if (!conns[i].used) {
+        if (!conns[i].used && (!user || last_handle < 0x7fffffff)) {
             conns[i] = (struct rt_conn){
                 .used = 1, .refcnt = 1, .chid = chid,
-                .owner_pid = rt_cur->proc ? rt_cur->proc->pid : 0,
+                .handle = user ? ++last_handle : 0,
+                .holders = { user ? rt_cur->proc : NULL },
                 .generation = ch->generation,
             };
-            return (int)i + 1;
+            return user ? conns[i].handle : (int)i + 1;
         }
     }
+    if (user)
+        return -12;
     for (i = 0; i < RT_CONN_MAX; i++) {
-        if (conns[i].used && conns[i].chid == chid &&
+        if (conns[i].used && !conns[i].handle && conns[i].chid == chid &&
             conns[i].generation == ch->generation) {
             conns[i].refcnt++;
             return (int)i + 1;
@@ -215,8 +336,8 @@ int rt_msg_name_attach(const char *path, int chid)
     int ret = -22;
     u32 i, j;
 
-    if (!name_len_ok(path) ||
-        chid <= 0 || (u32)chid > RT_CH_MAX || !chans[chid - 1].used)
+    chid = channel_slot(chid);
+    if (!chid || !name_len_ok(path))
         goto out;
     ret = -17;
     for (i = 0; i < RT_NAME_MAX; i++)
@@ -240,7 +361,7 @@ out:
     return ret;
 }
 
-int rt_msg_name_detach(const char *path)
+static int name_detach(const char *path, struct rt_proc *owner)
 {
     u64 d = rt_spin_lock(&msg_lock);
     int ret = -2;
@@ -248,6 +369,10 @@ int rt_msg_name_detach(const char *path)
 
     for (i = 0; i < RT_NAME_MAX; i++)
         if (names[i].used && name_cmp(names[i].path, path) == 0) {
+            if (chans[names[i].chid - 1].owner != owner) {
+                ret = -ES_EPERM;
+                break;
+            }
             names[i].used = 0;
             ret = 0;
             break;
@@ -256,7 +381,17 @@ int rt_msg_name_detach(const char *path)
     return ret;
 }
 
-int rt_msg_name_open(const char *path)
+int rt_msg_name_detach(const char *path)
+{
+    return name_detach(path, NULL);
+}
+
+int rt_msg_user_unlink(const char *path)
+{
+    return rt_cur->proc ? name_detach(path, rt_cur->proc) : -ES_EPERM;
+}
+
+static int name_open(const char *path, bool user)
 {
     u64 d;
     int coid = -2;
@@ -269,12 +404,24 @@ int rt_msg_name_open(const char *path)
         if (names[i].used && name_cmp(names[i].path, path) == 0) {
             int chid = names[i].chid;
 
-            if (chans[chid - 1].generation == names[i].generation)
-                coid = conn_attach_locked(chid);
+            struct rt_chan *ch = &chans[chid - 1];
+
+            if (ch->generation == names[i].generation && ch->public_ipc == user)
+                coid = conn_attach_locked(chid, user);
             break;
         }
     rt_spin_unlock(&msg_lock, d);
     return coid;
+}
+
+int rt_msg_name_open(const char *path)
+{
+    return name_open(path, false);
+}
+
+int rt_msg_user_open(const char *path)
+{
+    return rt_cur->proc ? name_open(path, true) : -ES_EPERM;
 }
 
 /* Route by longest prefix and let the server resolve the full path. */
@@ -441,8 +588,10 @@ static bool msg_queue_pulse(struct rt_chan *ch, s64 code, u64 value,
 
 long rt_msg_pulse(int coid, s64 code, u64 value)
 {
+    if (code == RT_PULSE_UNBLOCK)
+        return -ES_EPERM;
     u64 d = rt_spin_lock(&msg_lock);
-    struct rt_chan *ch = connection_channel(coid);
+    struct rt_chan *ch = connection_channel(user_connection(coid));
     bool resched = false;
     long status = !ch ? -22 : (msg_queue_pulse(ch, code, value, &resched) ? 0 : -12);
 
@@ -493,7 +642,7 @@ static struct msg_files msg_abandon(struct rt_msg *m)
             bool resched;
 
             msg_queue_pulse(ch, RT_PULSE_UNBLOCK,
-                            ((u64)m->chid << 4) | ((u64)(m - msgs) + 1),
+                            m->receipt,
                             &resched);
         }
         return (struct msg_files){0};
@@ -575,7 +724,7 @@ static long msg_send(int coid, const void *sbuf, u32 slen,
                      struct rt_open_file *file, struct rt_open_file *result)
 {
     u64 d = rt_spin_lock(&msg_lock);
-    struct rt_chan *ch = connection_channel(coid);
+    struct rt_chan *ch = connection_channel(from_user ? user_connection(coid) : coid);
     struct rt_msg *m;
     long error = -22;
 
@@ -586,6 +735,8 @@ static long msg_send(int coid, const void *sbuf, u32 slen,
     if (!m)
         goto fail;
     msg_init(m, ch);
+    m->receipt = ((++last_receipt & ((1ULL << 58) - 1)) << 4) |
+                 ((u64)(m - msgs) + 1);
     m->sender = rt_cur;
     m->from_user = from_user;
     m->len = slen;
@@ -677,7 +828,7 @@ static u64 msg_rcvid(const struct rt_msg *m)
 {
     if (m->fd_close)
         return m->value;
-    return ((u64)m->chid << 4) | ((u64)(m - msgs) + 1);
+    return m->receipt;
 }
 
 static struct rt_msg *msg_lookup(int chid, u64 rcvid)
@@ -697,7 +848,7 @@ static struct rt_msg *msg_lookup(int chid, u64 rcvid)
         m = &msgs[slot];
     }
     if (!m->used || m->state != MSG_RECEIVED || m->chid != chid ||
-        msg_rcvid(m) != rcvid)
+        m->receiver != rt_cur || msg_rcvid(m) != rcvid)
         return NULL;
     return m;
 }
@@ -710,10 +861,11 @@ long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
     u64 d, generation, deadline = msg_deadline(ticks);
     long status = -22;
 
-    if (chid <= 0 || (u32)chid > RT_CH_MAX)
-        return -22;
-    ch = &chans[chid - 1];
     d = rt_spin_lock(&msg_lock);
+    chid = channel_slot(chid);
+    if (!chid)
+        goto out;
+    ch = &chans[chid - 1];
     generation = ch->generation;
     while (ch->used && ch->generation == generation && !ch->queue) {
         if (ticks && msg_wait(&ch->msgs, deadline, &d))
@@ -754,10 +906,10 @@ long rt_msg_reply(int chid, u64 rcvid, const void *rbuf, u32 rlen, long status)
     u64 d;
     bool resched = false;
 
-    if (chid <= 0 || (u32)chid > RT_CH_MAX || rlen > RT_MSG_BYTES)
+    if (rlen > RT_MSG_BYTES)
         return -22;
     d = rt_spin_lock(&msg_lock);
-    m = msg_lookup(chid, rcvid);
+    m = msg_lookup(channel_slot(chid), rcvid);
     if (!m) {
         rt_spin_unlock(&msg_lock, d);
         return -3;
@@ -787,7 +939,7 @@ long rt_msg_reply(int chid, u64 rcvid, const void *rbuf, u32 rlen, long status)
 long rt_msg_read(int chid, u64 rcvid, u64 off, void *buf, u32 len)
 {
     u64 d = rt_spin_lock(&msg_lock);
-    struct rt_msg *m = msg_lookup(chid, rcvid);
+    struct rt_msg *m = msg_lookup(channel_slot(chid), rcvid);
     long status = -3;
 
     if (m) {
@@ -809,7 +961,7 @@ static long srv_recv1(int chid, char *buf,
 
 void rt_msg_long_server(void *arg)
 {
-    int chid = rt_msg_ch_create(0);
+    int chid = channel_create(0, NULL, true);
     char head[RT_MSG_BYTES];
     char half[512];
     struct rt_recvinfo ri;
@@ -852,7 +1004,7 @@ static long srv_recv1(int chid, char *buf,
 
 void rt_msg_demo_server(void *arg)
 {
-    int chid = rt_msg_ch_create(0);
+    int chid = channel_create(0, NULL, true);
     char buf[RT_MSG_BYTES];
     struct rt_recvinfo ri;
     long v = 0, rv;
@@ -885,7 +1037,7 @@ void rt_msg_demo_spinner(void *arg)
 
 void rt_msg_pulse_server(void *arg)
 {
-    int chid = rt_msg_ch_create(0);
+    int chid = channel_create(0, NULL, true);
     char buf[RT_MSG_BYTES];
     struct rt_recvinfo ri;
     u64 sum = 0;
@@ -911,7 +1063,7 @@ void rt_msg_pulse_server(void *arg)
 
 void rt_msg_abort_server(void *arg)
 {
-    int chid = rt_msg_ch_create(RT_CHF_UNBLOCK);
+    int chid = channel_create(RT_CHF_UNBLOCK, NULL, true);
     char buf[RT_MSG_BYTES];
     struct rt_recvinfo ri;
     u64 held = 0;

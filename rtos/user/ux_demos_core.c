@@ -634,6 +634,11 @@ void cmd_msgsegdemo(void)
     }
     pid = ux_sys0(ES_NR_fork);
     if (pid == (long)RT_FORK_MAGIC) {
+        /* Fork delegates the connection, never channel administration. */
+        if (ux_sys1(ES_NR_ch_destroy, chid) >= 0 ||
+            ux_sys1(ES_NR_name_detach, (long)"/shm/msg") >= 0 ||
+            ux_sys6(ES_NR_msg_recv, chid, 0, 0, 0, (long)&info, 0) != -ES_EINVAL)
+            ux_sys1(ES_NR_exit, 3);
         seg = ux_sys1(ES_NR_shm_create, 0x400);
         if (seg <= 0)
             ux_sys1(ES_NR_exit, 1);
@@ -643,7 +648,10 @@ void cmd_msgsegdemo(void)
         w = (volatile u64 *)(unsigned long)va;
         for (i = 0; i < 256; i++)
             w[i] = 0x5AA50000UL + (u64)i;
-        ux_sys3(ES_NR_msg_pulse, coid, 0x36, seg);
+        if (ux_sys3(ES_NR_msg_pulse, coid, 0x36, seg) ||
+            ux_sys1(ES_NR_conn_detach, coid) ||
+            ux_sys3(ES_NR_msg_pulse, coid, 0x36, seg) >= 0)
+            ux_sys1(ES_NR_exit, 4);
         ux_sys1(ES_NR_exit, 0);
     }
     rcv = ux_sys6(ES_NR_msg_recv, (long)chid, 0, 0, 100, (long)&info, 0);
@@ -665,9 +673,22 @@ void cmd_msgsegdemo(void)
         r = ux_sys1(ES_NR_shm_destroy, seg);
     ux_puts(r == 0 ? "msgseg: destroyed ok\n"
                     : "msgseg: teardown FAIL\n");
-    ux_sys1(ES_NR_conn_detach, coid);
-    ux_sys2(ES_NR_name_detach, (long)"/shm/msg", (long)chid);
-    ux_sys1(ES_NR_ch_destroy, chid);
+    if (st || ux_sys1(ES_NR_name_open, (long)"/dev/ramfs") >= 0 ||
+        ux_sys3(ES_NR_msg_pulse, coid, RT_PULSE_UNBLOCK, 0) != -ES_EPERM ||
+        ux_sys3(ES_NR_msg_pulse, coid, 42, 0) ||
+        ux_sys6(ES_NR_msg_recv, chid, 0, 0, 0, (long)&info, 0) ||
+        info.code != 42 || ux_sys1(ES_NR_ch_destroy, chid))
+        goto ownership_fail;
+    chid = ux_sys1(ES_NR_ch_create, 0);
+    if (chid <= 0 || ux_sys2(ES_NR_name_attach, (long)"/shm/msg", chid) ||
+        ux_sys3(ES_NR_msg_pulse, coid, 0x36, 0) >= 0 ||
+        ux_sys1(ES_NR_conn_detach, coid) ||
+        ux_sys1(ES_NR_ch_destroy, chid))
+        goto ownership_fail;
+    ux_puts("msgseg: ownership and restart ok\n");
+    return;
+ownership_fail:
+    ux_puts("msgseg: ownership FAIL\n");
 }
 
 static void sigq_restorer(void)

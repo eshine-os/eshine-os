@@ -39,6 +39,7 @@ struct rt_msg {
     struct rt_open_file *fd_io, *fd_result, *fd_close;
     rt_task_t *sender;          /* NULL for a pulse or abandoned sender */
     rt_task_t *receiver;
+    u64 receipt;
     u32 sprio;
     s64 code;
     u64 value;
@@ -54,7 +55,9 @@ struct rt_msg {
 struct rt_chan {
     u32 used;
     u32 flags;
-    int owner_pid;
+    int handle;
+    struct rt_proc *owner;
+    bool public_ipc;
     rt_sem_t msgs;
     struct rt_msg *queue;
     u64 generation;
@@ -64,7 +67,8 @@ struct rt_conn {
     u32 used;
     u32 refcnt;
     int chid;
-    int owner_pid;
+    int handle;
+    struct rt_proc *holders[RT_PROC_MAX];
     u64 generation;
 };
 
@@ -75,6 +79,12 @@ struct rt_name {
     u64 generation;
 };
 
+int  rt_msg_user_create(u32 flags);
+int  rt_msg_user_open(const char *path);
+int  rt_msg_user_detach(int handle);
+int  rt_msg_user_unlink(const char *path);
+void rt_msg_fork(struct rt_proc *parent, struct rt_proc *child);
+void rt_msg_exit(struct rt_proc *p);
 int  rt_msg_ch_create(u32 flags);
 int  rt_msg_ch_destroy(int chid);
 int  rt_msg_conn_detach(int coid);

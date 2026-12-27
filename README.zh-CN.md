@@ -120,6 +120,8 @@ make ESHINE_PROFILE=4c run-lite
 
 ## 验证与当前边界
 
+VM0 用户 IPC 使用不透明句柄。子进程继承客户端连接，通道由创建进程管理，只有接收任务可以回复。设备服务通过文件描述符访问。详见 [IPC 授权矩阵](docs/rtos-ipc.md)。
+
 | 入口 | 覆盖范围 | 说明 |
 | --- | --- | --- |
 | `make verify-fast` | 4 项冒烟检查 | 需先构建 BusyBox（`tools/deps/build-busybox.sh`） |

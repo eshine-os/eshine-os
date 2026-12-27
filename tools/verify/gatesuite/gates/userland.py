@@ -104,6 +104,7 @@ def gate_user_ipc_pulse_shm(ctx):
     p = recipes.shell_line(ctx.s, "rttest demo msgseg", approve=True)
     s.expect("msgseg: 1024B via window, wire=8B ok", 45.0, start=p)
     s.expect("msgseg: destroyed ok", 30.0, start=p)
+    s.expect("msgseg: ownership and restart ok", 30.0, start=p)
 
 
 @gate("31.user.ipc_mq_pipe_poll", "mqdemo priority 5-3-1, pipedemo EOF, polldemo ppoll timeout/POLLIN/drain",

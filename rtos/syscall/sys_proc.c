@@ -86,6 +86,7 @@ long sys_exit(u64 *frame)
         /* cancel task pins before dropping the table */
         rt_thr_group_kill(p);
         sys_ptimer_exit_all(p);
+        rt_msg_exit(p);
         rt_fd_close_all(p);
         rt_proc_exit(p, (int)code);
 
@@ -220,6 +221,7 @@ long sys_fork(u64 *frame)
         return -ES_EAGAIN;
     }
     cp->clone_child = FR(8) == ES_NR_clone;
+    rt_msg_fork(pp, cp);
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
     {
