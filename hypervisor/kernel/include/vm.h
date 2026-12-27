@@ -72,6 +72,8 @@ struct eshine_vm *vm_of_vcpu(struct vcpu *v);
 u64 vm_slot_lock(u32 id);
 void vm_slot_unlock(u32 id, u64 flags);
 struct vcpu *vm_vtimer_runnable_owner(u32 cpu);
+u64 vm_psci_cpu_on(struct vcpu *caller, u64 mpidr, u64 entry, u64 ctx);
+u64 vm_psci_affinity_info(struct vcpu *caller, u64 mpidr);
 /* Caller owns an active vCPU or the reserved slot. Zero is unbound. */
 u64 vm_device_generation(const struct eshine_vm *vm);
 u64 vm_ipa_to_pa(const struct eshine_vm *vm, u64 ipa, u64 size);

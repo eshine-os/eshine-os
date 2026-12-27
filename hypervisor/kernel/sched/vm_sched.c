@@ -83,7 +83,8 @@ struct vcpu *vm_vtimer_runnable_owner(u32 cpu)
     u32 id = vm_vtimer_slot(cpu);
     struct vcpu *v = id < ESHINE_MAX_VMS ? timer_owner_locked(cpu, id) : NULL;
 
-    return v && v->wait_state == 0UL ? v : NULL;
+    return v && psci_vcpu_can_wake_wfi(v->psci_state) &&
+           v->wait_state == 0UL ? v : NULL;
 }
 
 #define TRAIL_N 16384
@@ -190,6 +191,8 @@ u32 sched_vtimer_sweep(void)
 
             if (vm_host_cpu(id, vi) != cpu_id())
                 continue;
+            if (!psci_vcpu_can_wake_wfi(v->psci_state))
+                continue;
             if (v->wait_state != 1UL || v->wait_reason != VCPU_WAIT_TIMER)
                 continue;
             if (!(v->vtimer_ctl & 1UL))
@@ -243,7 +246,7 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
         return false;
     if (!sched_frt_admit(id, vi, &rem_ticks))
         return false;
-    if (v->wait_state == 1UL) {
+    if (psci_vcpu_can_wake_wfi(v->psci_state) && v->wait_state == 1UL) {
         bool ext_virtio_irq =
             (virtio_rng_irq_ready(vm) &&
              vgic_spi_enabled(&vm->vgic, GIC_SPI_VRNG)) ||
@@ -422,6 +425,14 @@ static bool run_admitted(u32 id, u32 vi, u64 *result)
             if (v->wait_reason == VCPU_WAIT_TIMER)
                 timer_request_deadline(v->vtimer_cval + v->cntvoff_el2);
         }
+    } else if (reason == VCPU_OFF) {
+        vgic_vcpu_reset(v);
+        v->vtimer_ctl = 0UL;
+        v->vtimer_cval = 0UL;
+        v->wait_state = 0UL;
+        v->wait_reason = 0UL;
+        obs_vcpu_park(id, vi);
+        *result = VCPU_OFF;
     } else {
         obs_vcpu_park(id, vi);
         switch (reason) {
@@ -447,33 +458,66 @@ static bool pump_run_vcpu(u32 id, u32 vi)
 {
     struct eshine_vm *vm = &vm_table[id];
     struct vm_lifetime *l = &vm_life[id];
+    struct vcpu *v = &vm->vcpus[vi];
     u64 flags, reason = VCPU_PREEMPT;
-    bool ran, finish;
+    bool ran, finish, psci_boot;
 
     if (vm->state != VM_RUNNING)
         return false;
     flags = vm_slot_lock(id);
-    if (vm->state != VM_RUNNING || l->reserved || (l->active & (1U << vi))) {
+    if (vm->state != VM_RUNNING || l->reserved || (l->active & (1U << vi)) ||
+        v->psci_state == VCPU_POWER_OFF) {
         vm_slot_unlock(id, flags);
         return false;
     }
+    psci_boot = (v->psci_state == VCPU_POWER_ON_PENDING);
     /* The CPU map pins each vCPU to exactly one non-reentrant pump. */
     l->active |= 1U << vi;
     vm_slot_unlock(id, flags);
 
+    if (psci_boot) {
+        u64 boot_entry = v->psci_entry;
+        u64 boot_ctx = v->psci_ctx_id;
+
+        memset(v->gprs, 0, sizeof(v->gprs));
+        vcpu_sysregs_reset(v);
+        vgic_vcpu_reset(v);
+        v->pc = boot_entry;
+        v->sp = 0UL;
+        v->pstate = 0x3C5UL;
+        v->gprs[0] = boot_ctx;
+        v->exit_reason = VCPU_EXIT;
+        v->vtimer_ctl = 0UL;
+        v->vtimer_cval = 0UL;
+        v->sp_el0 = 0UL;
+        v->tpidr_el1 = vi;
+        v->wait_reason = 0UL;
+        v->wait_state = 0UL;
+        vm_wake_retries[id * ESHINE_MAX_VCPUS + vi] = 0;
+        vm_wake_retries_cval[id * ESHINE_MAX_VCPUS + vi] = 0;
+        flags = vm_slot_lock(id);
+        psci_cpu_on_publish(&v->psci_state);
+        vm_slot_unlock(id, flags);
+        obs_vcpu_mark_ready(id, vi, true);
+    }
+
     ran = run_admitted(id, vi, &reason);
 
     flags = vm_slot_lock(id);
-    if (reason != VCPU_PREEMPT && vm->state == VM_RUNNING) {
-        l->reason = reason;
-        l->reserved = true;
-        vm_transition(vm, reason == VCPU_YIELD ? VM_PAUSED : VM_TEARDOWN);
-    }
-    /* Terminal or reset exits from a peer override a cooperative pause. */
-    if ((reason == VCPU_FAULT || reason == VCPU_EXIT ||
-         reason == VCPU_RESET) && vm->state == VM_PAUSED) {
-        l->reason = reason;
-        vm_transition(vm, VM_TEARDOWN);
+    if (reason == VCPU_OFF) {
+        psci_cpu_off_publish(&v->psci_state);
+    } else {
+        if (reason != VCPU_PREEMPT && vm->state == VM_RUNNING) {
+            l->reason = reason;
+            l->reserved = true;
+            vm_transition(vm, reason == VCPU_YIELD ? VM_PAUSED : VM_TEARDOWN);
+        }
+        /* Terminal or reset exits from a peer override a cooperative pause. */
+        if ((reason == VCPU_FAULT || reason == VCPU_EXIT ||
+             reason == VCPU_RESET) && vm->state == VM_PAUSED) {
+            l->reason = reason;
+            vm_transition(vm, VM_TEARDOWN);
+        }
     }
     l->active &= ~(1U << vi);
     finish = !l->active && l->reserved;
@@ -484,13 +528,58 @@ static bool pump_run_vcpu(u32 id, u32 vi)
     return ran;
 }
 
+u64 vm_psci_cpu_on(struct vcpu *caller, u64 mpidr, u64 entry, u64 ctx)
+{
+    struct eshine_vm *tvm = vm_of_vcpu(caller);
+    u32 id = (u32)tvm->vmid;
+    u32 vi = 0U;
+    u64 flags, ret;
+
+    if (!psci_mpidr_to_vcpu(mpidr, vm_vcpu_count(id), &vi))
+        return PSCI_RET_INVALID_PARAMS;
+    flags = vm_slot_lock(id);
+    {
+        struct vcpu *tv = &tvm->vcpus[vi];
+        bool running = (tvm->state == VM_RUNNING && !vm_life[id].reserved);
+        bool active = (vm_life[id].active & (1U << vi)) != 0U;
+
+        ret = psci_cpu_on_begin(&tv->psci_state, running, active, entry,
+                                tvm->mem[0].ipa, tvm->mem[0].size);
+        if (ret == PSCI_RET_SUCCESS) {
+            tv->psci_entry = entry;
+            tv->psci_ctx_id = ctx;
+        }
+    }
+    vm_slot_unlock(id, flags);
+    if (ret == PSCI_RET_SUCCESS)
+        sched_poke_cpu(vm_host_cpu(id, vi));
+    return ret;
+}
+
+u64 vm_psci_affinity_info(struct vcpu *caller, u64 mpidr)
+{
+    struct eshine_vm *avm = vm_of_vcpu(caller);
+    u32 id = (u32)avm->vmid;
+    u32 vi = 0U;
+    u32 state;
+    u64 flags;
+
+    if (!psci_mpidr_to_vcpu(mpidr, vm_vcpu_count(id), &vi))
+        return PSCI_RET_DENIED;
+    flags = vm_slot_lock(id);
+    state = avm->vcpus[vi].psci_state;
+    vm_slot_unlock(id, flags);
+    return psci_power_to_aff(state);
+}
+
 static bool vm_all_parked(struct eshine_vm *vm)
 {
     u32 vn = vm_vcpu_count(vm->vmid);
     u32 vi;
 
     for (vi = 0; vi < vn; vi++) {
-        if (vm->vcpus[vi].wait_state != 1UL)
+        if (psci_vcpu_can_wake_wfi(vm->vcpus[vi].psci_state) &&
+            vm->vcpus[vi].wait_state != 1UL)
             return false;
     }
     return true;

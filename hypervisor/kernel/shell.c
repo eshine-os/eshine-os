@@ -337,7 +337,8 @@ static void console_to_vm(u32 id)
         return;
     }
     sched_console_owner = vm_vcpu(id);
-    if (sched_console_owner->wait_state == 1UL) {
+    if (psci_vcpu_can_wake_wfi(sched_console_owner->psci_state) &&
+        sched_console_owner->wait_state == 1UL) {
         sched_console_owner->wait_state = 0UL;
         obs_vcpu_mark_ready(id, 0U, true);
     }
@@ -877,7 +878,8 @@ void shell_run(void)
                  * the waiter or the waiter sees the queued byte.
                  */
                 __asm__ volatile("dmb ish");
-                if (v->wait_state == 1UL) {
+                if (psci_vcpu_can_wake_wfi(v->psci_state) &&
+                    v->wait_state == 1UL) {
                     v->wait_state = 0UL;
                     obs_vcpu_mark_ready((u32)vm->vmid, (u32)v->idx, true);
                 }

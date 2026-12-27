@@ -7,6 +7,7 @@
 #include "platform/platform.h"
 #include "drivers/include/vgic.h"
 #include "drivers/include/vgic_ctx.h"
+#include "kernel/include/psci.h"
 #include "kernel/include/types.h"
 
 /*
@@ -78,6 +79,10 @@ struct vcpu {
     u64 afsr0_el1;
     u64 afsr1_el1;
     u64 cntvoff_el2;
+    /* Per-vCPU PSCI power state and pending boot parameters (orthogonal to WFI wait_state). */
+    u32 psci_state;
+    u64 psci_entry;
+    u64 psci_ctx_id;
 };
 
 _Static_assert(__builtin_offsetof(struct vcpu, tpidr_el1) == 432,
@@ -98,6 +103,7 @@ _Static_assert((__builtin_offsetof(struct vcpu, vgic_lock) & 7u) == 0u,
 #define VCPU_FAULT  2UL
 #define VCPU_WAIT   3UL
 #define VCPU_RESET  5UL         /* PSCI reset after all vCPUs retire */
+#define VCPU_OFF    9UL         /* PSCI CPU_OFF retirement (distinct from HOST_* 6..8) */
 #define VCPU_PREEMPT 4UL
 
 void vcpu_init(void);
