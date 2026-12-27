@@ -10,6 +10,7 @@
 #include "kernel/include/obs.h"
 #include "kernel/include/dtb.h"
 #include "kernel/include/panic.h"
+#include "kernel/include/resource_policy.h"
 #include "kernel/include/util.h"
 #include "kernel/include/vcpu.h"
 #include "drivers/include/gicv3.h"
@@ -112,6 +113,13 @@ static int create_reserved(u32 id)
     }
 
     vm->vmid = id;
+    if (!vm_resource_policy_check(id)) {
+        console_lock();
+        vm_id_label(id);
+        console_puts("denied: resource policy check failed\n");
+        console_unlock();
+        return -1;
+    }
     virtio_net_reset(vm);
     virtio_rng_reset(vm);
     virtio_con_reset(vm);
@@ -160,6 +168,9 @@ static int create_reserved(u32 id)
             return -1;
         }
         memcpy((void *)(vm_descs[id].ram_pa + vm_descs[id].dtb_off), blob, dtb_size);
+        if (dtb_size < VM_DTB_BUDGET)
+            memset((void *)(vm_descs[id].ram_pa + vm_descs[id].dtb_off + dtb_size),
+                   0, VM_DTB_BUDGET - dtb_size);
     }
 #if PLAT_LINUX_SOURCE
     /* Linux reclaims its initrd and modifies its Image. Restore each generation
@@ -196,8 +207,7 @@ static int create_reserved(u32 id)
             struct vcpu *v = &vm->vcpus[vi];
 
             /* Every previous writer has retired, including FPSIMD save. */
-            memset(v, 0, sizeof(*v));
-            vgic_vcpu_reset(v);
+            vcpu_scrub_private(v);
             vm_wake_retries[id * ESHINE_MAX_VCPUS + vi] = 0;
             vm_wake_retries_cval[id * ESHINE_MAX_VCPUS + vi] = 0;
             v->idx = vi;
@@ -473,11 +483,40 @@ static void revoke_con_event_locked(u32 id, u64 generation)
         route->bound = false;
 }
 
+/*
+ * Scrub private EL2 state belonging to a retiring VM without wiping explicit
+ * shared memory (PLAT_XVM_SHM_PA), persistent diagnostics (.reboot_record),
+ * lifetime counters, or in-place loader guest RAM.
+ */
+static void vm_scrub_private_state(struct eshine_vm *vm, u32 id)
+{
+    for (u32 vi = 0; vi < ESHINE_MAX_VCPUS; vi++) {
+        vcpu_scrub_private(&vm->vcpus[vi]);
+        vm_wake_retries[id * ESHINE_MAX_VCPUS + vi] = 0;
+        vm_wake_retries_cval[id * ESHINE_MAX_VCPUS + vi] = 0;
+    }
+    vgic_reset(&vm->vgic, vm_descs[id].n_vcpu);
+    vuart_init(&vm->vu);
+    memset(&vm->virtio, 0, sizeof(vm->virtio));
+    virtio_net_reset(vm);
+    virtio_rng_reset(vm);
+    virtio_con_reset(vm);
+    virtio_vsock_reset(vm);
+    sched_frt_reset_vm(id);
+    memset(vm->mem, 0, sizeof(vm->mem));
+    memset(vm->devices, 0, sizeof(vm->devices));
+    vm->n_mem = 0;
+    vm->n_dev = 0;
+    vm->vmid = id;
+}
+
 /* Only the last departure, or the closer of an idle slot, gets here. */
 static u64 retire_slot(u32 id, u64 reason)
 {
     struct eshine_vm *vm = &vm_table[id];
     struct vcpu *owner = sched_console_owner;
+    bool pre_stopped = (reason != VCPU_YIELD && reason != HOST_PAUSE);
+    bool retiring_dead = false;
     u64 flags;
 
     vm->vu.flush_at = 0;
@@ -487,7 +526,7 @@ static u64 retire_slot(u32 id, u64 reason)
         if (reason == HOST_KILL)
             console_puts("console -> host\n");
     }
-    if (reason != VCPU_YIELD && reason != HOST_PAUSE) {
+    if (pre_stopped) {
 #ifdef ESHINE_IO_LINUX
         if (vm_is_linux(id))
             io_linux_stop(id - 1);
@@ -504,11 +543,25 @@ static u64 retire_slot(u32 id, u64 reason)
         if (reason != VCPU_YIELD) {
             revoke_con_event_locked(id, vm_life[id].generation);
             stage2_destroy(&vm->space);
-            vm_transition(vm, VM_DEAD);
+            retiring_dead = true;
         }
     }
-    vm_life[id].reserved = reason == VCPU_RESET || reason == HOST_RESET;
     vm_slot_unlock(id, flags);
+    if (retiring_dead) {
+#ifdef ESHINE_IO_LINUX
+        if (!pre_stopped && vm_is_linux(id))
+            io_linux_stop(id - 1);
+#endif
+        vm_scrub_private_state(vm, id);
+        flags = vm_slot_lock(id);
+        vm_transition(vm, VM_DEAD);
+        vm_life[id].reserved = (reason == VCPU_RESET || reason == HOST_RESET);
+        vm_slot_unlock(id, flags);
+    } else {
+        flags = vm_slot_lock(id);
+        vm_life[id].reserved = false;
+        vm_slot_unlock(id, flags);
+    }
 
     console_lock();
     vm_id_label(id);

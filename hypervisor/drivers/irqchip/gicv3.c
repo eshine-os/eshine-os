@@ -6,6 +6,7 @@
 #include "kernel/include/console.h"
 #include "kernel/include/panic.h"
 #include "kernel/include/util.h"
+#include "kernel/include/resource_policy.h"
 #include "kernel/include/vcpu.h"
 #include "kernel/include/vm.h"
 
@@ -297,7 +298,7 @@ static void gicv3_cpu_init(u64 rd, bool secondary)
     __asm__ volatile("msr cntp_cval_el0, xzr");
     __asm__ volatile("msr cnthctl_el2, %0" :: "r"(1UL));
     if (secondary)
-        __asm__ volatile("msr cptr_el2, xzr");
+        __asm__ volatile("msr cptr_el2, %0" :: "r"(CPTR_EL2_GUEST));
     __asm__ volatile("isb");
 }
 

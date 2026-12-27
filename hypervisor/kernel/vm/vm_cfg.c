@@ -328,6 +328,39 @@ bool vm_guest_ram_contains(u64 pa, u64 len)
     return false;
 }
 
+enum res_mem_class vm_ram_mem_class(u32 id)
+{
+    if (PLAT_LINUX_SOURCE && vm_is_linux(id))
+        return RES_MEM_PRIVATE_RAM_RELOADABLE;
+    return RES_MEM_PRIVATE_RAM_INPLACE;
+}
+
+bool vm_resource_policy_check(u32 id)
+{
+    const struct vm_desc *desc;
+
+    if (id >= ESHINE_MAX_VMS)
+        return false;
+    if (!res_trap_config_valid(CPTR_EL2_GUEST, MDCR_EL2_GUEST))
+        return false;
+    if (!res_mem_must_preserve(RES_MEM_EXPLICIT_SHARED) ||
+        !res_mem_must_preserve(RES_MEM_RETAINED_DIAG))
+        return false;
+    desc = &vm_descs[id];
+    if (!res_range_disjoint(desc->ram_pa, desc->ram_size,
+                            PLAT_XVM_SHM_PA, PLAT_XVM_SHM_SIZE))
+        return false;
+    for (u32 other = 0; other < ESHINE_MAX_VMS; other++) {
+        if (other == id)
+            continue;
+        if (!res_range_disjoint(desc->ram_pa, desc->ram_size,
+                                vm_descs[other].ram_pa,
+                                vm_descs[other].ram_size))
+            return false;
+    }
+    return true;
+}
+
 u32 vm_host_cpu(u32 id, u32 vi)
 {
     if (vi >= vm_vcpu_count(id))

@@ -7,6 +7,7 @@
  * Private contract of the VM modules (vm_life.c, vm_cfg.c, vm_sched.c)
  * and the public entries kept in vm.c. Not a public API.
  */
+#include "kernel/include/resource_policy.h"
 #include "kernel/include/vm.h"
 
 #define VM_HOST_CPUS  PLAT_HOST_CPUS
@@ -99,6 +100,8 @@ extern const struct mem_region vm_xvm_window;
 extern u8 vm_xvm_acl_flags[ESHINE_MAX_VMS];
 
 bool vm_dma_plan_valid(const struct eshine_vm *vm);
+enum res_mem_class vm_ram_mem_class(u32 id);
+bool vm_resource_policy_check(u32 id);
 
 /* Bound repeated wakes when a guest fails to rearm its timer (vm_sched.c). */
 extern u16 vm_wake_retries[ESHINE_MAX_VMS * ESHINE_MAX_VCPUS];

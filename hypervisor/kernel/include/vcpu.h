@@ -116,6 +116,7 @@ void fpsimd_load(struct vcpu *v);
 void vcpu_sysregs_load(const struct vcpu *v);
 void vcpu_sysregs_save(struct vcpu *v);
 void vcpu_sysregs_reset(struct vcpu *v);
+void vcpu_scrub_private(struct vcpu *v);
 
 void resume_or_preempt(struct vcpu *v) __attribute__((noreturn));
 void guest_fault(struct vcpu *v, u64 esr) __attribute__((noreturn));

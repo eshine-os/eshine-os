@@ -178,6 +178,8 @@ static void s2_pool_free_locked(u64 *page)
     bit = 1ULL << idx;
     if ((s2_pool_bitmap & bit) == 0ULL)
         return;
+    for (u32 j = 0; j < 512U; j++)
+        s2_pool_pages[idx][j] = 0ULL;
     s2_pool_bitmap &= ~bit;
     if (s2_pool_used > 0U)
         s2_pool_used--;

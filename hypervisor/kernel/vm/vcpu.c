@@ -3,6 +3,8 @@
 #include "arch/arm64/include/mm.h"
 #include "drivers/include/gicv3.h"
 #include "kernel/include/obs.h"
+#include "kernel/include/resource_policy.h"
+#include "kernel/include/util.h"
 #include "kernel/include/vcpu.h"
 
 struct vcpu *cur_vcpus[PLAT_HOST_CPUS];
@@ -20,11 +22,17 @@ _Static_assert(sizeof(excp_stacks[0]) == EL2_EXCP_STACK_SIZE, "exception stack s
 #define HCR_VM  (1UL << 0)
 #define HCR_GUEST (HCR_RW | HCR_TSC | HCR_TWI | HCR_AMO | HCR_IMO | HCR_VM)
 
-#define MDCR_GUEST 0x200UL
+_Static_assert((CPTR_EL2_GUEST & (CPTR_EL2_TZ | CPTR_EL2_TTA)) ==
+                   (CPTR_EL2_TZ | CPTR_EL2_TTA) &&
+                   (CPTR_EL2_GUEST & (CPTR_EL2_TFP | CPTR_EL2_TCPAC)) == 0UL,
+               "CPTR_EL2_GUEST must trap SVE/Trace and allow FP/SIMD and CPACR_EL1");
+_Static_assert((MDCR_EL2_GUEST & MDCR_EL2_TDA) != 0UL &&
+                   (MDCR_EL2_GUEST & MDCR_EL2_HPMN_MASK) == 0UL,
+               "MDCR_EL2_GUEST must trap debug and reserve zero guest PMU counters");
 
 void vcpu_init(void)
 {
-    __asm__ volatile("msr cptr_el2, xzr");
+    __asm__ volatile("msr cptr_el2, %0\n\tisb" :: "r"(CPTR_EL2_GUEST));
 }
 
 u64 vcpu_run(struct vcpu *v, u64 vttbr, u64 vtcr)
@@ -37,7 +45,8 @@ u64 vcpu_run(struct vcpu *v, u64 vttbr, u64 vtcr)
     __asm__ volatile("msr vtcr_el2, %0" :: "r"(vtcr));
     __asm__ volatile("msr vttbr_el2, %0" :: "r"(vttbr));
     __asm__ volatile("msr hcr_el2, %0" :: "r"(HCR_GUEST));
-    __asm__ volatile("msr mdcr_el2, %0" :: "r"(MDCR_GUEST));
+    __asm__ volatile("msr cptr_el2, %0" :: "r"(CPTR_EL2_GUEST));
+    __asm__ volatile("msr mdcr_el2, %0" :: "r"(MDCR_EL2_GUEST));
     __asm__ volatile("isb");
 
     vcpu_enter_guest(v);
@@ -202,4 +211,12 @@ void vcpu_sysregs_reset(struct vcpu *v)
     v->afsr0_el1 = 0UL;
     v->afsr1_el1 = 0UL;
     v->cntvoff_el2 = 0UL;
+}
+
+void vcpu_scrub_private(struct vcpu *v)
+{
+    memset(v, 0, sizeof(*v));
+    vcpu_sysregs_reset(v);
+    vgic_vcpu_reset(v);
+    v->psci_state = VCPU_POWER_OFF;
 }
