@@ -155,7 +155,7 @@ Also available: [docs/code-walkthrough.md](docs/code-walkthrough.md) *(in Chines
 
 VM0 user IPC uses opaque handles. Fork inherits client connections. Channel administration stays with the creator process, and only the receiving task can reply. Use file descriptors for device services. See the [IPC authorization matrix](docs/rtos-ipc.md).
 
-VM0 applies CPU affinity at the next return to user mode. A leader waits for peer threads and timer callbacks before releasing shared resources. See [task lifetime and Gate 26](docs/rtos-lifetime.md).
+VM0 applies CPU affinity at the next return to user mode. Raw `exit` (93) ends only the calling thread, even for the leader. Use `exit_group` (94) from any member to terminate the process. See [task lifetime and Gate 26](docs/rtos-lifetime.md).
 
 VM0 checks pending signals on return to user mode, including after an interrupt. SIGKILL cannot be masked. Job control is unavailable and SIGSTOP returns ENOSYS. See [signal and fault handling](docs/rtos-signals.md).
 

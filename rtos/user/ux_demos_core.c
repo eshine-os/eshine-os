@@ -80,7 +80,7 @@ static int group_case(u32 mode)
             exit_worker();
         if (tid < 0 || (mode == 3 &&
             ux_sys3(ES_NR_sched_setaffinity, tid, sizeof(mask), (long)&mask)))
-            ux_sys1(ES_NR_exit, 1);
+            ux_sys1(ES_NR_exit_group, 1);
         for (u32 i = 0; i < RT_HZ; i++) {
             u32 stage = __atomic_load_n(&exit_stage, __ATOMIC_ACQUIRE);
 
@@ -102,13 +102,81 @@ static int group_case(u32 mode)
             }
             if ((mode == 5 && stage) ||
                 stage == ((mode == 2 || mode == 4) ? 2u : 1u))
-                ux_sys1(ES_NR_exit, 51 + mode);
+                ux_sys1(ES_NR_exit_group, 51 + mode);
             ux_sleep_ticks(1);
         }
-        ux_sys1(ES_NR_exit, 2);
+        ux_sys1(ES_NR_exit_group, 2);
     }
     return child > 0 && ux_sys3(ES_NR_wait4, child, (long)&status, 0) == child &&
            status == 51 + mode;
+}
+
+static long wait_child, other_wait;
+static u64 other_status;
+
+static void scope_worker(void) __attribute__((noreturn));
+static void scope_worker(void)
+{
+    if (exit_case == 3) {
+        other_wait = ux_sys3(ES_NR_wait4, wait_child, (long)&other_status, 0);
+        __atomic_store_n(&exit_stage, 1, __ATOMIC_RELEASE);
+    } else {
+        /* CLEAR_TID proves the original leader has taken its exit path. */
+        if (exit_case != 0)
+            while (__atomic_load_n(&exit_word, __ATOMIC_ACQUIRE))
+                ux_sys4(ES_NR_futex, (long)&exit_word, RT_FUTEX_WAIT, 1, 0);
+        if (exit_case != 1)
+            ux_sys1(ES_NR_exit_group, 72);
+    }
+    for (;;)
+        ux_sys1(ES_NR_exit, 73);
+}
+
+static int exit_scope(u32 mode)
+{
+    u64 status = 0;
+    long tid, got;
+
+    exit_case = mode;
+    exit_stage = 0;
+    wait_child = ux_sys0(ES_NR_fork);
+    if (wait_child == (long)RT_FORK_MAGIC) {
+        if (mode == 3) {
+            ux_sleep_ticks(3);
+            ux_sys1(ES_NR_exit, 74);
+        }
+        exit_word = 1;
+        ux_sys1(ES_NR_set_tid_address, (long)&exit_word);
+        tid = ux_sys6(ES_NR_clone, RT_CLONE_NEEDS, (long)(exit_stack + 512),
+                      0, 0, 0, 0);
+        if (!tid)
+            scope_worker();
+        if (tid < 0)
+            ux_sys1(ES_NR_exit_group, 1);
+        if (!mode)
+            for (;;)
+                ux_sys0(ES_NR_sched_yield);
+        ux_sys1(ES_NR_exit, 71);
+    }
+    if (wait_child <= 0)
+        return 0;
+    if (mode == 3) {
+        tid = ux_sys6(ES_NR_clone, RT_CLONE_NEEDS, (long)(exit_stack + 512),
+                      0, 0, 0, 0);
+        if (!tid)
+            scope_worker();
+        if (tid < 0)
+            return 0;
+    }
+    got = ux_sys3(ES_NR_wait4, wait_child, (long)&status, 0);
+    if (mode == 3) {
+        while (!__atomic_load_n(&exit_stage, __ATOMIC_ACQUIRE))
+            ux_sys0(ES_NR_sched_yield);
+        return (got == wait_child && status == 74 && other_wait == -10) ||
+               (other_wait == wait_child && other_status == 74 && got == -10);
+    }
+    return got == wait_child && status == (mode == 1 ? 71u : 72u) &&
+           ux_sys3(ES_NR_wait4, wait_child, 0, 1) == -10;
 }
 
 void cmd_forkdemo(void)
@@ -142,6 +210,15 @@ void cmd_forkdemo(void)
         }
     }
     ux_puts("group: remote cancel expiry ready blocked race ok\n");
+    for (u32 i = 0; i < 4; i++) {
+        if (!exit_scope(i)) {
+            ux_puts("scope: FAIL case=");
+            ux_put_dec(i);
+            ux_puts("\n");
+            return;
+        }
+    }
+    ux_puts("scope: member leader last wait ok\n");
 }
 
 void cmd_mmapdemo(void)
@@ -854,6 +931,8 @@ static void sigq_handler(long sig, long val)
     ux_puts("\n");
 }
 
+static int file_identity(void);
+
 void cmd_wrdemo(void)
 {
     long fd, n, r;
@@ -882,6 +961,7 @@ void cmd_wrdemo(void)
         r = ux_sys1(ES_NR_fdopen, (long)"/tmp/w39");
     ux_puts(r == -2 ? "wrdemo: unlinked, reopen ENOENT ok\n"
                      : "wrdemo: unlink FAIL\n");
+    ux_puts(file_identity() ? "wrdemo: identity ok\n" : "wrdemo: identity FAIL\n");
 }
 
 static int check_read(long fd, long count, const char *want, u32 expected)
@@ -896,6 +976,50 @@ static int check_read(long fd, long count, const char *want, u32 expected)
         if (buf[i] != want[i])
             return 0;
     return 1;
+}
+
+static int file_identity(void)
+{
+    const long at = ES_AT_FDCWD;
+    const long a = (long)"/tmp/old4", b = (long)"/tmp/new4";
+    long fd = ux_sys1(ES_NR_fdcreate, a);
+    long second = ux_sys1(ES_NR_fdopen, a);
+    long dup = ux_sys1(ES_NR_dup, second);
+    long src = ux_sys1(ES_NR_fdcreate, b);
+    long fresh, dir;
+    char cwd[RT_FD_DATA];
+
+    if (fd < 0 || second < 0 || dup < 0 || src < 0 ||
+        ux_sys3(ES_NR_fdwrite, fd, (long)"abc", 3) != 3 ||
+        ux_sys3(ES_NR_fdwrite, src, (long)"xy", 2) != 2 ||
+        ux_sys4(ES_NR_renameat, at, b, at, a) ||
+        !check_read(second, 1, "a", 1) || !check_read(dup, 1, "b", 1) ||
+        ux_sys3(ES_NR_lseek, fd, 0, 1) != 3)
+        return 0;
+    fresh = ux_sys1(ES_NR_fdopen, a);
+    if (fresh < 0 || ux_sys1(ES_NR_fdunlink, a) ||
+        !check_read(fresh, 2, "xy", 2) || ux_sys1(ES_NR_fdclose, second) ||
+        ux_sys1(ES_NR_fdclose, fd) || !check_read(dup, 1, "c", 1) ||
+        ux_sys1(ES_NR_fdclose, dup) || ux_sys1(ES_NR_fdclose, src) ||
+        ux_sys1(ES_NR_fdclose, fresh))
+        return 0;
+    fd = ux_sys1(ES_NR_fdcreate, a);
+    if (fd < 0 || !check_read(fd, 1, "", 0) || ux_sys1(ES_NR_fdclose, fd) ||
+        ux_sys1(ES_NR_fdunlink, a) || ux_sys3(ES_NR_mkdirat, at, a, 0755))
+        return 0;
+    dir = ux_sys4(ES_NR_openat, at, a, ES_O_DIRECTORY, 0);
+    if (dir < 0 || ux_sys1(ES_NR_fchdir, dir) ||
+        ux_sys4(ES_NR_renameat, at, a, at, b) ||
+        ux_sys2(ES_NR_getcwd, (long)cwd, sizeof(cwd)) != 10 || cwd[5] != 'n')
+        return 0;
+    fd = ux_sys4(ES_NR_openat, at, (long)"x", ES_O_CREAT | 2, 0600);
+    fresh = ux_sys4(ES_NR_openat, dir, (long)"x", 0, 0);
+    return fd >= 0 && fresh >= 0 && !ux_sys1(ES_NR_fdclose, fd) &&
+           !ux_sys1(ES_NR_fdclose, fresh) &&
+           !ux_sys3(ES_NR_unlinkat, dir, (long)"x", 0) &&
+           !ux_sys3(ES_NR_unlinkat, at, b, ES_AT_REMOVEDIR) &&
+           ux_sys2(ES_NR_getcwd, (long)cwd, sizeof(cwd)) == -ES_ENOENT &&
+           !ux_sys1(ES_NR_chdir, (long)"/") && !ux_sys1(ES_NR_fdclose, dir);
 }
 
 static int socket_bounds(void)

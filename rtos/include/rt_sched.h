@@ -41,7 +41,7 @@ struct rt_task {
     u64 usp;
     u64 ksp;
     u32 el0;
-    u32 _pad0;
+    u32 leaving; /* Serialized with clone publication. */
     u64 ttbr;
     struct rt_proc *proc;
     struct rt_proc *fut_proc;

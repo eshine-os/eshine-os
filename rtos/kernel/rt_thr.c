@@ -112,20 +112,40 @@ void rt_thr_exit(void)
     __builtin_unreachable();
 }
 
-/* Only the leader enters here. A tick is the fallback wakeup for
- * progress on the other CPU. No queue or object lock crosses a wait. */
-u32 rt_thr_group_kill(struct rt_proc *p)
+/* Serialize the last-member decision with clone publication. A thread
+ * committed to individual teardown cannot inherit leadership again. */
+bool rt_thr_begin_exit(struct rt_proc *p, bool group, int *code, u32 *members)
 {
     u64 d = rt_spin_lock(&thread_publish_lock);
-    u64 deadline = rt_ticks + RT_HZ;
-    u32 members, pending;
+    u64 deadline;
+    u32 pending;
 
+    if (p->state != RT_PROC_RUN)
+        goto individual;
+    if (!group) {
+        unsigned int idx;
+
+        if (p->leader != rt_cur)
+            goto individual;
+        if (!p->leader_exited) {
+            p->exit_code = *code;
+            p->leader_exited = 1;
+        }
+        for (rt_task_t *t = rt_ps_first(&idx); t; t = rt_ps_next(&idx)) {
+            if (t != rt_cur && rt_task_is_live(t) && t->proc == p && !t->leaving) {
+                p->leader = t;
+                goto individual;
+            }
+        }
+        *code = p->exit_code;
+    }
     __atomic_store_n(&p->state, RT_PROC_EXITING, __ATOMIC_RELEASE);
-    members = rt_group_pin(p);
+    *members = rt_group_pin(p);
     rt_spin_unlock(&thread_publish_lock, d);
+    deadline = rt_ticks + RT_HZ;
 
     for (unsigned phase = 0; phase < 2; phase++) {
-        pending = members;
+        pending = *members;
         for (;;) {
             for (u32 bits = pending; bits; bits &= bits - 1) {
                 u32 i = __builtin_ctz(bits);
@@ -157,7 +177,7 @@ u32 rt_thr_group_kill(struct rt_proc *p)
             rt_sleep_ticks(1);
         }
     }
-    for (u32 bits = members; bits; bits &= bits - 1) {
+    for (u32 bits = *members; bits; bits &= bits - 1) {
         rt_task_t *t = rt_pool_base() + __builtin_ctz(bits);
 
         if (t->state == RT_DEAD)
@@ -173,5 +193,10 @@ u32 rt_thr_group_kill(struct rt_proc *p)
         rt_crash_snapshot(t, NULL);
         rt_rdy_leave(t, RT_DEAD);
     }
-    return members;
+    return true;
+
+individual:
+    rt_cur->leaving = 1;
+    rt_spin_unlock(&thread_publish_lock, d);
+    return false;
 }

@@ -497,7 +497,7 @@ void rt_fp_release_cpu(rt_task_t *t);
 bool rt_stop_member(rt_task_t *t);
 bool rt_ptimer_idle(struct rt_proc *p);
 bool rt_sleep_drain(rt_task_t *t);
-u32 rt_thr_group_kill(struct rt_proc *p);
+bool rt_thr_begin_exit(struct rt_proc *p, bool group, int *code, u32 *members);
 void rt_fp_trap_cur(void);
 struct rt_proc *rt_proc_of(rt_task_t *t);
 void rt_proc_publish(struct rt_proc *p);

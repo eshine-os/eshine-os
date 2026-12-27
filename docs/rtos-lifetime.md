@@ -1,8 +1,20 @@
 # VM0 thread lifetime and CPU affinity
 
-The current exit ABI selects the leader as group coordinator. A nonleader
-still exits individually. Closing clone publication and pinning member slots
-precedes stop requests. A parked cooperative frame can be detached under its
+Raw `exit` (93) ends the calling thread. When the leader exits first,
+a remaining member takes over process-directed signal delivery. The original
+leader's status is retained until the last member exits. Callers that relied
+on leader exit to stop peers must use `exit_group` (94).
+
+Any member can request group exit. A fatal signal, an unrecoverable EL0
+fault or a foreground console interrupt also requests group exit. The first
+group request accepted under the clone publication lock selects the
+coordinator and overrides any saved leader status. The last individual
+exit uses the same lock to close publication. Only the coordinator publishes
+a zombie. Concurrent waiters can reap each child once. Native exact-PID
+wait4 retains its 64-bit raw status. Clone children and wait-any retain
+their 32-bit encoded status.
+
+The coordinator pins peer slots before sending stop requests. A parked cooperative frame can be detached under its
 queue lock. An interrupted kernel frame must reach a safe point first.
 The switch publishes the new current task with release ordering after changing
 the stack and TTBR. The coordinator checks both CPUs with acquire loads.
@@ -38,5 +50,6 @@ work bounds, not measured hardware latency limits.
 
 Gate 26 runs the fork demo and checks parent status for remote execution,
 timer cancellation, completed expiry, ready and blocked migration, and a
-timer racing exit. The race can resolve in either order. The gate does not
+timer racing exit. It also covers leader-first exit, a member requesting
+group exit, status precedence and two waiters sharing one child. The race can resolve in either order. The gate does not
 force a stuck CPU or prove a hardware deadline.

@@ -22,7 +22,7 @@ u32 rt_group_pin(struct rt_proc *p)
         rt_task_t *t = &pool[i];
 
         if (t->state != RT_FREE && t->state != RT_CREATING &&
-            t != p->leader && t->proc == p)
+            t != rt_cur && t->proc == p)
             mask |= 1u << i;
     }
     pinned |= mask;
@@ -109,6 +109,8 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
             t->sleep_timer = NULL;
             t->proc = NULL;
             t->tid = 0;
+            t->ctid = 0;
+            t->leaving = 0;
             t->state = RT_CREATING;
             slot = i;
             break;

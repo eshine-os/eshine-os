@@ -10,7 +10,7 @@ The native VM0 signal ABI accepts numbers 1 through 31. Standard signals coalesc
 | SIGKILL (9) | Cannot be caught, ignored, blocked or consumed by timed wait. Takes priority even inside a handler. Status 137. |
 | SIGSTOP (19) | Reserved and excluded from masks, actions and timed wait. VM0 has no job-control stop/resume protocol. Sending it or selecting it for a POSIX timer returns ENOSYS. |
 
-Delivery takes place before returning to EL0 following a syscall, a handled exception, an IRQ or a task switch. The process leader handles process-directed signals. A task-directed standard signal targets its own task. A task blocked in the kernel may still need to reach a return point. No cross-core group termination guarantee is made.
+Delivery takes place before returning to EL0 following a syscall, a handled exception, an IRQ or a task switch. The process leader handles process-directed signals. A task-directed standard signal targets its own task. A task blocked in the kernel may still need to reach a return point. Fatal delivery requests [group exit](rtos-lifetime.md), including when a nonleader receives the signal. A stalled peer can prevent completion.
 
 Invalid user return addresses and out-of-range user stacks take the fault path with status 139. Hardware fault details remain available for unrecoverable EL0 exceptions. Kernel stack checks and invalid kernel return state still raise kernel diagnostics.
 

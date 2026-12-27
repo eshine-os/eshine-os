@@ -33,6 +33,7 @@ def gate_user_proc_lifecycle(ctx):
     s.expect("fork: reaped pid=", 45.0, start=p)
     s.expect("code=42", 30.0, start=p)
     s.expect("group: remote cancel expiry ready blocked race ok", 30.0, start=p)
+    s.expect("scope: member leader last wait ok", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo exe", approve=True)
     s.expect("exec: phase2 entered arg=42", 45.0, start=p)
@@ -214,6 +215,7 @@ def gate_user_fs_storage(ctx):
     s.expect("wrdemo: read 'ESHINE39-APPEND' ok", 30.0, start=p)
     s.expect("wrdemo: eof after END ok", 30.0, start=p)
     s.expect("wrdemo: unlinked, reopen ENOENT ok", 30.0, start=p)
+    s.expect("wrdemo: identity ok", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo ls", approve=True)
     s.expect("lsdemo: bounds ok", 45.0, start=p)

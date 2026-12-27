@@ -101,7 +101,7 @@ static const rt_sysfn_t table[ES_NR_MAX] = {
     [ES_NR_readv] = sys_readv,
     [ES_NR_writev] = sys_writev,
     [ES_NR_ioctl] = sys_ioctl,
-    [ES_NR_exit_group] = sys_exit,
+    [ES_NR_exit_group] = sys_exit_group,
     [ES_NR_set_tid_address] = sys_set_tid_address,
     [ES_NR_rt_sigprocmask] = sys_rt_sigprocmask,
     [ES_NR_lseek] = sys_lseek,
@@ -204,7 +204,7 @@ void sys_console_input(u64 *frame, int ch)
         (ch == 3 || rt_take_ctrl_c())) {
         rt_puts("^C\n");
         FR(0) = 130;
-        sys_exit(frame);
+        sys_exit_group(frame);
         __builtin_unreachable();
     }
 }
@@ -255,7 +255,7 @@ void rt_el0_return(u64 *frame)
         sys_mark_console_fault();
         rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, (u32)term);
         frame[2] = (u64)term;
-        sys_exit(frame);
+        sys_exit_group(frame);
         __builtin_unreachable();
     }
 }
@@ -289,6 +289,6 @@ void rt_el0_fault(u64 *frame)
     rt_crash_record(rt_cur->proc, frame, esr, frame[0], far, 139u);
     sys_mark_console_fault();
     frame[2] = 139;
-    sys_exit(frame);
+    sys_exit_group(frame);
     __builtin_unreachable();
 }

@@ -80,13 +80,14 @@ static inline void sys_console_check(u64 *frame)
     sys_console_input(frame, -1);
 }
 long sys_exit(u64 *frame);
+long sys_exit_group(u64 *frame);
 
 /* Keep explicit user exit codes distinct from fatal kernel outcomes. */
 static inline void sys_mark_console_fault(void)
 {
     struct rt_proc *p = rt_cur->proc;
 
-    if (p && p->console_root && p->leader == rt_cur)
+    if (p && p->console_root)
         p->console_status |= RT_CONSOLE_ABNORMAL;
 }
 long sys_fcntl(u64 *frame);

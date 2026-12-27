@@ -122,7 +122,7 @@ make ESHINE_PROFILE=4c run-lite
 
 VM0 用户 IPC 使用不透明句柄。子进程继承客户端连接，通道由创建进程管理，只有接收任务可以回复。设备服务通过文件描述符访问。详见 [IPC 授权矩阵](docs/rtos-ipc.md)。
 
-VM0 的 CPU 亲和性在任务下次返回用户态时生效。组长退出时，先确认其他线程切出、定时器回调结束，再释放共享资源。详见[任务生命周期与门禁 26](docs/rtos-lifetime.md)。
+VM0 的 CPU 亲和性在任务下次返回用户态时生效。原始系统调用 `exit`（93）只退出调用线程，组长也遵循这一规则。需要终止整个进程时，任意成员均可调用 `exit_group`（94）。详见[任务生命周期与门禁 26](docs/rtos-lifetime.md)。
 
 VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL 不可屏蔽。当前不支持作业控制，发送 SIGSTOP 返回 ENOSYS。详见[信号与异常处置](docs/rtos-signals.md)。
 

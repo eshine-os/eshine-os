@@ -66,21 +66,20 @@ void rt_robust_exit_walk(struct rt_proc *p, rt_task_t *t)
     }
 }
 
-long sys_exit(u64 *frame)
+static long do_exit(u64 *frame, bool group)
 {
-    long code = (long)FR(0);
+    int code = (int)FR(0);
     struct rt_proc *p = rt_cur->proc;
-
     u32 members = 0;
+    bool coordinator = p && rt_thr_begin_exit(p, group, &code, &members);
 
-    if (p && p->leader == rt_cur)
-        members = rt_thr_group_kill(p);
+
     rt_msg_abandon_task(rt_cur);
     rt_fd_abandon_task(rt_cur);
     if (p) {
         u64 d;
 
-        if (p->leader != rt_cur) {
+        if (!coordinator) {
             rt_thr_exit();
             __builtin_unreachable();
         }
@@ -91,7 +90,7 @@ long sys_exit(u64 *frame)
         sys_ptimer_exit_all(p);
         rt_msg_exit(p);
         rt_fd_close_all(p);
-        rt_proc_exit(p, (int)code);
+        rt_proc_exit(p, code);
         rt_group_release(members);
         rt_cur->proc = NULL;
 
@@ -103,6 +102,16 @@ long sys_exit(u64 *frame)
     }
     rt_task_exit();
     __builtin_unreachable();
+}
+
+long sys_exit(u64 *frame)
+{
+    return do_exit(frame, false);
+}
+
+long sys_exit_group(u64 *frame)
+{
+    return do_exit(frame, true);
 }
 
 void rt_admin_wake(void)
@@ -309,7 +318,7 @@ long sys_rt_sigreturn(u64 *frame)
         sys_mark_console_fault();
         rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, 139u);
         frame[2] = 139;
-        sys_exit(frame);
+        sys_exit_group(frame);
         __builtin_unreachable();
     }
     return r;
