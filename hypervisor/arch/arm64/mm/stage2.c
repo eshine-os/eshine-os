@@ -99,7 +99,7 @@ static inline void s2_count_tlbi(void)
                           (0x3UL << 6) | (0x1UL << 10) | 0x1UL | \
                           ((attr) == S2_ATTR_NORMAL ? DSC_SH_INNER : 0UL))
 #define DSC_PAGE(a, attr) (DSC_MAP((a), (attr)) | 0x2UL)
-#define DSC_XN            (0x3UL << 53)
+#define DSC_XN            S2_DESC_XN_ALL
 
 #define L1_1G         0x40000000ULL
 #define BLK_2M        0x200000ULL

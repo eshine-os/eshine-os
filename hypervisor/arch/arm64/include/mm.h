@@ -26,6 +26,17 @@
 /* Leave emulated devices unmapped so accesses trap to EL2. */
 #define S2_ATTR_EMULATED 0xDEUL
 
+/*
+ * Stage-2 XN[1:0] (bits [54:53], Arm DDI 0487 D8.4.2 direct permissions):
+ *   0b00: executable at EL1 and EL0
+ *   0b10: execute-never at EL1 and EL0 (FEAT_XNX), and bit 53 RES0 with
+ *         bit 54 XN=1 when FEAT_XNX is not implemented.
+ */
+#define S2_DESC_XN_SHIFT 53U
+#define S2_DESC_XN_MASK  (0x3UL << S2_DESC_XN_SHIFT)
+#define S2_DESC_XN_NONE  (0x0UL << S2_DESC_XN_SHIFT)
+#define S2_DESC_XN_ALL   (0x2UL << S2_DESC_XN_SHIFT)
+
 struct mem_region { u64 ipa, pa, size, attr; };
 /* Use page mappings for devices that share a block with unmapped holes. */
 struct vm_device  { u64 ipa, pa, size, attr, dev; };

@@ -157,19 +157,37 @@ static void stage2(void)
     CHECK((sp.vtcr & 0x3FUL) == (64U - 33U));
     CHECK(((sp.vtcr >> 16) & 7UL) == 2UL);
     /* L2 block in slot 1 */
-    CHECK((stage2_walk(&sp, 0x40000000ULL) & 0x3UL) == 0x1UL);
-    CHECK((stage2_walk(&sp, 0x40000000ULL) & 0x0000FFFFFFFFF000ULL) == 0x50000000ULL);
+    u64 ram_l2_desc = stage2_walk(&sp, 0x40000000ULL);
+    CHECK((ram_l2_desc & 0x3UL) == 0x1UL);
+    CHECK((ram_l2_desc & 0x0000FFFFFFFFF000ULL) == 0x50000000ULL);
+    CHECK((ram_l2_desc & S2_DESC_XN_MASK) == S2_DESC_XN_NONE);
     /* 1 GiB L1 block at 0x80000000 -> high PA 0x100000000 */
+    u64 ram_l1_desc = stage2_walk(&sp, 0x80000000ULL);
     CHECK((sp.pgd[2] & 0x3UL) == 0x1UL);
-    CHECK((stage2_walk(&sp, 0x80000000ULL) & 0x0000FFFFFFFFF000ULL) == 0x100000000ULL);
+    CHECK((ram_l1_desc & 0x0000FFFFFFFFF000ULL) == 0x100000000ULL);
+    CHECK((ram_l1_desc & S2_DESC_XN_MASK) == S2_DESC_XN_NONE);
     /* Extended IPA 0x100000000 -> PA 0x140000000 */
-    CHECK((stage2_walk(&sp, 0x100000000ULL) & 0x0000FFFFFFFFF000ULL) == 0x140000000ULL);
+    u64 ram_ext_desc = stage2_walk(&sp, 0x100000000ULL);
+    CHECK((ram_ext_desc & 0x0000FFFFFFFFF000ULL) == 0x140000000ULL);
+    CHECK((ram_ext_desc & S2_DESC_XN_MASK) == S2_DESC_XN_NONE);
     /* Emulated device hole stays unmapped */
     CHECK(stage2_walk(&sp, 0x09000000ULL) == 0ULL);
     /* Passthrough multi-page devices across separate L2/L3 tables */
-    CHECK((stage2_walk(&sp, 0x0c000000ULL) & 0x3UL) == 0x3UL);
-    CHECK((stage2_walk(&sp, 0x0c001000ULL) & 0x0000FFFFFFFFF000ULL) == 0x0c001000ULL);
-    CHECK((stage2_walk(&sp, 0x0e000000ULL) & 0x0000FFFFFFFFF000ULL) == 0x180000000ULL);
+    u64 dev0_desc = stage2_walk(&sp, 0x0c000000ULL);
+    u64 dev1_desc = stage2_walk(&sp, 0x0c001000ULL);
+    u64 dev2_desc = stage2_walk(&sp, 0x0e000000ULL);
+    CHECK((dev0_desc & 0x3UL) == 0x3UL);
+    CHECK((dev0_desc & S2_DESC_XN_MASK) == S2_DESC_XN_ALL);
+    CHECK(((dev0_desc >> 2) & 0xFUL) == S2_ATTR_DEVICE);
+    CHECK(((dev0_desc >> 8) & 0x3UL) == 0UL);
+    CHECK((dev1_desc & 0x0000FFFFFFFFF000ULL) == 0x0c001000ULL);
+    CHECK((dev1_desc & S2_DESC_XN_MASK) == S2_DESC_XN_ALL);
+    CHECK(((dev1_desc >> 2) & 0xFUL) == S2_ATTR_DEVICE);
+    CHECK(((dev1_desc >> 8) & 0x3UL) == 0UL);
+    CHECK((dev2_desc & 0x0000FFFFFFFFF000ULL) == 0x180000000ULL);
+    CHECK((dev2_desc & S2_DESC_XN_MASK) == S2_DESC_XN_ALL);
+    CHECK(((dev2_desc >> 2) & 0xFUL) == S2_ATTR_DEVICE);
+    CHECK(((dev2_desc >> 8) & 0x3UL) == 0UL);
 
     /* stage2_window_toggle in empty L1 slot allocates L2 on demand. */
     struct mem_region win = { .ipa = 0x140000000ULL, .pa = 0x102000000ULL, .size = M2, .attr = S2_ATTR_NORMAL };
@@ -179,7 +197,9 @@ static void stage2(void)
     CHECK(sp.nr_tables == tables_before + 1U);
     CHECK(s2_test_tlbi_count == 1U && s2_test_last_tlbi_ipa == win.ipa);
     CHECK(s2_test_last_tlbi_vtcr == sp.vtcr);
-    CHECK((stage2_walk(&sp, win.ipa) & 0x0000FFFFFFFFF000ULL) == win.pa);
+    u64 win_desc = stage2_walk(&sp, win.ipa);
+    CHECK((win_desc & 0x0000FFFFFFFFF000ULL) == win.pa);
+    CHECK((win_desc & S2_DESC_XN_MASK) == S2_DESC_XN_NONE);
     CHECK(stage2_window_toggle(&sp, &win, 1) == -1); /* double on */
     CHECK(stage2_window_toggle(&sp, &win, 0) == 0);
     CHECK(stage2_window_toggle(&sp, &win, 0) == -1); /* double off */
@@ -261,6 +281,9 @@ static void stage2(void)
     CHECK(pool.used == 0U && pool.peak <= pool.total);
     for (u32 i = 0; i < 40U; i++) {
         CHECK(stage2_build_ipa(&tmp, i % 3U, 32, mem_multi, 3, dev_multi, 3) == 0);
+        CHECK((stage2_walk(&tmp, 0x40000000ULL) & S2_DESC_XN_MASK) == S2_DESC_XN_NONE);
+        CHECK(stage2_walk(&tmp, 0x09000000ULL) == 0ULL);
+        CHECK((stage2_walk(&tmp, 0x0c000000ULL) & S2_DESC_XN_MASK) == S2_DESC_XN_ALL);
         stage2_destroy(&tmp);
     }
     stage2_pool_stats(&pool);
