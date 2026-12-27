@@ -399,6 +399,42 @@ static void cmd_dread(void)
     puts_uart("\n");
 }
 
+extern void guest_a32_sync_gadget(void);
+extern void guest_a32_irq_gadget(void);
+
+static void enter_a32_probe(const char *label, void (*gadget)(void), u64 arg0)
+{
+    u64 pfr0;
+    register u64 r_arg0 __asm__("x0") = arg0;
+
+    __asm__ volatile("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
+    if ((pfr0 & 0xFUL) != 2UL) {
+        puts_uart("a32 unsupported by cpu\n");
+        return;
+    }
+    puts_uart(label);
+    __asm__ volatile(
+        "msr elr_el1, %0\n\t"
+        "msr spsr_el1, %1\n\t"
+        "isb\n\t"
+        "eret"
+        :: "r"((u64)gadget), "r"(0x10UL), "r"(r_arg0)
+        : "memory");
+    puts_uart("unreachable\n");
+}
+
+static void cmd_a32sync(void)
+{
+    enter_a32_probe("entering a32 sync probe...\n",
+                    guest_a32_sync_gadget, 0x30000000UL);
+}
+
+static void cmd_a32irq(void)
+{
+    enter_a32_probe("entering a32 irq probe...\n",
+                    guest_a32_irq_gadget, 0UL);
+}
+
 static void cmd_fault(void)
 {
     puts_uart("triggering unmapped read...\n");
@@ -431,6 +467,8 @@ static const struct {
     { "dwrite",   cmd_dwrite },
     { "dread",    cmd_dread },
     { "fault",    cmd_fault },
+    { "a32sync",  cmd_a32sync },
+    { "a32irq",   cmd_a32irq },
 };
 
 void guest_main(void)

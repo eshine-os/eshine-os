@@ -4,6 +4,7 @@
 #include "io/io.h"
 #endif
 #include "kernel/include/err_handler.h"
+#include "kernel/include/exc_policy.h"
 #include "drivers/include/gicv3.h"
 #include "drivers/include/timer.h"
 #include "drivers/include/vuart.h"
@@ -171,23 +172,45 @@ void el2_irq_host(void)
     (void)dispatch_irq(false);
 }
 
+void el2_unexpected(u32 slot) __attribute__((noreturn));
+
 u64 el2_irq_guest(void)
 {
-    u64 preempt = dispatch_irq(true);
+    u64 spsr, elr, preempt;
+
+    if (!cur_vcpu)
+        el2_unexpected(EXC_SLOT_LOWER_A64_IRQ);
+    __asm__ volatile("mrs %0, spsr_el2" : "=r"(spsr));
+    __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
+    preempt = dispatch_irq(true);
 
     if (vm_of_vcpu(cur_vcpu)->state != VM_RUNNING) {
         cur_vcpu->exit_reason = VCPU_PREEMPT;
         preempt = 1;
     }
+    if (exc_spsr_is_aarch32(spsr)) {
+        err_guest_fatal(cur_vcpu, ERR_UNSUPPORTED_EXEC);
+        console_puts("[EXC-A32] vm");
+        util_putdec((u32)vm_of_vcpu(cur_vcpu)->vmid);
+        console_puts(".v");
+        util_putdec((u32)cur_vcpu->idx);
+        console_puts(" unsupported aarch32 via lower-aarch64-irq SPSR=0x");
+        console_puthex(spsr);
+        console_puts(" ELR=0x");
+        console_puthex(elr);
+        console_puts("\n");
+        return 1;
+    }
     return preempt;
 }
 
-void el2_unexpected(void);
-
-void el1_serror(void)
+void el1_serror(struct vcpu *v) __attribute__((noreturn));
+void el1_serror(struct vcpu *v)
 {
     u64 esr, elr;
 
+    if (!v)
+        el2_unexpected(EXC_SLOT_LOWER_A64_SERROR);
     __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
     __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
     console_puts("[SERROR-from-EL1] ESR=");
@@ -195,21 +218,76 @@ void el1_serror(void)
     console_puts(" ELR=");
     console_puthex(elr);
     console_puts("\n");
-    if (cur_vcpu) {
-        guest_fault(cur_vcpu, esr);
-    }
-    el2_unexpected();
+    guest_fault(v, esr);
 }
 
-void el2_unexpected(void)
+void el1_a32_fault(struct vcpu *v, u32 slot) __attribute__((noreturn));
+void el1_a32_fault(struct vcpu *v, u32 slot)
 {
-    u64 esr, elr;
+    struct exc_slot_policy pol = exc_slot_policy_get(slot, v != NULL);
+    bool a32_via_a64_sync =
+        v && slot == EXC_SLOT_LOWER_A64_SYNC && exc_spsr_is_aarch32(v->pstate);
+    u64 esr = 0, far = 0, hpfar = 0;
 
-    __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
+    if (!v || pol.owner != EXC_OWNER_GUEST ||
+        (pol.disp != EXC_DISP_GUEST_FAULT_UNSUP && !a32_via_a64_sync))
+        el2_unexpected(slot);
+
+    err_guest_fatal(v, ERR_UNSUPPORTED_EXEC);
+    if (pol.has_esr)
+        __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
+    if (pol.has_far) {
+        __asm__ volatile("mrs %0, far_el2" : "=r"(far));
+        __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
+    }
+
+    console_puts("[EXC-A32] vm");
+    util_putdec((u32)vm_of_vcpu(v)->vmid);
+    console_puts(".v");
+    util_putdec((u32)v->idx);
+    console_puts(" unsupported aarch32 via ");
+    console_puts(pol.name);
+    console_puts(" SPSR=0x");
+    console_puthex(v->pstate);
+    console_puts(" ELR=0x");
+    console_puthex(v->pc);
+    if (pol.has_esr) {
+        console_puts(" ESR=0x");
+        console_puthex(esr);
+    }
+    if (pol.has_far) {
+        console_puts(" FAR=0x");
+        console_puthex(far);
+        console_puts(" HPFAR=0x");
+        console_puthex(hpfar);
+    }
+    console_puts("\n");
+    vcpu_exit();
+}
+
+void el2_unexpected(u32 slot)
+{
+    struct exc_slot_policy pol = exc_slot_policy_get(slot, false);
+    u64 esr = 0, elr, spsr;
+
     __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
-    console_puts("\n[EXC] unexpected exception (fiq/serror/lower-EL slot)\n");
-    console_puts("  ESR_EL2 = 0x");
-    console_puthex(esr);
+    __asm__ volatile("mrs %0, spsr_el2" : "=r"(spsr));
+    if (pol.has_esr)
+        __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
+    console_puts("\n[EXC] unexpected exception slot=");
+    util_putdec(slot);
+    console_puts(" (");
+    console_puts(pol.name);
+    console_puts(")\n");
+    if (pol.has_esr) {
+        console_puts("  ESR_EL2 = 0x");
+        console_puthex(esr);
+        console_puts("\n");
+    }
+    console_puts("  ELR_EL2 = 0x");
+    console_puthex(elr);
+    console_puts("  SPSR_EL2 = 0x");
+    console_puthex(spsr);
     console_puts("\n");
     el2_backtrace_dump((u64)__builtin_frame_address(0), elr);
     console_puts("halting (WFI)\n");
@@ -345,6 +423,9 @@ void el1_sync(struct vcpu *v) __attribute__((noreturn));
 void el1_sync(struct vcpu *v)
 {
     u64 esr, ec, imm;
+
+    if (exc_spsr_is_aarch32(v->pstate))
+        el1_a32_fault(v, EXC_SLOT_LOWER_A64_SYNC);
 
     __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
     ec = esr >> 26;

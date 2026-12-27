@@ -68,11 +68,24 @@ static enum err_action guest_action(struct vcpu *v, u64 esr)
     return ACTION_HALT_DEAD;
 }
 
+void err_guest_fatal(struct vcpu *v, enum err_class fault)
+{
+    u32 id = vm_of_vcpu(v)->vmid;
+    u64 flags;
+
+    flags = vm_slot_lock(id);
+    if (!policy[id].fatal)
+        policy[id].fault = fault;
+    policy[id].fatal = true;
+    vm_slot_unlock(id, flags);
+    v->exit_reason = VCPU_FAULT;
+}
+
 void err_guest_fault(struct vcpu *v, u64 esr)
 {
     u32 id = vm_of_vcpu(v)->vmid;
     enum err_class fault = classify(esr);
-    u64 flags, vector;
+    u64 vector;
 
     switch (guest_action(v, esr)) {
     case ACTION_INJECT_ABORT:
@@ -90,12 +103,7 @@ void err_guest_fault(struct vcpu *v, u64 esr)
     default:
         break;
     }
-    flags = vm_slot_lock(id);
-    if (!policy[id].fatal)
-        policy[id].fault = fault;
-    policy[id].fatal = true;
-    vm_slot_unlock(id, flags);
-    v->exit_reason = VCPU_FAULT;
+    err_guest_fatal(v, fault);
 }
 
 bool err_timeout_locked(u32 id)

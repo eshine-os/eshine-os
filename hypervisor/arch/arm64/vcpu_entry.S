@@ -2,20 +2,19 @@
 /* Copyright (c) 2026 Julian Chu */
 /* Keep frame offsets in sync with the assertions in vcpu.h. */
 #include "arch/arm64/include/percpu.h"
+#include "kernel/include/exc_policy.h"
 .section .text
 
 /* Capture the interrupted guest before either C handler can clobber it. */
-.macro save_guest_frame serror=0
+.macro save_guest_frame no_guest
     str     x0, [sp, #-16]!
     str     x1, [sp, #-16]!
     mrs     x1, tpidr_el2
     adrp    x0, cur_vcpus
     add     x0, x0, :lo12:cur_vcpus
     ldr     x0, [x0, x1, lsl #EL2_VCPU_PTR_SHIFT]
-    .if \serror
     /* With no current guest, retain the fatal EL2 diagnostic path. */
-    cbz     x0, .Lserror_no_guest
-    .endif
+    cbz     x0, \no_guest
     ldr     x1, [sp], #16
     stp     x1, x2,  [x0, #8]
     stp     x3, x4,  [x0, #24]
@@ -55,16 +54,56 @@
 
 .global el1_serror_entry
 el1_serror_entry:
-    save_guest_frame serror=1
-    b       el1_serror
-.Lserror_no_guest:
-    add     sp, sp, #32
+    save_guest_frame .Lno_guest_a64_serror
     b       el1_serror
 
 .global el1_trap
 el1_trap:
-    save_guest_frame
+    save_guest_frame .Lno_guest_a64_sync
     b       el1_sync
+
+.global el1_a32_sync_entry
+el1_a32_sync_entry:
+    save_guest_frame .Lno_guest_a32_sync
+    mov     x1, #EXC_SLOT_LOWER_A32_SYNC
+    b       el1_a32_fault
+
+.global el1_a32_irq_entry
+el1_a32_irq_entry:
+    save_guest_frame .Lno_guest_a32_irq
+    mov     x1, #EXC_SLOT_LOWER_A32_IRQ
+    b       el1_a32_fault
+
+.global el1_a32_serror_entry
+el1_a32_serror_entry:
+    save_guest_frame .Lno_guest_a32_serror
+    mov     x1, #EXC_SLOT_LOWER_A32_SERROR
+    b       el1_a32_fault
+
+.Lno_guest_a64_sync:
+    add     sp, sp, #32
+    mov     x0, #EXC_SLOT_LOWER_A64_SYNC
+    b       el2_unexpected
+
+.Lno_guest_a64_serror:
+    add     sp, sp, #32
+    mov     x0, #EXC_SLOT_LOWER_A64_SERROR
+    b       el2_unexpected
+
+.Lno_guest_a32_sync:
+    add     sp, sp, #32
+    mov     x0, #EXC_SLOT_LOWER_A32_SYNC
+    b       el2_unexpected
+
+.Lno_guest_a32_irq:
+    add     sp, sp, #32
+    mov     x0, #EXC_SLOT_LOWER_A32_IRQ
+    b       el2_unexpected
+
+.Lno_guest_a32_serror:
+    add     sp, sp, #32
+    mov     x0, #EXC_SLOT_LOWER_A32_SERROR
+    b       el2_unexpected
 
 .global trap_resume
 trap_resume:

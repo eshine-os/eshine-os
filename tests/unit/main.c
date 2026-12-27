@@ -23,6 +23,7 @@ u64 s2_test_last_tlbi_vtcr;
 
 #include "common/eshine_log.h"
 #include "hypervisor/arch/arm64/mm/stage2_range.h"
+#include "hypervisor/kernel/include/exc_policy.h"
 #include "hypervisor/kernel/include/frt_acct.h"
 #include "rtos/include/rt_cpio.h"
 #include "rtos/include/rt_hrtimer_heap.h"
@@ -290,6 +291,91 @@ static void stage2(void)
     CHECK(pool.used == 0U && pool.total == S2_POOL_PAGES);
 }
 
+static void exc_policy(void)
+{
+    /* Preserve existing err_class ABI values (Gate 61 CRC32 pins timeout=3). */
+    CHECK(ERR_VWDG_TIMEOUT == 3);
+    CHECK(ERR_UNSUPPORTED_EXEC == 9);
+
+    /* Lower-EL execution state support matrix: AArch64 EL0/EL1 only. */
+    CHECK(exc_lower_el_supported(0U, true));
+    CHECK(exc_lower_el_supported(1U, true));
+    CHECK(!exc_lower_el_supported(0U, false));
+    CHECK(!exc_lower_el_supported(1U, false));
+    CHECK(!exc_lower_el_supported(2U, true));
+    CHECK(!exc_lower_el_supported(2U, false));
+    CHECK(!exc_lower_el_supported(3U, true));
+    CHECK(!exc_lower_el_supported(3U, false));
+
+    /* SPSR_EL2.M[4] identifies AArch32 execution state on 0x400/0x480/0x580. */
+    CHECK(!exc_spsr_is_aarch32(0x0UL));
+    CHECK(!exc_spsr_is_aarch32(0x4UL));
+    CHECK(!exc_spsr_is_aarch32(0x5UL));
+    CHECK(!exc_spsr_is_aarch32(0x3c5UL));
+    CHECK(exc_spsr_is_aarch32(0x10UL));
+    CHECK(exc_spsr_is_aarch32(0x13UL));
+    CHECK(exc_spsr_is_aarch32(0x30UL));
+    CHECK(exc_spsr_is_aarch32(0x1fUL));
+
+    /* All 16 vector slots must be named, classified, and guarded on !cur_vcpu. */
+    for (u32 slot = 0U; slot < EXC_SLOT_COUNT; slot++) {
+        struct exc_slot_policy with_v = exc_slot_policy_get(slot, true);
+        struct exc_slot_policy no_v = exc_slot_policy_get(slot, false);
+
+        CHECK(with_v.name != NULL && with_v.name[0] != '\0');
+        CHECK(!strcmp(exc_slot_name(slot), with_v.name));
+        CHECK(!strcmp(no_v.name, with_v.name));
+        CHECK(no_v.has_esr == with_v.has_esr);
+        CHECK(no_v.has_far == with_v.has_far);
+        if (with_v.owner == EXC_OWNER_GUEST) {
+            CHECK(no_v.owner == EXC_OWNER_EL2);
+            CHECK(no_v.disp == EXC_DISP_EL2_FATAL);
+            CHECK(no_v.fault_class == ERR_INTERNAL);
+        } else {
+            CHECK(no_v.owner == EXC_OWNER_EL2);
+            CHECK(no_v.disp == with_v.disp);
+        }
+    }
+
+    /* Check FIQ slots remain EL2 fatal (HCR_EL2.FMO == 0). */
+    const u32 fiq_slots[] = {
+        EXC_SLOT_CUR_SP0_FIQ, EXC_SLOT_CUR_SPX_FIQ,
+        EXC_SLOT_LOWER_A64_FIQ, EXC_SLOT_LOWER_A32_FIQ,
+    };
+    for (u32 i = 0U; i < 4U; i++) {
+        struct exc_slot_policy p = exc_slot_policy_get(fiq_slots[i], true);
+        CHECK(p.owner == EXC_OWNER_EL2 && p.disp == EXC_DISP_EL2_FATAL);
+        CHECK(!p.has_esr && !p.has_far);
+    }
+
+    /* Check AArch32 guest fault attribution and ESR/FAR validity flags. */
+    struct exc_slot_policy a32_sync = exc_slot_policy_get(EXC_SLOT_LOWER_A32_SYNC, true);
+    CHECK(a32_sync.owner == EXC_OWNER_GUEST &&
+          a32_sync.disp == EXC_DISP_GUEST_FAULT_UNSUP &&
+          a32_sync.fault_class == ERR_UNSUPPORTED_EXEC &&
+          a32_sync.has_esr && a32_sync.has_far);
+
+    struct exc_slot_policy a32_irq = exc_slot_policy_get(EXC_SLOT_LOWER_A32_IRQ, true);
+    CHECK(a32_irq.owner == EXC_OWNER_GUEST &&
+          a32_irq.disp == EXC_DISP_GUEST_FAULT_UNSUP &&
+          a32_irq.fault_class == ERR_UNSUPPORTED_EXEC &&
+          !a32_irq.has_esr && !a32_irq.has_far);
+
+    struct exc_slot_policy a32_serr = exc_slot_policy_get(EXC_SLOT_LOWER_A32_SERROR, true);
+    CHECK(a32_serr.owner == EXC_OWNER_GUEST &&
+          a32_serr.disp == EXC_DISP_GUEST_FAULT_UNSUP &&
+          a32_serr.fault_class == ERR_UNSUPPORTED_EXEC &&
+          a32_serr.has_esr && !a32_serr.has_far);
+
+    /* Out-of-range slots fall back to EL2 fatal without ESR/FAR reads. */
+    struct exc_slot_policy oob1 = exc_slot_policy_get(EXC_SLOT_COUNT, true);
+    struct exc_slot_policy oob2 = exc_slot_policy_get(~0U, true);
+    CHECK(oob1.owner == EXC_OWNER_EL2 && oob1.disp == EXC_DISP_EL2_FATAL &&
+          !oob1.has_esr && !oob1.has_far);
+    CHECK(oob2.owner == EXC_OWNER_EL2 && oob2.disp == EXC_DISP_EL2_FATAL &&
+          !oob2.has_esr && !oob2.has_far);
+}
+
 static void frt(void)
 {
     struct vm_frt f = {0};
@@ -352,6 +438,7 @@ int main(void)
     RUN(log_format);
     RUN(log_ratelimit);
     RUN(stage2);
+    RUN(exc_policy);
     RUN(frt);
     RUN(hrtimer);
     RUN(chacha);

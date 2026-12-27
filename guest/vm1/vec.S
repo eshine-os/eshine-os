@@ -68,3 +68,14 @@ guest_irq:
     ldp     x27, x28, [sp], #16
     ldp     x29, x30, [sp], #16
     eret
+
+.section .text
+.balign 4
+.global guest_a32_sync_gadget
+guest_a32_sync_gadget:
+    .word   0xe5900000  /* ldr r0, [r0] (unmapped Stage-2 IPA -> A32 sync) */
+    .word   0xeafffffe  /* b . */
+
+.global guest_a32_irq_gadget
+guest_a32_irq_gadget:
+    .word   0xeafffffe  /* b . (awaits next host IRQ -> A32 irq) */
