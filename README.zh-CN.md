@@ -142,6 +142,8 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 | `make verify` / `verify-heavy` / `verify-all` | 72 常规 / 2 发布专项 / 全部 74 项 | 与 GitHub Actions 三分片口径一致 |
 | `scripts/checks/qemu-io/{el2,linux,run}.sh` | 可选 NVMe 直通专项 | 位于 74 项门禁之外，依赖 QEMU 11.2.0（SMMUv3/ITS/NVMe/trace） |
 
+[可选三域实验](tests/README.md#three-domain-experiments)覆盖 8c4g 逐域重建和唤醒迟到采样，并提供 4c 长稳夹具，均独立于 CI。
+
 更多配置项（`8c` / `8c1g` / `12c8g`、`dual_soak.py`、`ioswap` 细节、排障说明）请以英文版 [README.md](README.md) 为准。
 
 - **实板状态**：目前仅完成 QEMU `virt` 验证；RK3588 与 Raspberry Pi 5 的实板启动与时延测量仍待进行。

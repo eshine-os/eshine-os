@@ -13,7 +13,9 @@ WORK = ("fork-exec", "acl-grant-revoke-regrant", "udp-vm0-vm2")
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("adapter")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("adapter", nargs="?")
+    source.add_argument("--qemu", action="store_true", help="use the built-in 4c fixture")
     parser.add_argument("--seconds", type=int, default=28800)
     parser.add_argument("--interval", type=int, default=60)
     args = parser.parse_args()
@@ -23,12 +25,23 @@ def main():
     def invoke(action):
         return subprocess.check_output([args.adapter, action], timeout=120, text=True)
 
+    if args.qemu:
+        from three_domain import Soak, world
+        with world("4c") as (s, env):
+            fixture = Soak(s, env)
+            run(args, fixture.pools, fixture.round)
+    else:
+        with ThreadPoolExecutor(max_workers=len(WORK)) as workers:
+            run(args, lambda: json.loads(invoke("pools")), lambda: list(workers.map(invoke, WORK)))
+
+
+def run(args, snapshot, workload):
     history = deque(maxlen=5)
     start = time.monotonic()
     rounds = 0
 
     def sample():
-        data = json.loads(invoke("pools"))
+        data = snapshot()
         pools = data["used"]
         print(json.dumps(dict(rounds=rounds, elapsed=time.monotonic() - start,
                               sample=data)), flush=True)
@@ -47,13 +60,12 @@ def main():
 
     sample()
     last = start
-    with ThreadPoolExecutor(max_workers=len(WORK)) as workers:
-        while time.monotonic() - start < args.seconds:
-            list(workers.map(invoke, WORK))
-            rounds += 1
-            if time.monotonic() - last >= args.interval or time.monotonic() - start >= args.seconds:
-                sample()
-                last = time.monotonic()
+    while time.monotonic() - start < args.seconds:
+        workload()
+        rounds += 1
+        if time.monotonic() - last >= args.interval or time.monotonic() - start >= args.seconds:
+            sample()
+            last = time.monotonic()
     if not rounds:
         raise RuntimeError("no workload completed")
     if len(history) < history.maxlen:

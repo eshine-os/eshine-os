@@ -57,3 +57,38 @@ must keep one boot alive and support three simultaneous actions per round.
 For a separate opt-in smoke run, build the required artifacts and run
 `tests/qemu-10.2.1.sh qemu-system-aarch64` with the desired executable.
 The script checks the version before acquiring the shared QEMU lock.
+
+## Three-domain experiments
+
+Run from the repository root in the Linux build environment. These optional
+experiments emit JSON lines to stdout and retain the UART stream under
+`ESHINE_WORK`. Keep stdout alongside the serial log. Missing prerequisites
+stop the run. Gates 59 and 72–74 are unchanged.
+
+After the normal Linux bootstrap, run `make prepare-smoke && make prepare-8c4g`.
+
+- `python3 tests/three_domain.py recovery` stops and rebuilds each VM in turn.
+  It checks peer command execution before, during and after each outage,
+  generation continuity, CPU bindings, RAM descriptors and Stage-2 pool
+  reclamation. VM0.0 has 5 ticks per 100 ms frame. The five dedicated
+  vCPUs report usage separately and must never throttle. Device checks
+  cover the generated VM0/VM2 vnet assignment and empty runtime vPCI
+  inventories. They do not cover physical passthrough.
+- `python3 tests/three_domain.py rt` records the first 100 consecutive VM1
+  FIFO50 wakeups without added load and again with two VM2 CPU workers.
+  Each value is the actual monotonic wake time minus the absolute 10 ms
+  schedule maintained by rt-period. After a full-period miss the probe
+  reschedules from the actual wake time. Reports include nearest-rank P99,
+  maximum, samples at least one period late and total periods missed.
+  QEMU timings are descriptive and have no pass threshold.
+
+For the built-in nightly adapter use `make prepare-smoke && make ESHINE_PROFILE=4c all`
+and the Linux Image and UDP initramfs required by Gate 54. Run
+`python3 tests/soak.py --qemu --seconds 28800 --interval 60`. The duration is
+a requested runtime, not a measured stability result. The 4c VM1 demo
+provides the shared-window fault probe absent from the full Linux guest.
+One QEMU session warms up once, then runs VM0 background jobs and a VM2
+server while the host drives VM1 revocation and recovery. Each round has
+a 120-second deadline. Only VM1 may change generation, once per round.
+Samples after job completion track current Stage-2 allocations globally
+and by VM. Guest heap and socket usage are outside this adapter's scope.

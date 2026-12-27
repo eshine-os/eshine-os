@@ -176,6 +176,8 @@ VM0 checks pending signals on return to user mode, including after an interrupt.
 | `make verify-heavy` | Gates 55, 56 | Heavy release checks |
 | `make verify-all` | All 74 checks | Full regular + heavy suite |
 
+Optional [three-domain experiments](tests/README.md#three-domain-experiments) cover 8c4g recovery and wake latency, plus a persistent 4c soak fixture. They run separately from CI.
+
 Key individual gates:
 
 - [Gate 19](tools/verify/gatesuite/gates/rtos.py) — RTOS EL0 `W^X` enforcement (also enforced at EL2).
