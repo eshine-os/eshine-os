@@ -210,9 +210,13 @@ Optional SMMUv3 + GICv3 ITS passthrough checks run **outside the 74 CI gates**. 
 
 | Script | What it exercises |
 | --- | --- |
+| `scripts/container.sh make -f scripts/checks/qemu-io/minimal.mk` | Run the host queue model and build the wrap and dual-Linux EL2 images. |
+| `bash scripts/checks/qemu-io/wrap.sh` | Independent QEMU 11.2.0 run with 64 extra FLR cycles. Checks 402 SMMU commands, 67 attributed events and 397 ITS commands. Raw trace and serial log stay in `build/qemu_virt/io-wrap/`. |
 | `bash scripts/checks/qemu-io/el2.sh` | Separate `build/qemu_virt/io-test` image with two minimal EL1 guests, private BARs, denied DMA checks, mapping revocation, controller reset, PCI FLR, and reattachment. |
 | `make prepare-8c4g && bash scripts/checks/qemu-io/kernels.sh && bash scripts/checks/qemu-io/linux.sh` | Concurrent dual-Linux (`ESHINE_IO_LINUX=1`) NVMe passthrough with two disposable 32 MiB disks, PSCI reboot recovery, in-flight 128 KiB direct read drain + FLR on `vmkill 1`, and offline `ioswap`. |
 | `bash scripts/checks/qemu-io/run.sh` | Standalone Linux 6.6 + QEMU model check (does not exercise EL2 passthrough). |
+
+In the dual-Linux fixture, teardown collects translation faults by physical SID. A fault freezes its owner at retirement, as does a failed drain or FLR. EL2 retains RAM, page tables, ITS routing and the device, blocks recreation and swap, and leaves the peer running. Unknown shared queue state triggers a shutdown request.
 
 <details>
 <summary>NVMe passthrough test details & ioswap semantics</summary>

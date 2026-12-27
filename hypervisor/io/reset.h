@@ -9,7 +9,7 @@ static u32 capability(u64 cfg, u32 id)
             return cap;
         cap = (header >> 8) & 255;
     }
-    io_fail("missing PCI capability", __LINE__);
+    return 0;
 }
 
 /* QEMU fixture only. The caller must quiesce I/O and stop bus mastering.
@@ -20,6 +20,8 @@ static bool reset_function(u64 cfg)
     u64 msix = cfg + capability(cfg, 0x11);
     volatile u16 *control = (volatile u16 *)(express + 8);
     u32 identity = REG32(cfg);
+    if (express == cfg || msix == cfg)
+        return false;
     if (!(REG32(express + 4) & (1u << 28)) || (REG32(cfg + 4) & 6) ||
         !(REG32(msix) & (1u << 31)))
         return false;

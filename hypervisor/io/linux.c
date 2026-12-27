@@ -17,6 +17,26 @@ static const u64 ram[] = {PLAT_VM1_RAM_PA, PLAT_VM2_RAM_PA};
 static u64 cmd_lock, route_lock[2];
 static bool live[2];
 static u32 swapped;
+static bool shared_failed, initialized;
+static enum io_stop_result first[2]; /* physical function, under cmd_lock */
+static u32 frozen[2]; /* slot, published to remote vmkill */
+
+bool io_linux_frozen(u32 slot)
+{
+    return __atomic_load_n(&frozen[slot], __ATOMIC_ACQUIRE) != 0;
+}
+
+void io_linux_fault(u32 function, u64 iova)
+{
+    if (!first[function]) {
+        first[function] = IO_DMA_FAULT;
+        console_puts("IO translation fault SID/IOVA ");
+        console_puthex(SID(function));
+        console_puts("/");
+        console_puthex(iova);
+        console_puts("\n");
+    }
+}
 
 /* Slot reservations pin this permutation through teardown. VM_DEAD is
  * published only after FLR, ITS/SMMU detach and CPU Stage-2 destruction. */
@@ -24,7 +44,8 @@ bool io_linux_swap(void)
 {
     u64 first = vm_slot_lock(1);
     u64 second = vm_slot_lock(2);
-    bool ready = vm_table[1].state == VM_DEAD && !vm_life[1].reserved &&
+    bool ready = !__atomic_load_n(&shared_failed, __ATOMIC_ACQUIRE) &&
+                 vm_table[1].state == VM_DEAD && !vm_life[1].reserved &&
                  vm_table[2].state == VM_DEAD && !vm_life[2].reserved;
 
     if (ready)
@@ -43,7 +64,17 @@ static u32 probe[2][6], msix[2];
 
 void io_fail(const char *why, u32 line)
 {
-    console_puts("IO FAIL ");
+    /* Freestanding EL2 cannot call the compiler's outline atomic helpers. */
+    static u64 failure_lock;
+    u64 flags = el2_spin_acquire(&failure_lock, true, false);
+    bool already_failed = __atomic_load_n(&shared_failed, __ATOMIC_RELAXED);
+    __atomic_store_n(&shared_failed, true, __ATOMIC_RELEASE);
+    el2_spin_release(&failure_lock, flags, false);
+    if (already_failed)
+        for (;;)
+            __asm__ volatile("wfi");
+    console_puts(initialized ? "IO FAIL shared isolation unknown, shutdown " :
+                               "IO FAIL startup self-test, shutdown ");
     console_puts(why);
     console_puthex(line);
     console_puts("\n");
@@ -127,6 +158,7 @@ static void setup(u32 i)
     u64 cfg = CFG(i);
     REQUIRE(!(REG16(cfg + 4) & 6));
     msix[i] = capability(cfg, 0x11);
+    REQUIRE(msix[i]);
     REQUIRE(REG32(cfg + msix[i] + 4) == 4);
     REG32(cfg + 16) = BAR(i);
     REG32(cfg + 20) = 0;
@@ -181,6 +213,7 @@ void io_linux_init(void)
         denied(i);
         smmu_detach(i);
     }
+    initialized = true;
 }
 
 void io_linux_add(struct eshine_vm *vm)
@@ -196,6 +229,7 @@ void io_linux_start(u32 slot)
 {
     u32 i = io_linux_device(slot);
     u64 flags = el2_spin_acquire(&cmd_lock, true, false);
+    REQUIRE(!__atomic_load_n(&shared_failed, __ATOMIC_ACQUIRE));
     smmu_bind(i, ram[slot], true);
     its_bind(slot, true);
     el2_spin_release(&cmd_lock, flags, false);
@@ -207,7 +241,7 @@ void io_linux_start(u32 slot)
 
 /* Last vCPU out. QEMU drains block requests on CC.EN clear. Keep DMA
  * translations and the old guest's memory pinned until RDY clears. */
-void io_linux_stop(u32 slot)
+enum io_stop_result io_linux_stop(u32 slot)
 {
     u32 i = io_linux_device(slot);
     u64 cfg = CFG(i), b = BAR(i);
@@ -215,22 +249,57 @@ void io_linux_stop(u32 slot)
     live[slot] = false;
     el2_spin_release(&route_lock[slot], flags, false);
 
+    enum io_stop_result cleanup = IO_STOPPED;
     REG16(cfg + msix[i] + 2) = 0xc000; /* MSI-X enabled, function masked */
     barrier_io();
-    if (REG16(cfg + 4) & 2) {
+    /* A guest may have disabled BAR decoding without stopping NVMe.
+     * Restore only decoding, preserving the bus-master bit until drain. */
+    if (!(REG16(cfg + 4) & 2)) {
+        REG16(cfg + 4) |= 2;
+        barrier_io();
+    }
+    if (!(REG16(cfg + 4) & 2) || !(REG16(cfg + msix[i] + 2) & 0x4000)) {
+        cleanup = IO_DRAIN_FAILED;
+    } else {
         REG32(b + 0x14) = 0;
         barrier_io();
         for (u32 n = 0; n < 1000000 && (REG32(b + 0x1c) & 1); n++) {
         }
-        REQUIRE(!(REG32(b + 0x1c) & 1));
+        if (REG32(b + 0x1c) & 1)
+            cleanup = IO_DRAIN_FAILED;
     }
     REG16(cfg + 4) = 0;
     barrier_io();
-    REQUIRE(reset_function(cfg));
+    if (!cleanup && !reset_function(cfg))
+        cleanup = IO_FLR_FAILED;
+
     flags = el2_spin_acquire(&cmd_lock, true, false);
-    its_bind(slot, false);
-    smmu_detach(i);
-    smmu_check(i, 0);
+    REQUIRE(!__atomic_load_n(&shared_failed, __ATOMIC_ACQUIRE));
+    smmu_collect();
+    if (!first[i])
+        first[i] = cleanup;
+    enum io_stop_result result = first[i];
+    if (!result) {
+        its_bind(slot, false);
+        smmu_detach(i);
+    }
     el2_spin_release(&cmd_lock, flags, false);
+    if (result) {
+        console_lock();
+        console_puts("IO frozen slot/SID ");
+        console_puthex(slot + 1);
+        console_puts("/");
+        console_puthex(SID(i));
+        console_puts(result == IO_DMA_FAULT ? " translation fault" :
+                     result == IO_DRAIN_FAILED ? " drain failed" : " FLR failed");
+        if (cleanup && result != cleanup)
+            console_puts(cleanup == IO_DRAIN_FAILED ? " cleanup: drain failed" :
+                                                      " cleanup: FLR failed");
+        console_puts("; pinned RAM, CPU/DMA tables, ITS and NVMe\n");
+        console_unlock();
+        __atomic_store_n(&frozen[slot], result, __ATOMIC_RELEASE);
+        return result;
+    }
     console_puts("IO FLR complete\n");
+    return IO_STOPPED;
 }

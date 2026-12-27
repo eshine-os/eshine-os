@@ -73,7 +73,12 @@ ifeq ($(ESHINE_IO_TEST),1)
 ifneq ($(BOARD)/$(ESHINE_PROFILE),qemu_virt/8c4g)
 $(error ESHINE_IO_TEST requires qemu_virt/8c4g)
 endif
+ifeq ($(ESHINE_IO_WRAP),1)
+BOARD_DIR := build/qemu_virt/io-wrap
+BOARD_CFLAGS += -DESHINE_IO_WRAP
+else
 BOARD_DIR := build/qemu_virt/io-test
+endif
 BOARD_CFLAGS += -DESHINE_IO_TEST
 endif
 ifeq ($(ESHINE_IO_LINUX),1)

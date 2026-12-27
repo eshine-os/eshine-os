@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "io.h"
+#include "ring.h"
 #include "arch/arm64/include/mm.h"
 
 #define SMMU 0x9050000UL
@@ -13,18 +14,37 @@ static volatile u64 events[64][4] ALIGNED;
 static struct vm_space dma[2];
 static u32 prod, cons;
 
+#ifdef ESHINE_IO_WRAP
+static u32 completed;
+#endif
+
 static void command(u64 op, u64 arg)
 {
-    REQUIRE(prod < 64);
-    commands[prod][0] = op;
-    commands[prod][1] = arg;
+    u32 next = smmu_next(prod);
+    u32 index = prod & 63U;
+    u64 reader = S32(0x9c);
+    REQUIRE(!smmu_full(prod, reader) && reader == prod);
+    commands[index][0] = op;
+    commands[index][1] = arg;
     barrier_io();
-    S32(0x98) = ++prod;
-    for (u32 n = 0; n < 1000000; n++)
-        if (S32(0x9c) == prod)
+    S32(0x98) = next;
+    for (u32 n = 0; n < 1000000; n++) {
+        reader = S32(0x9c);
+        enum io_progress state = io_progress(reader, prod, next);
+        if (state == IO_ERROR)
+            break;
+        if (state == IO_DONE) {
+            barrier_io();
+            REQUIRE(S32(0x60) == S32(0x64));
+            prod = next;
+#ifdef ESHINE_IO_WRAP
+            completed++;
+#endif
             return;
-    console_puthex(S32(0x9c));
-    io_fail("SMMU CMDQ", __LINE__);
+        }
+    }
+    console_puthex(reader);
+    io_fail("SMMU command error or timeout", __LINE__);
 }
 
 void smmu_init(void)
@@ -88,17 +108,50 @@ void smmu_check(u32 i, u64 fault)
 {
     /* No outstanding global error, no unexpected events or overflow. */
     REQUIRE(S32(0x60) == S32(0x64));
-    REQUIRE(S32(0x100a8) == cons + !!fault);
+    REQUIRE(S32(0x100a8) == (fault ? smmu_next(cons) : cons));
     if (!fault)
         return;
     barrier_io();
-    REQUIRE((events[cons][0] & 255) == 0x10);
-    REQUIRE((events[cons][0] >> 32) == SID(i));
-    REQUIRE(events[cons][2] == fault);
+    REQUIRE((events[cons & 63U][0] & 255) == 0x10);
+    REQUIRE((events[cons & 63U][0] >> 32) == SID(i));
+    REQUIRE(events[cons & 63U][2] == fault);
     console_puts("SMMU fault SID/IOVA ");
     console_puthex(SID(i));
     console_puts("/");
     console_puthex(fault);
     console_puts("\n");
-    S32(0x100ac) = ++cons;
+    barrier_io();
+    cons = smmu_next(cons);
+    S32(0x100ac) = cons;
 }
+
+#ifdef ESHINE_IO_LINUX
+/* Under cmd_lock. A peer's translation fault belongs to its physical
+ * function, even when the other slot is the first one to retire. */
+void smmu_collect(void)
+{
+    REQUIRE(S32(0x60) == S32(0x64));
+    u32 end = S32(0x100a8);
+    REQUIRE(end < 128 && ((end - cons) & 127U) <= 64);
+    barrier_io();
+    while (cons != end) {
+        volatile u64 *event = events[cons & 63U];
+        u64 sid = event[0] >> 32;
+        REQUIRE((event[0] & 255) == 0x10 && (sid == SID(0) || sid == SID(1)));
+        io_linux_fault(sid == SID(1), event[2]);
+        barrier_io();
+        cons = smmu_next(cons);
+        S32(0x100ac) = cons;
+    }
+}
+#endif
+
+#ifdef ESHINE_IO_WRAP
+void smmu_wrap_check(void)
+{
+    REQUIRE(completed == 18 + 64 * 6 && prod == (completed & 127U));
+    REQUIRE(S32(0x9c) == prod && S32(0x98) == prod);
+    REQUIRE(cons == 67 && S32(0x100a8) == cons && S32(0x100ac) == cons);
+    console_puts("CMDQ 402/402 EVTQ 67/67\n");
+}
+#endif

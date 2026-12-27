@@ -528,8 +528,8 @@ static u64 retire_slot(u32 id, u64 reason)
     }
     if (pre_stopped) {
 #ifdef ESHINE_IO_LINUX
-        if (vm_is_linux(id))
-            io_linux_stop(id - 1);
+        if (vm_is_linux(id) && io_linux_stop(id - 1) != IO_STOPPED)
+            return VCPU_FAULT; /* Leave reservation and all mappings pinned. */
 #endif
         virtio_net_reset(vm);
         virtio_rng_reset(vm);
@@ -541,6 +541,14 @@ static u64 retire_slot(u32 id, u64 reason)
     if (reason != HOST_PAUSE) {
         reason = err_drain_locked(id, reason);
         if (reason != VCPU_YIELD) {
+#ifdef ESHINE_IO_LINUX
+            if (!pre_stopped && vm_is_linux(id)) {
+                vm_slot_unlock(id, flags);
+                if (io_linux_stop(id - 1) != IO_STOPPED)
+                    return VCPU_FAULT;
+                flags = vm_slot_lock(id);
+            }
+#endif
             revoke_con_event_locked(id, vm_life[id].generation);
             stage2_destroy(&vm->space);
             retiring_dead = true;
@@ -548,10 +556,6 @@ static u64 retire_slot(u32 id, u64 reason)
     }
     vm_slot_unlock(id, flags);
     if (retiring_dead) {
-#ifdef ESHINE_IO_LINUX
-        if (!pre_stopped && vm_is_linux(id))
-            io_linux_stop(id - 1);
-#endif
         vm_scrub_private_state(vm, id);
         flags = vm_slot_lock(id);
         vm_transition(vm, VM_DEAD);
@@ -640,6 +644,10 @@ int vm_kill(u32 id)
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
         while (__atomic_load_n(&vm_life[id].reserved, __ATOMIC_ACQUIRE) &&
                vm->state == VM_TEARDOWN) {
+#ifdef ESHINE_IO_LINUX
+            if (vm_is_linux(id) && io_linux_frozen(id - 1))
+                return -1;
+#endif
             __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
             if (freq && (now - start) >= freq + freq / 2UL) {
                 console_lock();
@@ -651,5 +659,9 @@ int vm_kill(u32 id)
             __asm__ volatile("yield");
         }
     }
+#ifdef ESHINE_IO_LINUX
+    if (vm_is_linux(id) && (io_linux_frozen(id - 1) || vm->state == VM_TEARDOWN))
+        return -1;
+#endif
     return 0;
 }

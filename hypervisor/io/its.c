@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "io.h"
+#include "ring.h"
 #include "platform/platform.h"
 
 #define ITS 0x8080000UL
@@ -12,18 +13,37 @@ static u8 itt[2][4096] __attribute__((aligned(256)));
 static u64 cmds[128][4] __attribute__((aligned(4096)));
 static u32 tail;
 
+#ifdef ESHINE_IO_WRAP
+static u32 completed;
+#endif
+
 static void send(u64 op, u64 arg, u64 target)
 {
-    REQUIRE(tail < 128);
-    cmds[tail][0] = op;
-    cmds[tail][1] = arg;
-    cmds[tail][2] = target;
+    u32 next = its_next(tail);
+    u32 index = tail / 32U;
+    u64 reader = REG64(ITS + 0x90);
+    REQUIRE(!its_full(tail, reader) && reader == tail);
+    cmds[index][0] = op;
+    cmds[index][1] = arg;
+    cmds[index][2] = target;
     barrier_io();
-    REG64(ITS + 0x88) = ++tail * 32;
-    for (u32 n = 0; n < 1000000; n++)
-        if (REG64(ITS + 0x90) == tail * 32)
+    REG64(ITS + 0x88) = next;
+    for (u32 n = 0; n < 1000000; n++) {
+        reader = REG64(ITS + 0x90);
+        enum io_progress state = io_progress(reader, tail, next);
+        if (state == IO_ERROR)
+            break;
+        if (state == IO_DONE) {
+            barrier_io();
+            tail = next;
+#ifdef ESHINE_IO_WRAP
+            completed++;
+#endif
             return;
-    io_fail("ITS command", __LINE__);
+        }
+    }
+    console_puthex(reader);
+    io_fail("ITS command error or timeout", __LINE__);
 }
 void its_bind(u32 i, bool bind)
 {
@@ -73,3 +93,12 @@ void its_init(void)
     REG32(ITS) = 1;
     send(9, 0, VALID); /* MAPC collection 0, CPU 0 */
 }
+
+#ifdef ESHINE_IO_WRAP
+void its_wrap_check(void)
+{
+    REQUIRE(completed == 13 + 64 * 6 && tail == (completed * 32U & 4095U));
+    REQUIRE(REG64(ITS + 0x90) == tail && REG64(ITS + 0x88) == tail);
+    console_puts("ITS 397/397\n");
+}
+#endif

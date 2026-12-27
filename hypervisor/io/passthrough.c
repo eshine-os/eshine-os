@@ -95,6 +95,7 @@ static void attach(u32 i)
     u64 cfg = CFG(i), msix = BAR(i) + 0x10000;
     REQUIRE(REG32(cfg + 8) >> 8 == 0x010802);
     u32 cap = capability(cfg, 0x11);
+    REQUIRE(cap);
     REQUIRE(REG32(cfg + cap + 4) == 4); /* exclusive BAR4 */
     REG32(cfg + 16) = BAR(i);
     REG32(cfg + 20) = 0;
@@ -185,6 +186,39 @@ static void identify(u32 i, u64 denied)
     console_puts("\n");
 }
 
+static void reclaim_a(void)
+{
+    /* Reclaim A completely before running B. No stale LPI may arrive
+     * during that interval or be delivered to the new generation. */
+    REG32(BAR(0) + 20) = 0;
+    REQUIRE(!(REG32(BAR(0) + 28) & 1));
+    REG32(CFG(0) + 4) = 0;
+    REQUIRE(!(REG32(CFG(0) + 4) & 6));
+    assigned[0] = false;
+    its_bind(0, false);
+    smmu_detach(0);
+    struct eshine_vm *vm = &vm_table[1];
+    vm_transition(vm, VM_TEARDOWN);
+    vcpu_flush_tables(vm->space.vttbr);
+    stage2_destroy(&vm->space);
+    vm_transition(vm, VM_DEAD);
+    REQUIRE(!stage2_walk(&vm->space, BAR(0)));
+    REQUIRE(reset_function(CFG(0)));
+    console_puts("EL2 FLR complete A\n");
+}
+
+static void reattach_a(void)
+{
+    struct eshine_vm *vm = &vm_table[1];
+    vm_transition(vm, VM_INIT);
+    for (u32 j = 0; j < 0x3000; j += 4)
+        REG32(ram[0] + 0x10000 + j) = 0;
+    tail[0] = 0;
+    attach(0);
+    enter(0, 0, 0, 1023);
+    identify(0, 0);
+}
+
 void io_test(void)
 {
     /* Fixed fixture: one boot CPU, one vCPU per VM, no concurrent pump. */
@@ -208,32 +242,23 @@ void io_test(void)
     REG32(CFG(0) + 4) = 6;
     identify(0, DATA(0));
 
-    /* Reclaim A completely before running B. No stale LPI may arrive
-     * during that interval or be delivered to the new generation. */
-    REG32(BAR(0) + 20) = 0;
-    REQUIRE(!(REG32(BAR(0) + 28) & 1));
-    REG32(CFG(0) + 4) = 0;
-    REQUIRE(!(REG32(CFG(0) + 4) & 6));
-    assigned[0] = false;
-    its_bind(0, false);
-    smmu_detach(0);
-    struct eshine_vm *vm = &vm_table[1];
-    vm_transition(vm, VM_TEARDOWN);
-    vcpu_flush_tables(vm->space.vttbr);
-    stage2_destroy(&vm->space);
-    vm_transition(vm, VM_DEAD);
-    REQUIRE(!stage2_walk(&vm->space, BAR(0)));
-    REQUIRE(reset_function(CFG(0)));
-    console_puts("EL2 FLR complete A\n");
+    reclaim_a();
     identify(1, 0);
-    vm_transition(vm, VM_INIT);
-    for (u32 j = 0; j < 0x3000; j += 4)
-        REG32(ram[0] + 0x10000 + j) = 0;
-    tail[0] = 0;
-    attach(0);
-    enter(0, 0, 0, 1023);
-    identify(0, 0);
+    reattach_a();
     REQUIRE(irqs[0] == 4 && irqs[1] == 3);
+#ifdef ESHINE_IO_WRAP
+    /* Each round adds six CMDQ entries, six ITS commands and one
+     * attributed EVTQ record. Vary IOVA across the event wrap. */
+    for (u32 n = 0; n < 64; n++) {
+        identify(0, 0x300000UL + n * 4096UL);
+        reclaim_a();
+        reattach_a();
+    }
+    REQUIRE(irqs[0] == 132 && irqs[1] == 3);
+    smmu_wrap_check();
+    its_wrap_check();
+    console_puts("EL2 IO WRAP PASS\n");
+#endif
     console_puts("EL2 IO PASS\n");
     poweroff();
 }
