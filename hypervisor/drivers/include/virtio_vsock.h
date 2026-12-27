@@ -4,6 +4,7 @@
 #define ESHINE_VIRTIO_VSOCK_H
 
 #include <stdbool.h>
+#include "drivers/include/virtio_latency.h"
 #include "drivers/include/virtio_vq.h"
 #include "kernel/include/types.h"
 #include "platform/platform.h"
@@ -73,6 +74,7 @@ void virtio_vsock_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_vsock_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_vsock_irq_ready(const struct eshine_vm *vm);
 void virtio_vsock_dump(void);
+const struct virtio_lat_stats *virtio_vsock_lat_stats(void);
 void virtio_ext_selftest(void);
 
 #endif /* ESHINE_VIRTIO_VSOCK_H */

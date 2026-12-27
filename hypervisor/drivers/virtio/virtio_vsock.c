@@ -45,11 +45,32 @@ struct vsock_conn {
 };
 
 static unsigned long vsock_lock;
+static struct virtio_lat_stats vsock_lat;
 static struct vsock_conn vsock_conns[VIRTIO_VSOCK_MAX_CONNS];
 static u64 global_acl_allowed;
 static u64 global_acl_denied;
 static u8 vsock_scratch[sizeof(struct virtio_vsock_hdr) +
                         VIRTIO_VSOCK_MAX_PAYLOAD];
+
+#define VSOCK_DEFER_LOG_MAX 8u
+
+struct vsock_deny_ev {
+    u64 src_cid;
+    u64 dst_cid;
+    u32 dst_port;
+    const char *reason;
+};
+
+struct vsock_defer_log {
+    struct vsock_deny_ev ev[VSOCK_DEFER_LOG_MAX];
+    u32 count;
+    u32 dropped;
+};
+
+const struct virtio_lat_stats *virtio_vsock_lat_stats(void)
+{
+    return &vsock_lat;
+}
 
 bool virtio_vsock_acl_allowed(u64 src_cid, u64 dst_cid, u32 dst_port)
 {
@@ -208,24 +229,53 @@ static void vsock_send_rst(struct eshine_vm *vm,
 
 static void vsock_record_deny(struct virtio_vsock *vs,
                               u64 src_cid, u64 dst_cid, u32 dst_port,
-                              const char *reason)
+                              const char *reason,
+                              struct vsock_defer_log *dlog)
 {
     vs->acl_denied++;
     global_acl_denied++;
-    console_puts("vsock: ACL DENY (");
-    console_puts(reason);
-    console_puts(") src=");
-    util_putdec((u32)src_cid);
-    console_puts(" dst=");
-    util_putdec((u32)dst_cid);
-    console_puts(" port=");
-    util_putdec(dst_port);
-    console_puts("\n");
+    if (!dlog)
+        return;
+    if (dlog->count < VSOCK_DEFER_LOG_MAX) {
+        struct vsock_deny_ev *ev = &dlog->ev[dlog->count++];
+
+        ev->src_cid = src_cid;
+        ev->dst_cid = dst_cid;
+        ev->dst_port = dst_port;
+        ev->reason = reason;
+    } else {
+        dlog->dropped++;
+    }
+}
+
+static void vsock_flush_deny_log(const struct vsock_defer_log *dlog)
+{
+    u64 t0;
+
+    if (!dlog || dlog->count == 0u)
+        return;
+    t0 = virtio_lat_now();
+    for (u32 i = 0; i < dlog->count; i++) {
+        const struct vsock_deny_ev *ev = &dlog->ev[i];
+
+        console_puts("vsock: ACL DENY (");
+        console_puts(ev->reason);
+        console_puts(") src=");
+        util_putdec((u32)ev->src_cid);
+        console_puts(" dst=");
+        util_putdec((u32)ev->dst_cid);
+        console_puts(" port=");
+        util_putdec(ev->dst_port);
+        console_puts("\n");
+    }
+    virtio_lat_record_phase(&vsock_lat, VIRTIO_LAT_LOG_OUT,
+                            virtio_lat_now() - t0);
 }
 
 static void vsock_handle_packet(struct eshine_vm *vm,
                                 const struct virtio_vsock_hdr *hdr,
-                                const u8 *payload)
+                                const u8 *payload,
+                                struct vsock_defer_log *dlog)
 {
     struct virtio_vsock *vs = &vm->vsock;
     u64 own_cid = VIRTIO_VSOCK_CID_VM(vm->vmid);
@@ -238,7 +288,7 @@ static void vsock_handle_packet(struct eshine_vm *vm,
     /* Anti-spoofing: guest cannot forge another VM's source CID. */
     if (hdr->src_cid != own_cid) {
         vsock_record_deny(vs, hdr->src_cid, hdr->dst_cid, hdr->dst_port,
-                          "cid-spoof");
+                          "cid-spoof", dlog);
         vsock_send_rst(vm, hdr);
         return;
     }
@@ -247,7 +297,7 @@ static void vsock_handle_packet(struct eshine_vm *vm,
     case VIRTIO_VSOCK_OP_REQUEST:
         if (!virtio_vsock_acl_allowed(own_cid, hdr->dst_cid, hdr->dst_port)) {
             vsock_record_deny(vs, own_cid, hdr->dst_cid, hdr->dst_port,
-                              "default-deny");
+                              "default-deny", dlog);
             vsock_send_rst(vm, hdr);
             return;
         }
@@ -283,7 +333,7 @@ static void vsock_handle_packet(struct eshine_vm *vm,
         conn = conn_find(own_cid, hdr->src_port, hdr->dst_cid, hdr->dst_port);
         if (!conn) {
             vsock_record_deny(vs, own_cid, hdr->dst_cid, hdr->dst_port,
-                              "no-conn");
+                              "no-conn", dlog);
             vsock_send_rst(vm, hdr);
             return;
         }
@@ -298,7 +348,7 @@ static void vsock_handle_packet(struct eshine_vm *vm,
         conn = conn_find(own_cid, hdr->src_port, hdr->dst_cid, hdr->dst_port);
         if (!conn) {
             vsock_record_deny(vs, own_cid, hdr->dst_cid, hdr->dst_port,
-                              "unauth-rw");
+                              "unauth-rw", dlog);
             vsock_send_rst(vm, hdr);
             return;
         }
@@ -370,7 +420,8 @@ static void vsock_handle_packet(struct eshine_vm *vm,
     }
 }
 
-static void vsock_process_tx(struct eshine_vm *vm)
+static void vsock_process_tx(struct eshine_vm *vm,
+                             struct vsock_defer_log *dlog)
 {
     struct virtio_vsock *vs = &vm->vsock;
     struct virtq_view q;
@@ -403,7 +454,8 @@ static void vsock_process_tx(struct eshine_vm *vm)
             if (hdr.len <= VIRTIO_VSOCK_MAX_PAYLOAD &&
                 hdr.len <= len - (u32)sizeof(hdr)) {
                 vs->tx_pkts++;
-                vsock_handle_packet(vm, &hdr, vsock_scratch + sizeof(hdr));
+                vsock_handle_packet(vm, &hdr, vsock_scratch + sizeof(hdr),
+                                    dlog);
             } else {
                 vs->bad_desc++;
             }
@@ -416,7 +468,8 @@ static void vsock_process_tx(struct eshine_vm *vm)
     }
 }
 
-static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val)
+static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val,
+                               struct vsock_defer_log *dlog)
 {
     struct virtio_vsock *vs = &vm->vsock;
 
@@ -457,7 +510,7 @@ static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         if ((u32)val == 0u)
             vsock_drain_rx(vm);
         else if ((u32)val == 1u)
-            vsock_process_tx(vm);
+            vsock_process_tx(vm, dlog);
         return;
     case VIRTIO_REG_INT_ACK:
         vs->int_pend &= ~((u32)val & 1u);
@@ -529,11 +582,33 @@ void virtio_vsock_reset(struct eshine_vm *vm)
 
 void virtio_vsock_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
 {
+    struct vsock_defer_log dlog;
+    u64 t_enter, t_lock, t_unlock, flags;
+    enum virtio_io_rc rc = VIRTIO_IO_OK;
+    u64 detail = 0;
+
     if (!vm || vmid >= ESHINE_MAX_VMS || vm->vmid != vmid)
         return;
-    u64 flags = virtio_spin_lock(&vsock_lock);
-    vsock_write_locked(vm, off, val);
+    dlog.count = 0u;
+    dlog.dropped = 0u;
+    t_enter = virtio_lat_now();
+    flags = virtio_spin_lock(&vsock_lock);
+    t_lock = virtio_lat_now();
+    vsock_write_locked(vm, off, val, &dlog);
+    t_unlock = virtio_lat_now();
     virtio_spin_unlock(&vsock_lock, flags);
+
+    virtio_lat_record_phase(&vsock_lat, VIRTIO_LAT_LOCK_HOLD,
+                            t_unlock - t_lock);
+    virtio_lat_record_phase(&vsock_lat, VIRTIO_LAT_IRQ_OFF,
+                            t_unlock - t_lock);
+    if (dlog.count > 0u) {
+        rc = VIRTIO_IO_BAD_REQ;
+        detail = dlog.ev[0].dst_port;
+        vsock_flush_deny_log(&dlog);
+    }
+    virtio_lat_record_outcome(&vsock_lat, rc,
+                              virtio_lat_now() - t_enter, detail, 0, 0);
 }
 
 u64 virtio_vsock_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)

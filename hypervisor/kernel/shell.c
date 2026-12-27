@@ -125,7 +125,7 @@ static const struct shell_command command_help[] = {
     { CMD_INSPECT, "gdump", 1, 2, run_gdump, "Usage: gdump <hex-pa> [len-hex]\n"
         "  Dump guest RAM at a physical address, using bare hexadecimal digits.\n"
         "  Length defaults to 0x40 bytes and is capped at 0x400.\n", SHELL_WORDS, NULL },
-    { CMD_INSPECT, "vdev", 0, 4, run_vdev, "Usage: vdev [test|con <vm> <port> <msg>]\n"
+    { CMD_INSPECT, "vdev", 0, 4, run_vdev, "Usage: vdev [test|lat|con <vm> <port> <msg>]\n"
         "  Show VirtIO RNG, Console and vsock statistics.\n  Use test for self-tests or con to queue console input.\n", SHELL_WORDS, NULL },
     { CMD_RECOVERY, "vwdg", 0, 1, run_vwdg, "Usage: vwdg [id]\n  Show watchdog deadlines. With an ID, arm or refresh the VM watchdog for one second.\n", SHELL_WORDS, NULL },
     { CMD_RECOVERY, "rebootlog", 0, 0, run_rebootlog, "Usage: rebootlog\n  Show checked recovery records.\n", SHELL_WORDS, NULL },
@@ -713,6 +713,8 @@ static void run_vdev(struct shell_call call)
         virtio_vsock_dump();
     } else if (strncmp(args, "test", 64) == 0) {
         virtio_ext_selftest();
+    } else if (strncmp(args, "lat", 64) == 0) {
+        virtio_lat_dump();
     } else if (strncmp(args, "con ", 4) == 0) {
         const char *p = args + 4;
         u64 vmid, port;

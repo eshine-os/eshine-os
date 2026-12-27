@@ -5,12 +5,14 @@
 
 #include <stdbool.h>
 
+#include "drivers/include/virtio_latency.h"
 #include "kernel/include/types.h"
 
 #define VUART_RX_SIZE 64UL
 #define VUART_TX_SIZE 128UL
 
 struct vuart {
+    unsigned long lock;
     char rx[VUART_RX_SIZE];
     u32  rx_h, rx_t;
     char tx[VUART_TX_SIZE];
@@ -32,5 +34,6 @@ void vuart_mmio_write(struct vuart *vu, u32 vmid, u64 off, u64 val, bool fg);
 void vuart_tx_flush(struct vuart *vu, u32 vmid);
 
 bool vuart_rx_irq_ready(const struct vuart *vu);
+const struct virtio_lat_stats *vuart_lat_stats(void);
 
 #endif /* ESHINE_VUART_H */

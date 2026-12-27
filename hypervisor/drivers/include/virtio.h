@@ -7,6 +7,7 @@
 
 #include "kernel/include/types.h"
 #include "platform/platform.h"
+#include "drivers/include/virtio_latency.h"
 #include "drivers/include/virtio_vq.h"
 
 struct eshine_vm;
@@ -66,6 +67,8 @@ struct virtio_mmio {
 void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
 u64  virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_irq_ready(const struct eshine_vm *vm);
+const struct virtio_lat_stats *virtio_blk_lat_stats(void);
+void virtio_lat_dump(void);
 
 #define VIRTIO_EXT_BASE (VIRTIO_NET_BASE + 0x1000UL)
 bool virtio_ext_pending(struct eshine_vm *vm);

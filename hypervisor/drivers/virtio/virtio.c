@@ -5,14 +5,114 @@
 #include "kernel/include/vm.h"
 
 #include "drivers/include/virtio_host.h"
+#include "drivers/include/virtio_vsock.h"
+#include "drivers/include/vuart.h"
 #include "kernel/include/console.h"
 
 #define PAGE 4096UL
 #define VIRTIO_MAX_FRAME 1526u
 
 static unsigned long blk_lock[ESHINE_MAX_VMS], ext_lock;
+static bool blk_processing[ESHINE_MAX_VMS];
+static u32 blk_gen[ESHINE_MAX_VMS];
+static bool ext_tx_busy;
+static u32 ext_gen;
+static struct virtio_lat_stats blk_lat;
 static struct virtio_net ext;
 static u8 ext_frame[VIRTIO_MAX_FRAME];
+static u8 ext_tx_frame[VIRTIO_MAX_FRAME];
+
+#define BLK_DEFER_LOG_MAX 8u
+
+struct blk_err_ev {
+    u16 head;
+    u64 sector;
+};
+
+struct blk_defer_log {
+    bool bad_ring;
+    struct blk_err_ev errs[BLK_DEFER_LOG_MAX];
+    u32 count;
+};
+
+const struct virtio_lat_stats *virtio_blk_lat_stats(void)
+{
+    return &blk_lat;
+}
+
+static void blk_defer_push(struct blk_defer_log *dlog, u16 head, u64 sector)
+{
+    if (dlog && dlog->count < BLK_DEFER_LOG_MAX) {
+        dlog->errs[dlog->count].head = head;
+        dlog->errs[dlog->count].sector = sector;
+        dlog->count++;
+    }
+}
+
+static void blk_flush_log(const struct blk_defer_log *dlog)
+{
+    u64 t0;
+
+    if (!dlog || (!dlog->bad_ring && dlog->count == 0u))
+        return;
+    t0 = virtio_lat_now();
+    for (u32 i = 0; i < dlog->count; i++) {
+        console_puts("blk IOERR head=");
+        console_puthex(dlog->errs[i].head);
+        console_puts(" sector=");
+        console_puthex(dlog->errs[i].sector);
+        console_puts("\n");
+    }
+    if (dlog->bad_ring)
+        console_puts("blk IOERR invalid ring\n");
+    virtio_lat_record_phase(&blk_lat, VIRTIO_LAT_LOG_OUT,
+                            virtio_lat_now() - t0);
+}
+
+static void dump_lat_row(const char *name, const struct virtio_lat_stats *s)
+{
+    console_puts("  lat[");
+    console_puts(name);
+    console_puts("]: ok=");
+    util_putdec((u32)__atomic_load_n(&s->calls_ok, __ATOMIC_RELAXED));
+    console_puts(" busy=");
+    util_putdec((u32)__atomic_load_n(&s->calls_busy, __ATOMIC_RELAXED));
+    console_puts(" to=");
+    util_putdec((u32)__atomic_load_n(&s->calls_timeout, __ATOMIC_RELAXED));
+    console_puts(" err=");
+    util_putdec((u32)__atomic_load_n(&s->calls_error, __ATOMIC_RELAXED));
+    console_puts(" max_tot=0x");
+    console_puthex(__atomic_load_n(&s->max_total_ticks, __ATOMIC_RELAXED));
+    console_puts(" irq=0x");
+    console_puthex(__atomic_load_n(&s->max_phase_ticks[VIRTIO_LAT_IRQ_OFF],
+                                   __ATOMIC_RELAXED));
+    console_puts(" lock=0x");
+    console_puthex(__atomic_load_n(&s->max_phase_ticks[VIRTIO_LAT_LOCK_HOLD],
+                                   __ATOMIC_RELAXED));
+    console_puts(" hw=0x");
+    console_puthex(__atomic_load_n(&s->max_phase_ticks[VIRTIO_LAT_HW_WAIT],
+                                   __ATOMIC_RELAXED));
+    console_puts(" log=0x");
+    console_puthex(__atomic_load_n(&s->max_phase_ticks[VIRTIO_LAT_LOG_OUT],
+                                   __ATOMIC_RELAXED));
+    console_puts(" first_err=");
+    util_putdec(__atomic_load_n(&s->first_err, __ATOMIC_RELAXED));
+    console_puts(" to_last=0x");
+    console_puthex(__atomic_load_n(&s->timeout_ticks_last, __ATOMIC_RELAXED));
+    console_puts(" to_lim=0x");
+    console_puthex(__atomic_load_n(&s->timeout_limit_ticks, __ATOMIC_RELAXED));
+    console_puts("\n");
+}
+
+void virtio_lat_dump(void)
+{
+    console_puts("vdev-lat:\n");
+    dump_lat_row("host_blk", host_blk_lat_stats());
+    dump_lat_row("host_net", host_net_lat_stats());
+    dump_lat_row("blk", virtio_blk_lat_stats());
+    dump_lat_row("vsock", virtio_vsock_lat_stats());
+    dump_lat_row("vuart", vuart_lat_stats());
+}
 
 static u64 io_lock(unsigned long *word)
 {
@@ -33,92 +133,170 @@ static u64 capacity(u32 id)
     return id == 2 && host_has_disk() ? BLK_END - BLK_FIRST : VIRTIO_SECTORS;
 }
 
-/* One data segment (SEG_MAX is not advertised). Snapshot each link once
- * before validation, including the status target for failed requests. */
-static u32 block_request(struct eshine_vm *vm, volatile struct vq_desc *table,
-                         u32 n, u16 head)
+/* Validate one block request chain without holding any lock for host I/O. */
+static bool blk_decode_chain(struct eshine_vm *vm,
+                             volatile struct vq_desc *table,
+                             u32 n, u16 head,
+                             u32 *type_out, u64 *sector_out,
+                             u8 **data_out, u32 *len_out,
+                             u8 **status_out)
 {
     u32 id = vm->vmid;
     bool linux_guest = vm_is_linux(id);
-    u64 cap = capacity(id), sector = 0;
-    u8 *status = NULL;
-    u32 type, written = 0;
-    bool ok = false;
+    u64 cap = capacity(id);
+    u32 type = 0;
+    u64 sector = 0;
 
+    *status_out = NULL;
+    *sector_out = 0;
     if (head >= n)
-        goto finish;
+        return false;
     struct vq_desc h = table[head];
     if (!(h.flags & 1) || h.next >= n)
-        goto finish;
+        return false;
     struct vq_desc d = table[h.next];
     if (!(d.flags & 1) || d.next >= n)
-        goto finish;
+        return false;
     struct vq_desc t = table[d.next];
     if (t.len != 1 || t.flags != (linux_guest ? 2 : 0))
-        goto finish;
-    status = (u8 *)vm_ipa_to_pa(vm, t.addr, 1);
+        return false;
+    u8 *status = (u8 *)vm_ipa_to_pa(vm, t.addr, 1);
+    *status_out = status;
     if (!status || h.flags != 1 || h.len != 16 || !d.len ||
         d.len % 512 || d.len > BLK_MAX_BYTES)
-        goto finish;
+        return false;
     u8 *hdr = (u8 *)vm_ipa_to_pa(vm, h.addr, h.len);
     u8 *data = (u8 *)vm_ipa_to_pa(vm, d.addr, d.len);
     if (!hdr || !data)
-        goto finish;
+        return false;
     memcpy(&type, hdr, sizeof(type));
     memcpy(&sector, hdr + 8, sizeof(sector));
+    *sector_out = sector;
     if (type > 1 || d.flags != (linux_guest && !type ? 3 : 1) ||
         sector >= cap || d.len / 512 > cap - sector)
-        goto finish;
-    if (id == 2 && host_has_disk()) {
-        ok = host_block(type, sector, data, d.len);
-    } else {
-        u8 *ptr = virtio_disk[id] + sector * 512;
-        if (type)
-            memcpy(ptr, data, d.len);
-        else
-            memcpy(data, ptr, d.len);
-        ok = true;
-    }
-    if (ok && !type)
-        written = d.len;
-finish:
-    if (!ok) {
-        console_puts("blk IOERR head=");
-        console_puthex(head);
-        console_puts(" sector=");
-        console_puthex(sector);
-        console_puts("\n");
-    }
-    if (!status)
-        return 0;
-    *status = ok ? 0 : VIRTIO_BLK_S_IOERR;
-    return written + 1;
+        return false;
+    *type_out = type;
+    *data_out = data;
+    *len_out = d.len;
+    return true;
 }
 
-static void virtio_process_avail(struct eshine_vm *vm)
+static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
+                                 u64 *flags_inout, u64 *t_lock_inout,
+                                 struct blk_defer_log *dlog,
+                                 enum virtio_io_rc *first_err_out,
+                                 u64 *first_detail_out)
 {
     struct virtio_mmio *vt = &vm->virtio;
-    u32 n = vt->queue_num;
-    struct virtq_view q;
-    u16 pending;
 
-    if (!n || !vt->queue_pfn)
+    if (blk_processing[vmid]) {
+        if (*first_err_out == VIRTIO_IO_OK)
+            *first_err_out = VIRTIO_IO_BUSY;
         return;
-    if (!virtq_map(vm, vt->queue_pfn, n, VIRTIO_QUEUE_MAX, &q) ||
-        !virtq_avail_pending(&q, vt->last_avail, &pending))
-        goto bad_ring;
-    for (u16 i = 0; i < pending; i++) {
-        u16 head = q.avail[2 + (vt->last_avail & (n - 1))];
-        u32 len = block_request(vm, q.desc, n, head);
-
-        virtq_push_used(&q, head, len);
-        vt->last_avail++;
     }
-    vt->int_pend = 1u;
-    return;
-bad_ring:
-    vt->status |= VIRTIO_STATUS_FAILED;
-    console_puts("blk IOERR invalid ring\n");
+    blk_processing[vmid] = true;
+
+    for (;;) {
+        u32 n = vt->queue_num;
+        struct virtq_view q;
+        u16 pending, head;
+        u32 type = 0, data_len = 0;
+        u64 sector = 0;
+        u8 *data = NULL, *status = NULL;
+
+        if (!n || !vt->queue_pfn)
+            break;
+        if (!virtq_map(vm, vt->queue_pfn, n, VIRTIO_QUEUE_MAX, &q) ||
+            !virtq_avail_pending(&q, vt->last_avail, &pending)) {
+            vt->status |= VIRTIO_STATUS_FAILED;
+            dlog->bad_ring = true;
+            if (*first_err_out == VIRTIO_IO_OK ||
+                *first_err_out == VIRTIO_IO_BUSY)
+                *first_err_out = VIRTIO_IO_BAD_REQ;
+            break;
+        }
+        if (pending == 0u)
+            break;
+
+        head = q.avail[2 + (vt->last_avail & (n - 1))];
+        if (!blk_decode_chain(vm, q.desc, n, head, &type, &sector,
+                              &data, &data_len, &status)) {
+            blk_defer_push(dlog, head, sector);
+            if (*first_err_out == VIRTIO_IO_OK ||
+                *first_err_out == VIRTIO_IO_BUSY) {
+                *first_err_out = VIRTIO_IO_BAD_REQ;
+                *first_detail_out = sector;
+            }
+            if (status) {
+                *status = VIRTIO_BLK_S_IOERR;
+                virtq_push_used(&q, head, 1u);
+            } else {
+                virtq_push_used(&q, head, 0u);
+            }
+            vt->last_avail++;
+            vt->int_pend = 1u;
+            continue;
+        }
+
+        if (vm->vmid == 2 && host_has_disk()) {
+            u32 gen = blk_gen[vmid];
+            u64 t_unlock = virtio_lat_now();
+            enum virtio_io_rc hrc;
+
+            io_unlock(&blk_lock[vmid], *flags_inout);
+            virtio_lat_record_phase(&blk_lat, VIRTIO_LAT_LOCK_HOLD,
+                                    t_unlock - *t_lock_inout);
+            virtio_lat_record_phase(&blk_lat, VIRTIO_LAT_IRQ_OFF,
+                                    t_unlock - *t_lock_inout);
+
+            hrc = host_block_rc(type, sector, data, data_len);
+
+            *flags_inout = io_lock(&blk_lock[vmid]);
+            *t_lock_inout = virtio_lat_now();
+            if (blk_gen[vmid] != gen || vm->vmid != vmid ||
+                !virtio_ready(vt->status) ||
+                !virtq_map(vm, vt->queue_pfn, vt->queue_num,
+                           VIRTIO_QUEUE_MAX, &q)) {
+                if (hrc != VIRTIO_IO_OK) {
+                    blk_defer_push(dlog, head, sector);
+                    if (*first_err_out == VIRTIO_IO_OK ||
+                        *first_err_out == VIRTIO_IO_BUSY) {
+                        *first_err_out = hrc;
+                        *first_detail_out = sector;
+                    }
+                }
+                break;
+            }
+            if (hrc == VIRTIO_IO_OK) {
+                *status = 0u;
+                virtq_push_used(&q, head, (!type ? data_len : 0u) + 1u);
+            } else {
+                blk_defer_push(dlog, head, sector);
+                if (*first_err_out == VIRTIO_IO_OK ||
+                    *first_err_out == VIRTIO_IO_BUSY) {
+                    *first_err_out = hrc;
+                    *first_detail_out = sector;
+                }
+                *status = VIRTIO_BLK_S_IOERR;
+                virtq_push_used(&q, head, 1u);
+            }
+            vt->last_avail++;
+            vt->int_pend = 1u;
+        } else {
+            u8 *ptr = virtio_disk[vm->vmid] + sector * 512;
+
+            if (type)
+                memcpy(ptr, data, data_len);
+            else
+                memcpy(data, ptr, data_len);
+            *status = 0u;
+            virtq_push_used(&q, head, (!type ? data_len : 0u) + 1u);
+            vt->last_avail++;
+            vt->int_pend = 1u;
+        }
+    }
+
+    blk_processing[vmid] = false;
 }
 
 static void block_write(struct eshine_vm *vm, u64 off, u64 val)
@@ -159,15 +337,16 @@ static void block_write(struct eshine_vm *vm, u64 off, u64 val)
         vt->last_avail = 0;
         return;
     case VIRTIO_REG_QUEUE_NOTIFY:
-        if ((u32)val == 0u && virtio_ready(vt->status))
-            virtio_process_avail(vm);
+        /* Handled directly in virtio_mmio_write() so host I/O drops blk_lock. */
         return;
     case VIRTIO_REG_INT_ACK:
         vt->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
-        if (!val)
+        if (!val) {
+            blk_gen[vm->vmid]++;
             memset(vt, 0, sizeof(*vt));
+        }
         vt->status = virtio_status_write(vt->status, val);
         return;
     default:
@@ -218,6 +397,34 @@ static u64 block_read(struct eshine_vm *vm, u32 vmid, u64 off)
 
 void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
 {
+    if (off == VIRTIO_REG_QUEUE_NOTIFY) {
+        struct blk_defer_log dlog;
+        enum virtio_io_rc rc = VIRTIO_IO_OK;
+        u64 detail = 0;
+        u64 t_enter = virtio_lat_now();
+        u64 flags, t_lock, t_unlock;
+
+        dlog.bad_ring = false;
+        dlog.count = 0u;
+        flags = io_lock(&blk_lock[vmid]);
+        t_lock = virtio_lat_now();
+        if (vm->vmid == vmid && (u32)val == 0u &&
+            virtio_ready(vm->virtio.status)) {
+            virtio_process_avail(vm, vmid, &flags, &t_lock,
+                                 &dlog, &rc, &detail);
+        }
+        t_unlock = virtio_lat_now();
+        io_unlock(&blk_lock[vmid], flags);
+
+        virtio_lat_record_phase(&blk_lat, VIRTIO_LAT_LOCK_HOLD,
+                                t_unlock - t_lock);
+        virtio_lat_record_phase(&blk_lat, VIRTIO_LAT_IRQ_OFF,
+                                t_unlock - t_lock);
+        blk_flush_log(&dlog);
+        virtio_lat_record_outcome(&blk_lat, rc,
+                                  virtio_lat_now() - t_enter, detail, 0, 0);
+        return;
+    }
     u64 flags = io_lock(&blk_lock[vmid]);
     if (vm->vmid == vmid)
         block_write(vm, off, val);
@@ -291,7 +498,11 @@ void virtio_net_reset(struct eshine_vm *vm)
     memset(&vm->vnet, 0, sizeof(vm->vnet));
     vnet_unlock(daif);
     if (vm->vmid == 2) {
+        u64 flags = io_lock(&ext_lock);
+
+        ext_gen++;
         memset(&ext, 0, sizeof(ext));
+        io_unlock(&ext_lock, flags);
         host_io_stop();
     }
 }
@@ -435,30 +646,54 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
     }
 }
 
-static void ext_tx(struct eshine_vm *vm)
+static void ext_tx(struct eshine_vm *vm, u64 *flags_inout)
 {
-    struct virtq_view tx;
-    if (!virtio_ready(ext.status) ||
-        !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
+    if (ext_tx_busy)
         return;
-    u16 last = ext.last_avail[VIRTIO_NET_TX];
-    u16 count = tx.avail[1] - last;
-    if (count > tx.size)
-        return;
-    __asm__ volatile("dmb ishld" ::: "memory");
-    while (count--) {
-        u16 head = tx.avail[2 + (last++ % tx.size)];
-        u32 len = vnet_read_frame(vm, &tx, head, ext_frame,
-                                  net_hdr_len(ext.drv_features));
-        if (!len || !host_send(ext_frame, len))
+    ext_tx_busy = true;
+
+    for (;;) {
+        struct virtq_view tx;
+        u16 last, count, head;
+        u32 len, gen;
+        enum virtio_io_rc rc = VIRTIO_IO_BAD_REQ;
+
+        if (!ext.attached || !virtio_ready(ext.status) ||
+            !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
+            break;
+        last = ext.last_avail[VIRTIO_NET_TX];
+        count = tx.avail[1] - last;
+        if (!count || count > tx.size)
+            break;
+        __asm__ volatile("dmb ishld" ::: "memory");
+        head = tx.avail[2 + (last % tx.size)];
+        len = vnet_read_frame(vm, &tx, head, ext_tx_frame,
+                              net_hdr_len(ext.drv_features));
+        gen = ext_gen;
+        io_unlock(&ext_lock, *flags_inout);
+
+        if (len)
+            rc = host_send_rc(ext_tx_frame, len);
+        if (!len || rc != VIRTIO_IO_OK)
             console_puts("external TX dropped\n");
+
+        *flags_inout = io_lock(&ext_lock);
+        if (ext_gen != gen || !ext.attached || !virtio_ready(ext.status) ||
+            !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
+            break;
         vnet_complete(&ext, &tx, VIRTIO_NET_TX, head, 0);
     }
+
+    ext_tx_busy = false;
 }
 
 bool virtio_ext_pending(struct eshine_vm *vm)
 {
     struct virtq_view rx;
+    bool invalid_comp = false;
+    bool bad_rx_desc = false;
+    u64 quarantined = 0;
+
     if (vm->vmid != 2 || !ext.attached)
         return false;
     u64 flags = io_lock(&ext_lock);
@@ -469,7 +704,9 @@ bool virtio_ext_pending(struct eshine_vm *vm)
         (count = (u16)(rx.avail[1] - last)) && count <= rx.size) {
         __asm__ volatile("dmb ishld" ::: "memory");
         u16 head = rx.avail[2 + last % rx.size];
-        u32 len = host_receive(ext_frame, sizeof(ext_frame));
+        u32 len = 0;
+        (void)host_receive_rc(ext_frame, sizeof(ext_frame), &len,
+                              &invalid_comp, &quarantined);
         if (len && head < rx.size) {
             struct vq_desc d = rx.desc[head];
             u32 header = net_hdr_len(ext.drv_features);
@@ -479,13 +716,17 @@ bool virtio_ext_pending(struct eshine_vm *vm)
                 memcpy(buf + header, ext_frame, len);
                 vnet_complete(&ext, &rx, 0, head, header + len);
             } else {
-                console_puts("external RX invalid descriptor\n");
+                bad_rx_desc = true;
                 vnet_complete(&ext, &rx, 0, head, 0);
             }
         }
     }
     bool pending = virtio_ready(ext.status) && ext.int_pend != 0;
     io_unlock(&ext_lock, flags);
+
+    host_io_log_rx_err(invalid_comp, quarantined);
+    if (bad_rx_desc)
+        console_puts("external RX invalid descriptor\n");
     return pending;
 }
 
@@ -527,18 +768,16 @@ static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64
         }
         return;
     case VIRTIO_REG_QUEUE_NOTIFY:
-        if ((u32)val == VIRTIO_NET_TX) {
-            if (vn == &ext)
-                ext_tx(vm);
-            else
-                virtio_net_process_tx(vm);
-        }
+        if ((u32)val == VIRTIO_NET_TX && vn != &ext)
+            virtio_net_process_tx(vm);
         return;
     case VIRTIO_REG_INT_ACK:
         vn->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
         if (val == 0) {
+            if (vn == &ext)
+                ext_gen++;
             memset(vn, 0, sizeof(*vn));
             vn->attached = true;   /* Guest reset leaves the port attached. */
         } else {
@@ -636,7 +875,10 @@ u64 virtio_ext_mmio(struct eshine_vm *vm, u64 off, bool write, u64 val)
     u64 flags = io_lock(&ext_lock);
     u64 ret = 0;
     if (vm->vmid == 2 && ext.attached) {
-        if (write)
+        if (write && off == VIRTIO_REG_QUEUE_NOTIFY &&
+            (u32)val == VIRTIO_NET_TX)
+            ext_tx(vm, &flags);
+        else if (write)
             vnet_write(vm, &ext, off, val);
         else
             ret = vnet_read(&ext, 2, off);
