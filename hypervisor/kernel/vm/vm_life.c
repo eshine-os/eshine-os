@@ -197,6 +197,7 @@ static int create_reserved(u32 id)
 
             /* Every previous writer has retired, including FPSIMD save. */
             memset(v, 0, sizeof(*v));
+            vgic_vcpu_reset(v);
             vm_wake_retries[id * ESHINE_MAX_VCPUS + vi] = 0;
             vm_wake_retries_cval[id * ESHINE_MAX_VCPUS + vi] = 0;
             v->idx = vi;

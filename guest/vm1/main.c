@@ -29,6 +29,39 @@ static volatile unsigned int wake_count;
 static volatile unsigned int vgic_test_seen[4];
 static volatile unsigned int vgic_test_count;
 
+#define VGIC_PROBE_NONE  0u
+#define VGIC_PROBE_PRIO  1u
+#define VGIC_PROBE_YIELD 2u
+#define VGIC_PROBE_ORDER 3u
+
+static volatile unsigned int vgic_probe_mode;
+static volatile unsigned int vgic_probe_order[16];
+static volatile unsigned int vgic_probe_order_n;
+static volatile unsigned int vgic_probe_seen44;
+static volatile unsigned int vgic_probe_seen45;
+static volatile unsigned int vgic_probe_seen46;
+static volatile unsigned int vgic_probe_saw45_mid;
+static volatile unsigned int vgic_probe_rpr_before;
+static volatile unsigned int vgic_probe_rpr_after;
+static volatile unsigned int vgic_probe_rpr_nested;
+static volatile unsigned int vgic_probe_rpr_post_nest;
+
+static inline unsigned int gic_read_rpr(void)
+{
+    u64 v;
+
+    __asm__ volatile("mrs %0, icc_rpr_el1" : "=r"(v));
+    return (unsigned int)(v & 0xFFUL);
+}
+
+static inline void vgic_spi_pend_raw(unsigned int id)
+{
+    unsigned int idx = id - 32u;
+
+    mmio_write32(VGICD_BASE + 0x204UL + 4UL * (idx >> 5),
+                 1u << (idx & 31u));
+}
+
 /* Disable the timer before EOI so the level interrupt cannot retrigger. */
 void guest_irq_c(void)
 {
@@ -42,10 +75,55 @@ void guest_irq_c(void)
     } else if (iar == GUEST_INTID_VIRTIO) {
         virtio_isr();
     } else if (iar >= 32UL && iar < 160UL) {
-        unsigned int idx = (unsigned int)(iar - 32UL);
+        unsigned int id = (unsigned int)iar;
+        unsigned int idx = id - 32u;
 
-        vgic_test_seen[idx >> 5] |= 1u << (idx & 31u);
-        vgic_test_count++;
+        if (vgic_probe_mode == VGIC_PROBE_PRIO) {
+            if (vgic_probe_order_n < 16u)
+                vgic_probe_order[vgic_probe_order_n++] = id;
+            if (id == 44u) {
+                u64 start, spin, limit;
+
+                vgic_probe_rpr_before = gic_read_rpr();
+                vgic_spi_pend_raw(45u);
+                __asm__ volatile("msr daifclr, #2; isb" ::: "memory");
+                start = vtimer_now();
+                spin = vtimer_freq() / 10UL;
+                if (spin == 0UL)
+                    spin = 0x400000UL;
+                while ((vtimer_now() - start) < spin)
+                    __asm__ volatile("nop" ::: "memory");
+                vgic_probe_saw45_mid = vgic_probe_seen45;
+                vgic_probe_rpr_after = gic_read_rpr();
+                vgic_spi_pend_raw(46u);
+                start = vtimer_now();
+                limit = 2ULL * vtimer_freq();
+                if (limit == 0ULL)
+                    limit = 0x2000000ULL;
+                while (!vgic_probe_seen46 && (vtimer_now() - start) < limit)
+                    __asm__ volatile("nop" ::: "memory");
+                vgic_probe_rpr_post_nest = gic_read_rpr();
+                __asm__ volatile("msr daifset, #2; isb" ::: "memory");
+                vgic_probe_seen44 = 1u;
+            } else if (id == 46u) {
+                vgic_probe_rpr_nested = gic_read_rpr();
+                vgic_probe_seen46 = 1u;
+            } else if (id == 45u) {
+                vgic_probe_seen45 = 1u;
+            }
+        } else if (vgic_probe_mode == VGIC_PROBE_YIELD && id == 44u) {
+            vgic_probe_rpr_before = gic_read_rpr();
+            hvc_yield();
+            vgic_probe_rpr_after = gic_read_rpr();
+            vgic_probe_seen44 = 1u;
+        } else if (vgic_probe_mode == VGIC_PROBE_ORDER) {
+            if (vgic_probe_order_n < 16u)
+                vgic_probe_order[vgic_probe_order_n++] = id;
+            vgic_test_count++;
+        } else {
+            vgic_test_seen[idx >> 5] |= 1u << (idx & 31u);
+            vgic_test_count++;
+        }
     }
     if (iar != GUEST_INTID_SPURIOUS)
         gic_eoir(iar);
@@ -302,6 +380,222 @@ static void put_hex64(u64 v)
     puts_uart(hex);
 }
 
+static void vgic_spi_enable_prio(unsigned int id, unsigned char prio)
+{
+    unsigned int idx = id - 32u;
+    unsigned int word = idx >> 5;
+    unsigned int bit = 1u << (idx & 31u);
+
+    vgicd_write8(0x400UL + id, prio);
+    vgicd_write64(0x6000UL + 8UL * id, 0ULL);
+    vgicd_write(0x084UL + 4UL * word, vgicd_read(0x084UL + 4UL * word) | bit);
+    vgicd_write(0x104UL + 4UL * word, bit);
+}
+
+static void vgic_spi_disable_clear(unsigned int id)
+{
+    unsigned int idx = id - 32u;
+    unsigned int word = idx >> 5;
+    unsigned int bit = 1u << (idx & 31u);
+
+    vgicd_write(0x184UL + 4UL * word, bit);
+    vgicd_write(0x284UL + 4UL * word, bit);
+}
+
+static void cmd_vgicprio(void)
+{
+    static const unsigned int ids[6] = { 50u, 51u, 52u, 53u, 54u, 55u };
+    static const unsigned char prios[6] = { 0xA0u, 0x80u, 0x60u, 0x40u, 0x20u, 0x10u };
+    static const unsigned int want_order[6] = { 55u, 54u, 53u, 52u, 51u, 50u };
+    u64 start, limit;
+    unsigned int i, rpr_idle;
+    int ok1, ok2;
+
+    vgic_probe_order_n = 0u;
+    vgic_probe_seen44 = 0u;
+    vgic_probe_seen45 = 0u;
+    vgic_probe_seen46 = 0u;
+    vgic_probe_saw45_mid = 1u;
+    vgic_probe_rpr_before = 0u;
+    vgic_probe_rpr_after = 0u;
+    vgic_probe_rpr_nested = 0u;
+    vgic_probe_rpr_post_nest = 0u;
+
+    vgic_spi_enable_prio(44u, 0x40u);
+    vgic_spi_enable_prio(45u, 0x60u);
+    vgic_spi_enable_prio(46u, 0x20u);
+    vgic_probe_mode = VGIC_PROBE_PRIO;
+    vgic_spi_pend_raw(44u);
+
+    start = vtimer_now();
+    limit = 3ULL * vtimer_freq();
+    if (limit == 0ULL)
+        limit = 0x3000000ULL;
+    while ((!vgic_probe_seen44 || !vgic_probe_seen45 || !vgic_probe_seen46) &&
+           (vtimer_now() - start) < limit)
+        __asm__ volatile("nop" ::: "memory");
+    vgic_probe_mode = VGIC_PROBE_NONE;
+    vgic_spi_disable_clear(44u);
+    vgic_spi_disable_clear(45u);
+    vgic_spi_disable_clear(46u);
+    rpr_idle = gic_read_rpr();
+
+    ok1 = (vgic_probe_seen44 && vgic_probe_seen45 && vgic_probe_seen46 &&
+           vgic_probe_saw45_mid == 0u &&
+           vgic_probe_order_n == 3u &&
+           vgic_probe_order[0] == 44u &&
+           vgic_probe_order[1] == 46u &&
+           vgic_probe_order[2] == 45u &&
+           vgic_probe_rpr_before == 0x40u &&
+           vgic_probe_rpr_after == 0x40u &&
+           vgic_probe_rpr_nested == 0x20u &&
+           vgic_probe_rpr_post_nest == 0x40u &&
+           rpr_idle == 0xFFu);
+    if (ok1) {
+        puts_uart("vgic prio-preempt OK\n");
+    } else {
+        puts_uart("vgic prio-preempt FAIL rpr=");
+        put_hex64(((u64)vgic_probe_rpr_before << 32) |
+                  ((u64)vgic_probe_rpr_after << 24) |
+                  ((u64)vgic_probe_rpr_nested << 16) |
+                  ((u64)vgic_probe_rpr_post_nest << 8) | rpr_idle);
+        puts_uart(" ord=");
+        put_hex64(((u64)vgic_probe_order_n << 24) |
+                  ((u64)vgic_probe_order[0] << 16) |
+                  ((u64)vgic_probe_order[1] << 8) |
+                  vgic_probe_order[2]);
+        puts_uart("\n");
+    }
+
+    vgic_probe_order_n = 0u;
+    vgic_test_count = 0u;
+    for (i = 0; i < 6u; i++)
+        vgic_spi_enable_prio(ids[i], prios[i]);
+    vgic_probe_mode = VGIC_PROBE_ORDER;
+    __asm__ volatile("msr daifset, #2; isb" ::: "memory");
+    for (i = 0; i < 6u; i++)
+        vgic_spi_pend_raw(ids[i]);
+    __asm__ volatile("msr daifclr, #2; isb" ::: "memory");
+
+    start = vtimer_now();
+    limit = 2ULL * vtimer_freq();
+    if (limit == 0ULL)
+        limit = 0x2000000ULL;
+    while (vgic_test_count < 6u && (vtimer_now() - start) < limit)
+        __asm__ volatile("nop" ::: "memory");
+    vgic_probe_mode = VGIC_PROBE_NONE;
+    for (i = 0; i < 6u; i++)
+        vgic_spi_disable_clear(ids[i]);
+
+    ok2 = (vgic_test_count == 6u && vgic_probe_order_n == 6u);
+    for (i = 0; ok2 && i < 6u; i++) {
+        if (vgic_probe_order[i] != want_order[i])
+            ok2 = 0;
+    }
+    if (ok2) {
+        puts_uart("vgic prio-overflow OK\n");
+    } else {
+        puts_uart("vgic prio-overflow FAIL ord=");
+        for (i = 0; i < 6u; i++) {
+            put_hex64(vgic_probe_order[i]);
+            uart_putc(' ');
+        }
+        puts_uart("\n");
+    }
+}
+
+static void cmd_vgicyield(void)
+{
+    u64 start, limit;
+    unsigned int rpr_idle;
+
+    vgic_probe_seen44 = 0u;
+    vgic_probe_rpr_before = 0u;
+    vgic_probe_rpr_after = 0u;
+    vgic_spi_enable_prio(44u, 0x40u);
+    vgic_probe_mode = VGIC_PROBE_YIELD;
+    vgic_spi_pend_raw(44u);
+
+    start = vtimer_now();
+    limit = 2ULL * vtimer_freq();
+    if (limit == 0ULL)
+        limit = 0x2000000ULL;
+    while (!vgic_probe_seen44 && (vtimer_now() - start) < limit)
+        __asm__ volatile("nop" ::: "memory");
+    vgic_probe_mode = VGIC_PROBE_NONE;
+    vgic_spi_disable_clear(44u);
+    rpr_idle = gic_read_rpr();
+
+    if (vgic_probe_seen44 &&
+        vgic_probe_rpr_before == 0x40u &&
+        vgic_probe_rpr_after == 0x40u &&
+        rpr_idle == 0xFFu) {
+        puts_uart("vgic yield-active OK\n");
+    } else {
+        puts_uart("vgic yield-active FAIL rpr=");
+        put_hex64(((u64)vgic_probe_rpr_before << 16) |
+                  ((u64)vgic_probe_rpr_after << 8) | rpr_idle);
+        puts_uart("\n");
+    }
+}
+
+static void put_dec(unsigned int v)
+{
+    char buf[12];
+    int i = 0;
+
+    if (v == 0u) {
+        uart_putc('0');
+        return;
+    }
+    while (v > 0u && i < 11) {
+        buf[i++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    }
+    while (i > 0)
+        uart_putc(buf[--i]);
+}
+
+static void cmd_vgicdrop(void)
+{
+    unsigned int id, last_cnt = 0u;
+    u64 start, quiet, limit;
+
+    for (id = 0; id < 4u; id++)
+        vgic_test_seen[id] = 0u;
+    vgic_test_count = 0u;
+    for (id = 40u; id < 112u; id++)
+        vgic_spi_enable_prio(id, 0x40u);
+
+    vgic_probe_mode = VGIC_PROBE_NONE;
+    __asm__ volatile("msr daifset, #2; isb" ::: "memory");
+    for (id = 40u; id < 112u; id++)
+        vgic_spi_pend_raw(id);
+    __asm__ volatile("msr daifclr, #2; isb" ::: "memory");
+
+    start = vtimer_now();
+    quiet = start;
+    limit = 2ULL * vtimer_freq();
+    if (limit == 0ULL)
+        limit = 0x2000000ULL;
+    while ((vtimer_now() - start) < limit) {
+        if (vgic_test_count != last_cnt) {
+            last_cnt = vgic_test_count;
+            quiet = vtimer_now();
+        } else if (last_cnt > 0u &&
+                   (vtimer_now() - quiet) > (vtimer_freq() / 5ULL)) {
+            break;
+        }
+        __asm__ volatile("nop" ::: "memory");
+    }
+    for (id = 40u; id < 112u; id++)
+        vgic_spi_disable_clear(id);
+
+    puts_uart("vgic drop-probe seen=");
+    put_dec(vgic_test_count);
+    puts_uart(" total=72\n");
+}
+
 static void cmd_exit(void)
 {
     hvc_exit();
@@ -460,6 +754,9 @@ static const struct {
     { "smctest",  cmd_smctest },
     { "cntptest", cmd_cntptest },
     { "vgictest", cmd_vgictest },
+    { "vgicprio", cmd_vgicprio },
+    { "vgicyield", cmd_vgicyield },
+    { "vgicdrop", cmd_vgicdrop },
     { "selftest", cmd_selftest },
     { "host",     cmd_host },
     { "xvm",      cmd_xvm },

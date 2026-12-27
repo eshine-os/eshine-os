@@ -5,6 +5,7 @@
 
 #include "kernel/include/types.h"
 #include "platform/platform.h"
+#include "drivers/include/vgic_ctx.h"
 #include <stdbool.h>
 
 #define GICD_BASE       PLAT_GICD_BASE
@@ -27,23 +28,6 @@
 void vgic_route_ext(bool pending);
 #define IAR_SPURIOUS    1023UL
 
-#define ICH_HCR_EN      (1UL << 0)
-#define ICH_HCR_UIE     (1UL << 1)
-#define ICH_HCR_LRENPIE (1UL << 2)
-#define ICH_HCR_NPIE    (1UL << 3)
-
-#define ICH_MISR_EOI    (1UL << 0)
-#define ICH_MISR_U      (1UL << 1)
-#define ICH_MISR_LRENP  (1UL << 2)
-#define ICH_MISR_NP     (1UL << 3)
-
-#define ICH_VMCR_VENG1  (1UL << 1)
-#define ICH_LR_GROUP1   (1UL << 60)
-#define ICH_LR_HW       (1UL << 61)
-#define ICH_LR_PENDING  (1UL << 62)
-#define ICH_LR_ACTIVE   (1UL << 63)
-#define ICH_LR_STATE_MASK (3UL << 62)
-
 /* Keep IRQs routed to EL2 when returning to the host. */
 #define HCR_EL2_HOST 0x10UL
 
@@ -51,7 +35,11 @@ struct vcpu;
 
 void gicv3_init(void);
 u64  gicr_for_cpu(u32 cpu);
+u64  gic_vif_vtr(void);
 u32  gic_vif_lrs(void);
+u32  gic_vif_pre_bits(void);
+u32  gic_vif_pri_bits(void);
+u32  gic_vif_aprs(void);
 void gicv3_secondary_init(u32 cpu);
 u64  gicv3_claim(void);
 bool gicv3_quiesce_spi(u32 intid);
@@ -61,11 +49,16 @@ void gicv3_send_sgi(u32 cpu, u32 sgi);
 
 u64  vgic_read_lr(u32 idx);
 void vgic_write_lr(u32 idx, u64 val);
+u32  vgic_read_ap0r(u32 idx);
+void vgic_write_ap0r(u32 idx, u32 val);
+u32  vgic_read_ap1r(u32 idx);
+void vgic_write_ap1r(u32 idx, u32 val);
 u64  vgic_read_hcr(void);
 void vgic_write_hcr(u64 val);
 u64  vgic_read_misr(void);
 void vgic_mi_disarm(void);
 
+void vgic_vcpu_reset(struct vcpu *v);
 void vgic_vcpu_load(struct vcpu *v);
 void vgic_vcpu_save(struct vcpu *v);
 void vgic_vcpu_inject_lr(struct vcpu *v, u64 lr);

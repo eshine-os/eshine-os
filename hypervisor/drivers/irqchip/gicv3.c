@@ -57,14 +57,45 @@ static void ppi_configure(u64 sgi_base, u32 mask)
     wr32(sgi_base + GICR_ISENABLER0, mask);
 }
 
-u32 gic_vif_lrs(void)
+static inline struct vgic_pend_refs vgic_pend_refs_of(struct vcpu *v)
+{
+    return (struct vgic_pend_refs) {
+        .q = v->vgic_pend_q,
+        .head = &v->vgic_pend_head,
+        .tail = &v->vgic_pend_tail,
+        .count = &v->vgic_pend_count,
+        .peak = &v->vgic_pend_peak,
+        .enq = &v->vgic_overflow_enq,
+        .drop = &v->vgic_overflow_drop,
+    };
+}
+
+u64 gic_vif_vtr(void)
 {
     u64 vtr;
-    u32 n;
 
     __asm__ volatile("mrs %0, ich_vtr_el2" : "=r"(vtr));
-    n = (u32)(vtr & 0x1FUL) + 1u;
-    return n > VGIC_MAX_LRS ? VGIC_MAX_LRS : n;
+    return vtr;
+}
+
+u32 gic_vif_lrs(void)
+{
+    return vgic_vtr_nr_lrs(gic_vif_vtr());
+}
+
+u32 gic_vif_pre_bits(void)
+{
+    return vgic_vtr_pre_bits(gic_vif_vtr());
+}
+
+u32 gic_vif_pri_bits(void)
+{
+    return vgic_vtr_pri_bits(gic_vif_vtr());
+}
+
+u32 gic_vif_aprs(void)
+{
+    return vgic_vtr_nr_aprs(gic_vif_vtr());
 }
 
 #define VGIC_LRS(op) \
@@ -98,6 +129,68 @@ void vgic_write_lr(u32 idx, u64 val)
     }
 }
 
+u32 vgic_read_ap0r(u32 idx)
+{
+    u64 val = 0;
+
+    if (idx >= gic_vif_aprs())
+        return 0;
+    switch (idx) {
+    case 0: __asm__ volatile("mrs %0, ich_ap0r0_el2" : "=r"(val)); break;
+    case 1: __asm__ volatile("mrs %0, ich_ap0r1_el2" : "=r"(val)); break;
+    case 2: __asm__ volatile("mrs %0, ich_ap0r2_el2" : "=r"(val)); break;
+    case 3: __asm__ volatile("mrs %0, ich_ap0r3_el2" : "=r"(val)); break;
+    default: break;
+    }
+    return (u32)val;
+}
+
+void vgic_write_ap0r(u32 idx, u32 val)
+{
+    u64 v = val;
+
+    if (idx >= gic_vif_aprs())
+        return;
+    switch (idx) {
+    case 0: __asm__ volatile("msr ich_ap0r0_el2, %0" :: "r"(v)); break;
+    case 1: __asm__ volatile("msr ich_ap0r1_el2, %0" :: "r"(v)); break;
+    case 2: __asm__ volatile("msr ich_ap0r2_el2, %0" :: "r"(v)); break;
+    case 3: __asm__ volatile("msr ich_ap0r3_el2, %0" :: "r"(v)); break;
+    default: break;
+    }
+}
+
+u32 vgic_read_ap1r(u32 idx)
+{
+    u64 val = 0;
+
+    if (idx >= gic_vif_aprs())
+        return 0;
+    switch (idx) {
+    case 0: __asm__ volatile("mrs %0, ich_ap1r0_el2" : "=r"(val)); break;
+    case 1: __asm__ volatile("mrs %0, ich_ap1r1_el2" : "=r"(val)); break;
+    case 2: __asm__ volatile("mrs %0, ich_ap1r2_el2" : "=r"(val)); break;
+    case 3: __asm__ volatile("mrs %0, ich_ap1r3_el2" : "=r"(val)); break;
+    default: break;
+    }
+    return (u32)val;
+}
+
+void vgic_write_ap1r(u32 idx, u32 val)
+{
+    u64 v = val;
+
+    if (idx >= gic_vif_aprs())
+        return;
+    switch (idx) {
+    case 0: __asm__ volatile("msr ich_ap1r0_el2, %0" :: "r"(v)); break;
+    case 1: __asm__ volatile("msr ich_ap1r1_el2, %0" :: "r"(v)); break;
+    case 2: __asm__ volatile("msr ich_ap1r2_el2, %0" :: "r"(v)); break;
+    case 3: __asm__ volatile("msr ich_ap1r3_el2, %0" :: "r"(v)); break;
+    default: break;
+    }
+}
+
 u64 vgic_read_hcr(void)
 {
     u64 v;
@@ -121,7 +214,9 @@ u64 vgic_read_misr(void)
 
 void vgic_mi_disarm(void)
 {
-    vgic_write_hcr(ICH_HCR_EN);
+    u64 hcr = vgic_read_hcr();
+
+    vgic_write_hcr(vgic_hcr_disarm_mi(hcr, cur_vcpu != NULL));
     __asm__ volatile("isb");
 }
 
@@ -234,15 +329,48 @@ void gicv3_init(void)
 
 void vgic_enable(void)
 {
-    u32 nr = gic_vif_lrs();
+    u32 nr_lrs = gic_vif_lrs();
+    u32 nr_aprs = gic_vif_aprs();
     u32 i;
 
-    for (i = 0; i < nr; i++)
-        vgic_write_lr(i, 0UL);
-    __asm__ volatile("msr ich_vmcr_el2, %0"
-                     :: "r"((0xFFUL << 24) | ICH_VMCR_VENG1));
-    vgic_write_hcr(ICH_HCR_EN);
+    vgic_write_hcr(VGIC_HCR_HOST_IDLE);
     __asm__ volatile("isb");
+    __asm__ volatile("msr ich_vmcr_el2, %0" :: "r"(VGIC_VMCR_RESET));
+    for (i = 0; i < nr_aprs; i++) {
+        vgic_write_ap0r(i, VGIC_AP_RESET);
+        vgic_write_ap1r(i, VGIC_AP_RESET);
+    }
+    for (i = 0; i < nr_lrs; i++)
+        vgic_write_lr(i, VGIC_LR_RESET);
+    __asm__ volatile("isb");
+}
+
+void vgic_vcpu_reset(struct vcpu *v)
+{
+    u64 flags;
+    u32 i;
+
+    if (!v)
+        return;
+    flags = vgic_vcpu_lock(v);
+    v->vmcr = VGIC_VMCR_RESET;
+    for (i = 0; i < VGIC_MAX_APRS; i++) {
+        v->vgic_ap0r[i] = VGIC_AP_RESET;
+        v->vgic_ap1r[i] = VGIC_AP_RESET;
+    }
+    for (i = 0; i < VGIC_MAX_LRS; i++)
+        v->vgic_lrs[i] = VGIC_LR_RESET;
+    for (i = 0; i < VGIC_PEND_Q_CAP; i++)
+        v->vgic_pend_q[i] = 0UL;
+    v->vgic_pend_head = 0u;
+    v->vgic_pend_tail = 0u;
+    v->vgic_pend_count = 0u;
+    v->vgic_pend_peak = 0u;
+    v->vgic_mi_count = 0UL;
+    v->vgic_overflow_enq = 0UL;
+    v->vgic_overflow_drop = 0UL;
+    v->vgic_eoi_count = 0UL;
+    vgic_vcpu_unlock(v, flags);
 }
 
 void vgic_wake_waiter(void)
@@ -252,54 +380,18 @@ void vgic_wake_waiter(void)
     gicv3_eoi_drop(GIC_PPI_VTIMER);
 }
 
-static bool vgic_pend_contains_locked(const struct vcpu *v, u32 vintid)
-{
-    u32 k;
-
-    for (k = 0; k < v->vgic_pend_count; k++) {
-        u32 idx = (v->vgic_pend_head + k) & VGIC_PEND_Q_MASK;
-
-        if ((u32)v->vgic_pend_q[idx] == vintid)
-            return true;
-    }
-    return false;
-}
-
 static void vgic_pend_push_locked(struct vcpu *v, u64 lr, bool count_enq)
 {
-    if (vgic_pend_contains_locked(v, (u32)lr))
-        return;
-    if (v->vgic_pend_count >= VGIC_PEND_Q_CAP) {
-        v->vgic_overflow_drop++;
-        return;
-    }
-    v->vgic_pend_q[v->vgic_pend_tail] = lr;
-    v->vgic_pend_tail = (u16)((v->vgic_pend_tail + 1u) & VGIC_PEND_Q_MASK);
-    v->vgic_pend_count++;
-    if (count_enq) {
-        v->vgic_overflow_enq++;
-        if (v->vgic_pend_count > v->vgic_pend_peak)
-            v->vgic_pend_peak = v->vgic_pend_count;
-    }
+    struct vgic_pend_refs pq = vgic_pend_refs_of(v);
+
+    vgic_pend_push(&pq, lr, count_enq);
 }
 
 static void vgic_pend_remove_intid_locked(struct vcpu *v, u32 vintid)
 {
-    u32 n = v->vgic_pend_count;
-    u32 k;
+    struct vgic_pend_refs pq = vgic_pend_refs_of(v);
 
-    for (k = 0; k < n; k++) {
-        u64 lr = v->vgic_pend_q[v->vgic_pend_head];
-
-        v->vgic_pend_head = (u16)((v->vgic_pend_head + 1u) & VGIC_PEND_Q_MASK);
-        v->vgic_pend_count--;
-        if ((u32)lr != vintid) {
-            v->vgic_pend_q[v->vgic_pend_tail] = lr;
-            v->vgic_pend_tail =
-                (u16)((v->vgic_pend_tail + 1u) & VGIC_PEND_Q_MASK);
-            v->vgic_pend_count++;
-        }
-    }
+    vgic_pend_remove_intid(&pq, vintid);
 }
 
 /*
@@ -312,32 +404,23 @@ static void vgic_pend_remove_intid_locked(struct vcpu *v, u32 vintid)
 static int vgic_hw_try_load_locked(u64 lr)
 {
     u32 nr = gic_vif_lrs();
-    u32 vintid = (u32)lr;
-    u32 free_slot = nr;
+    u64 orig[VGIC_MAX_LRS];
+    u64 lrs[VGIC_MAX_LRS];
     u32 i;
+    int rc;
 
     for (i = 0; i < nr; i++) {
-        u64 cur = vgic_read_lr(i);
-        u64 st = (cur >> 62) & 3UL;
-
-        if (st == 0UL) {
-            if (free_slot == nr)
-                free_slot = i;
-        } else if ((u32)cur == vintid) {
-            if (st == 1UL || st == 3UL)
-                return 1;
-            if (!(cur & ICH_LR_HW) && !(lr & ICH_LR_HW)) {
-                vgic_write_lr(i, cur | ICH_LR_PENDING);
-                return 1;
-            }
-            return -1;
+        orig[i] = vgic_read_lr(i);
+        lrs[i] = orig[i];
+    }
+    rc = vgic_hw_try_load(lrs, nr, lr);
+    if (rc == 1) {
+        for (i = 0; i < nr; i++) {
+            if (lrs[i] != orig[i])
+                vgic_write_lr(i, lrs[i]);
         }
     }
-    if (free_slot < nr) {
-        vgic_write_lr(free_slot, lr);
-        return 1;
-    }
-    return 0;
+    return rc;
 }
 
 static bool vgic_hw_has_pending_intid(u32 vintid)
@@ -347,9 +430,9 @@ static bool vgic_hw_has_pending_intid(u32 vintid)
 
     for (i = 0; i < nr; i++) {
         u64 cur = vgic_read_lr(i);
-        u64 st = (cur >> 62) & 3UL;
+        u32 st = vgic_lr_state(cur);
 
-        if ((st == 1UL || st == 3UL) && (u32)cur == vintid)
+        if ((st == 1u || st == 3u) && vgic_lr_vintid(cur) == vintid)
             return true;
     }
     return false;
@@ -357,19 +440,22 @@ static bool vgic_hw_has_pending_intid(u32 vintid)
 
 static void vgic_vcpu_drain_locked(struct vcpu *v)
 {
-    u32 n = v->vgic_pend_count;
-    u32 k;
+    struct vgic_pend_refs pq = vgic_pend_refs_of(v);
+    u32 nr = gic_vif_lrs();
+    u64 orig[VGIC_MAX_LRS];
+    u64 lrs[VGIC_MAX_LRS];
+    u32 i;
 
-    for (k = 0; k < n; k++) {
-        u64 lr = v->vgic_pend_q[v->vgic_pend_head];
-        int rc = vgic_hw_try_load_locked(lr);
-
-        if (rc == 0)
-            break;
-        v->vgic_pend_head = (u16)((v->vgic_pend_head + 1u) & VGIC_PEND_Q_MASK);
-        v->vgic_pend_count--;
-        if (rc < 0)
-            vgic_pend_push_locked(v, lr, false);
+    if (v->vgic_pend_count == 0u)
+        return;
+    for (i = 0; i < nr; i++) {
+        orig[i] = vgic_read_lr(i);
+        lrs[i] = orig[i];
+    }
+    vgic_drain_lrs(&pq, lrs, nr);
+    for (i = 0; i < nr; i++) {
+        if (lrs[i] != orig[i])
+            vgic_write_lr(i, lrs[i]);
     }
 }
 
@@ -380,37 +466,35 @@ static void vgic_vcpu_drain_locked(struct vcpu *v)
 static void vgic_sync_mi_locked(struct vcpu *v)
 {
     u32 nr = gic_vif_lrs();
-    u32 pending = 0, active = 0, i;
-    u64 hcr = ICH_HCR_EN;
+    u64 lrs[VGIC_MAX_LRS];
+    u64 cur_hcr, hcr;
+    u32 i;
 
-    if (v->vgic_pend_count > 0u) {
-        for (i = 0; i < nr; i++) {
-            u64 st = (vgic_read_lr(i) >> 62) & 3UL;
-
-            if (st == 1UL || st == 3UL)
-                pending++;
-            else if (st == 2UL)
-                active++;
-        }
-        if (pending > 0u)
-            hcr |= ICH_HCR_NPIE;
-        else if (active > 1u)
-            hcr |= ICH_HCR_UIE;
-    }
+    cur_hcr = vgic_read_hcr();
+    v->vgic_eoi_count += vgic_hcr_eoi_count(cur_hcr);
+    for (i = 0; i < nr; i++)
+        lrs[i] = vgic_read_lr(i);
+    hcr = vgic_compute_hcr(lrs, nr, v->vgic_pend_count);
     vgic_write_hcr(hcr);
     __asm__ volatile("isb");
 }
 
 void vgic_vcpu_load(struct vcpu *v)
 {
-    u32 nr = gic_vif_lrs();
+    u32 nr_lrs = gic_vif_lrs();
+    u32 nr_aprs = gic_vif_aprs();
     u64 flags;
     u32 i;
 
     flags = vgic_vcpu_lock(v);
-    for (i = 0; i < nr; i++)
-        vgic_write_lr(i, v->vgic_lrs[i]);
+    vgic_write_hcr(VGIC_HCR_HOST_IDLE);
     __asm__ volatile("msr ich_vmcr_el2, %0" :: "r"(v->vmcr));
+    for (i = 0; i < nr_aprs; i++) {
+        vgic_write_ap0r(i, v->vgic_ap0r[i]);
+        vgic_write_ap1r(i, v->vgic_ap1r[i]);
+    }
+    for (i = 0; i < nr_lrs; i++)
+        vgic_write_lr(i, v->vgic_lrs[i]);
     vgic_vcpu_drain_locked(v);
     vgic_sync_mi_locked(v);
     vgic_vcpu_unlock(v, flags);
@@ -418,17 +502,28 @@ void vgic_vcpu_load(struct vcpu *v)
 
 void vgic_vcpu_save(struct vcpu *v)
 {
-    u32 nr = gic_vif_lrs();
-    u64 flags;
+    u32 nr_lrs = gic_vif_lrs();
+    u32 nr_aprs = gic_vif_aprs();
+    u64 flags, hcr;
     u32 i;
 
     flags = vgic_vcpu_lock(v);
-    vgic_write_hcr(ICH_HCR_EN);
-    for (i = 0; i < nr; i++) {
-        v->vgic_lrs[i] = vgic_read_lr(i);
-        vgic_write_lr(i, 0UL);
-    }
+    hcr = vgic_read_hcr();
+    v->vgic_eoi_count += vgic_hcr_eoi_count(hcr);
+    vgic_write_hcr(VGIC_HCR_HOST_IDLE);
+    __asm__ volatile("isb");
     __asm__ volatile("mrs %0, ich_vmcr_el2" : "=r"(v->vmcr));
+    __asm__ volatile("msr ich_vmcr_el2, %0" :: "r"(VGIC_VMCR_RESET));
+    for (i = 0; i < nr_aprs; i++) {
+        v->vgic_ap0r[i] = vgic_read_ap0r(i);
+        v->vgic_ap1r[i] = vgic_read_ap1r(i);
+        vgic_write_ap0r(i, VGIC_AP_RESET);
+        vgic_write_ap1r(i, VGIC_AP_RESET);
+    }
+    for (i = 0; i < nr_lrs; i++) {
+        v->vgic_lrs[i] = vgic_read_lr(i);
+        vgic_write_lr(i, VGIC_LR_RESET);
+    }
     __asm__ volatile("isb");
     vgic_vcpu_unlock(v, flags);
 }
@@ -442,10 +537,12 @@ void vgic_vcpu_inject_lr(struct vcpu *v, u64 lr)
     flags = vgic_vcpu_lock(v);
     if (v == cur_vcpu) {
         if (v->vgic_pend_count == 0u) {
-            if (vgic_hw_try_load_locked(lr) != 1)
+            if (vgic_hw_try_load_locked(lr) != 1) {
                 vgic_pend_push_locked(v, lr, true);
+                vgic_vcpu_drain_locked(v);
+            }
         } else {
-            if (!vgic_hw_has_pending_intid((u32)lr))
+            if (!vgic_hw_has_pending_intid(vgic_lr_vintid(lr)))
                 vgic_pend_push_locked(v, lr, true);
             vgic_vcpu_drain_locked(v);
         }
@@ -478,6 +575,7 @@ void vgic_handle_mi(struct vcpu *v)
     vgic_vcpu_drain_locked(v);
     vgic_sync_mi_locked(v);
     if (vgic_read_misr() != 0UL) {
+        v->vgic_eoi_count += vgic_hcr_eoi_count(vgic_read_hcr());
         vgic_write_hcr(ICH_HCR_EN);
         __asm__ volatile("isb");
     }
@@ -630,10 +728,19 @@ void vgic_inject_vnet(void)
 
 void vgic_dump_stats(void)
 {
-    u32 id, vi;
+    u64 vtr = gic_vif_vtr();
+    u64 hw_vmcr, hw_ap0 = 0, hw_ap1 = 0;
+    u32 nr_aprs = vgic_vtr_nr_aprs(vtr);
+    u32 id, vi, i;
+
+    __asm__ volatile("mrs %0, ich_vmcr_el2" : "=r"(hw_vmcr));
+    for (i = 0; i < nr_aprs; i++) {
+        hw_ap0 |= vgic_read_ap0r(i);
+        hw_ap1 |= vgic_read_ap1r(i);
+    }
 
     console_puts("vgic: nr_lrs=");
-    util_putdec(gic_vif_lrs());
+    util_putdec(vgic_vtr_nr_lrs(vtr));
     console_puts(" spi_banks=");
     util_putdec(VGIC_SPI_WORDS);
     console_puts(" spi_count=");
@@ -642,6 +749,22 @@ void vgic_dump_stats(void)
     console_puthex(vgic_read_hcr());
     console_puts(" misr=0x");
     console_puthex(vgic_read_misr());
+    console_puts("\n");
+
+    console_puts("vgic-hw: vtr=0x");
+    console_puthex(vtr);
+    console_puts(" pre_bits=");
+    util_putdec(vgic_vtr_pre_bits(vtr));
+    console_puts(" pri_bits=");
+    util_putdec(vgic_vtr_pri_bits(vtr));
+    console_puts(" nr_aprs=");
+    util_putdec(nr_aprs);
+    console_puts(" vmcr=0x");
+    console_puthex(hw_vmcr);
+    console_puts(" ap0=0x");
+    console_puthex(hw_ap0);
+    console_puts(" ap1=0x");
+    console_puthex(hw_ap1);
     console_puts("\n");
 
     for (id = 0; id < ESHINE_MAX_VMS; id++) {
@@ -653,9 +776,16 @@ void vgic_dump_stats(void)
             u64 mi = v->vgic_mi_count;
             u64 enq = v->vgic_overflow_enq;
             u64 drop = v->vgic_overflow_drop;
+            u64 eoi = v->vgic_eoi_count;
+            u64 vmcr = v->vmcr;
+            u64 ap0 = 0, ap1 = 0;
             u32 peak = v->vgic_pend_peak;
             u32 pend = v->vgic_pend_count;
 
+            for (i = 0; i < nr_aprs; i++) {
+                ap0 |= v->vgic_ap0r[i];
+                ap1 |= v->vgic_ap1r[i];
+            }
             vgic_vcpu_unlock(v, flags);
             console_puts("vm");
             util_putdec(id);
@@ -671,6 +801,14 @@ void vgic_dump_stats(void)
             util_putdec(pend);
             console_puts(" drop=");
             util_putdec(drop);
+            console_puts(" eoi=");
+            util_putdec(eoi);
+            console_puts(" vmcr=0x");
+            console_puthex(vmcr);
+            console_puts(" ap0=0x");
+            console_puthex(ap0);
+            console_puts(" ap1=0x");
+            console_puthex(ap1);
             console_puts("\n");
         }
     }

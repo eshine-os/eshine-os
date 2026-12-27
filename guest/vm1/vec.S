@@ -50,7 +50,14 @@ guest_irq:
     stp     x3,  x4,  [sp, #-16]!
     stp     x1,  x2,  [sp, #-16]!
     str     x0,  [sp, #-16]!
+    mrs     x1,  elr_el1
+    mrs     x2,  spsr_el1
+    stp     x1,  x2,  [sp, #-16]!
     bl      guest_irq_c
+    msr     daifset, #2
+    ldp     x1,  x2,  [sp], #16
+    msr     elr_el1,  x1
+    msr     spsr_el1, x2
     ldr     x0,  [sp], #16
     ldp     x1,  x2,  [sp], #16
     ldp     x3,  x4,  [sp], #16

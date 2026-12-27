@@ -6,6 +6,7 @@
 #include "arch/arm64/include/percpu.h"
 #include "platform/platform.h"
 #include "drivers/include/vgic.h"
+#include "drivers/include/vgic_ctx.h"
 #include "kernel/include/types.h"
 
 /*
@@ -57,6 +58,9 @@ struct vcpu {
     u64 vgic_mi_count;
     u64 vgic_overflow_enq;
     u64 vgic_overflow_drop;
+    u32 vgic_ap0r[VGIC_MAX_APRS];
+    u32 vgic_ap1r[VGIC_MAX_APRS];
+    u64 vgic_eoi_count;
     /* Guest EL1/EL0 system registers saved across vCPU switches. */
     u64 ttbr1_el1;
     u64 mair_el1;
