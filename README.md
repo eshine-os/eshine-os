@@ -16,7 +16,7 @@ Run a custom SMP RTOS, `PREEMPT_RT` Linux 6.6, and standard Linux 6.6 side by si
 - **Hardware-assisted memory & device isolation** — EL2 Stage-1 `W^X` and multi-window Stage-2 isolation/reclamation, plus optional EL2 SMMUv3 + GICv3 ITS concurrent dual-Linux NVMe passthrough with in-flight read draining, PCI FLR, and offline `ioswap`.
 - **Reproducible verification** — 74 automated QEMU checks (72 regular CI gates + 2 heavy release gates, strict zero-skip/zero-flaky), plus dedicated SMMUv3/ITS I/O passthrough scripts.
 
-> **Current scope:** Verified on QEMU `virt`. An RK3588 build and boot bundle are available ([guide](docs/rk3588.md)); on-board boot and latency validation remain pending. ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets — formal third-party certification has not started.
+> **Current scope:** Verified on QEMU `virt`. An RK3588 build and boot bundle are available ([guide](docs/rk3588.md), [build and bench record](docs/rk3588-closeout.md)); on-board boot and latency validation remain pending. ASIL (ISO 26262) and CAL (ISO/SAE 21434) levels are design targets — formal third-party certification has not started.
 
 ## QEMU NVMe passthrough demo
 

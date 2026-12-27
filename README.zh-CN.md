@@ -16,7 +16,7 @@
 - **硬件辅助隔离与设备直通**：EL2 Stage-1 `W^X` 与多窗口 Stage-2 隔离/回收；可选 EL2 SMMUv3 + GICv3 ITS 双 Linux 并发 NVMe 直通，支持停机前排空在途读、PCI FLR 与离线 `ioswap` 换盘。
 - **可复现验证**：74 项自动化 QEMU 门禁（72 项常规 CI + 2 项发布专项，严格零跳过、零波动），另附 SMMUv3/ITS 直通专项脚本。
 
-> **当前边界：** 全部验证基于 QEMU `virt`。RK3588 已提供构建配置与启动包指南（[docs/rk3588.md](docs/rk3588.md)），实板启动与时延测量待完成。ASIL（ISO 26262）与 CAL（ISO/SAE 21434）均为设计目标，第三方认证尚未启动。
+> **当前边界：** 全部验证基于 QEMU `virt`。RK3588 已提供构建配置与启动包指南（[指南](docs/rk3588.md)、[构建与实板记录表](docs/rk3588-closeout.md)），实板启动与时延测量待完成。ASIL（ISO 26262）与 CAL（ISO/SAE 21434）均为设计目标，第三方认证尚未启动。
 
 ## NVMe 直通与离线换盘演示
 
