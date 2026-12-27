@@ -157,6 +157,7 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         break;
     }
     case RT_FDOP_READ: {
+        char out[RT_FD_RDATA];
         struct rt_sock *sk = sock_ocb(req.ocb);
         u32 n;
 
@@ -169,18 +170,18 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             break;
         }
         n = req.a > sk->count ? sk->count : req.a;
-        if (n > RT_FD_RDATA)
-            n = RT_FD_RDATA;
+        if (n > sizeof(out))
+            n = sizeof(out);
         {
             u32 i;
 
             for (i = 0; i < n; i++) {
-                req.data[i] = sk->rx[sk->r];
+                out[i] = sk->rx[sk->r];
                 sk->r = (sk->r + 1) % SOCK_RX;
             }
             sk->count -= n;
         }
-        rt_msg_reply(chid, ri.rcvid, req.data, n, (long)n);
+        rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
         return;
     }
     case RT_FDOP_WRITE: {

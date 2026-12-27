@@ -211,9 +211,12 @@ def gate_user_fs_storage(ctx):
     s.expect("wrdemo: unlinked, reopen ENOENT ok", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo ls", approve=True)
+    s.expect("lsdemo: bounds ok", 45.0, start=p)
     s.expect("lsdemo: entries ok, /etc/motd in list", 45.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo fblk", approve=True)
+    s.expect("fblkdemo: bounds ok", 45.0, start=p)
+    s.expect("socket: bounds ok", 45.0, start=p)
     s.expect("fblkdemo: sector rw ok", 45.0, start=p)
 
 

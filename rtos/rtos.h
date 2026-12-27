@@ -114,6 +114,7 @@ enum { RT_WSRC_NONE = 0, RT_WSRC_RX, RT_WSRC_SEM, RT_WSRC_MUT,
        RT_WSRC_FUTX, RT_WSRC_FPI, RT_WSRC_MSG, RT_WSRC_SLEEP,
        RT_WSRC_HRTIMER };
 
+/* Byte capacities: inline request payload and separate IPC reply. */
 #define RT_FD_DATA      44u
 #define RT_FD_RDATA     64u
 struct rt_fdreq {
@@ -426,6 +427,7 @@ rt_task_t *rt_pool_base(void);
 #include "include/rt_mm.h"
 
 #include "include/rt_ipc.h"
+_Static_assert(RT_FD_RDATA <= RT_MSG_BYTES, "fd reply fits IPC");
 long rt_pipe_create(struct rt_proc *p);
 void rt_pipe_boot(void);
 void rt_blk_boot(void);

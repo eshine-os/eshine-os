@@ -695,6 +695,131 @@ void cmd_wrdemo(void)
                      : "wrdemo: unlink FAIL\n");
 }
 
+static int check_read(long fd, long count, const char *want, u32 expected)
+{
+    char buf[65];
+
+    buf[expected] = 0x55;
+    if (ux_sys3(ES_NR_fdread, fd, (long)buf, count) != expected ||
+        buf[expected] != 0x55)
+        return 0;
+    for (u32 i = 0; i < expected; i++)
+        if (buf[i] != want[i])
+            return 0;
+    return 1;
+}
+
+static int socket_bounds(void)
+{
+    const char addr[] = "\1\0/tmp/read-bounds";
+    long listener = ux_sys3(ES_NR_socket, 1, 1, 0);
+    long client = ux_sys3(ES_NR_socket, 1, 1, 0);
+    long peer = -1;
+    char data[65];
+    int ok = 0;
+
+    if (listener < 0 || client < 0 ||
+        ux_sys3(ES_NR_bind, listener, (long)addr, sizeof(addr)) ||
+        ux_sys2(ES_NR_listen, listener, 1) ||
+        ux_sys3(ES_NR_connect, client, (long)addr, sizeof(addr)))
+        goto out;
+    peer = ux_sys3(ES_NR_accept, listener, 0, 0);
+    if (peer < 0)
+        goto out;
+    for (u32 i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i + 1);
+    ok = ux_sys3(ES_NR_fdwrite, client, (long)data, 45) == 44 &&
+         ux_sys3(ES_NR_fdwrite, client, (long)(data + 44), 21) == 21 &&
+         check_read(peer, 0, data, 0) && check_read(peer, 65, data, 64) &&
+         check_read(peer, 64, data + 64, 1);
+out:
+    if (peer >= 0)
+        ux_sys1(ES_NR_fdclose, peer);
+    if (client >= 0)
+        ux_sys1(ES_NR_fdclose, client);
+    if (listener >= 0)
+        ux_sys1(ES_NR_fdclose, listener);
+    return ok;
+}
+
+static int block_bounds(long fd)
+{
+    /* Read the reference in request-sized chunks without extra writes. */
+    char data[64];
+
+    if (ux_sys3(ES_NR_lseek, fd, 0, 0) ||
+        ux_sys3(ES_NR_fdread, fd, (long)data, 44) != 44 ||
+        ux_sys3(ES_NR_fdread, fd, (long)(data + 44), 20) != 20)
+        return 0;
+    const u32 sizes[] = {44, 45, 64, 65};
+    for (u32 i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        long n = sizes[i];
+        long expected = n > 64 ? 64 : n;
+
+        if (ux_sys3(ES_NR_lseek, fd, 0, 0) ||
+            !check_read(fd, 0, data, 0) ||
+            !check_read(fd, n, data, expected) ||
+            ux_sys3(ES_NR_lseek, fd, 0, 1) != expected)
+            return 0;
+    }
+    return ux_sys3(ES_NR_lseek, fd, 449, 0) == 449 &&
+           ux_sys3(ES_NR_fdread, fd, (long)data, 64) == -ES_EINVAL &&
+           ux_sys3(ES_NR_lseek, fd, 0, 1) == 449;
+}
+
+static int check_dir_record(const char *leaf)
+{
+    char record[64];
+    long fd = ux_sys1(ES_NR_fdopen, (long)"/tmp");
+    int ok = 0;
+
+    if (fd < 0)
+        return 0;
+    if (ux_sys3(ES_NR_getdents64, fd, (long)record, 0) != -ES_EFAULT ||
+        ux_sys3(ES_NR_getdents64, fd, (long)record, 1) != -ES_EINVAL)
+        goto out;
+    for (;;) {
+        long n = ux_sys3(ES_NR_getdents64, fd, (long)record, sizeof(record));
+
+        if (n < 24 || n > 64 || n != (u8)record[16] || record[17] ||
+            record[n - 1] || (n & 7))
+            break;
+        if (ux_streq(record + 19, leaf)) {
+            ok = n == 64 && record[18] == 8;
+            break;
+        }
+    }
+out:
+    ux_sys1(ES_NR_fdclose, fd);
+    return ok;
+}
+
+static int directory_bounds(void)
+{
+    const char path[] = "/tmp/01234567890123456789012345678901234567";
+    char name[48];
+    long cur = 0, fd = ux_sys1(ES_NR_fdcreate, (long)path);
+    int found = 0;
+
+    _Static_assert(sizeof(path) == RT_FD_DATA, "maximum RAMFS path");
+    if (fd < 0)
+        return 0;
+    ux_sys1(ES_NR_fdclose, fd);
+    for (;;) {
+        long next = ux_sys4(ES_NR_fddir, cur, 0, (long)name, sizeof(name));
+
+        if (next <= cur) {
+            found = next == 0 && found == 1;
+            break;
+        }
+        if (name[sizeof(path) - 1] == 0 && ux_streq(name, path))
+            found++;
+        cur = next;
+    }
+    found = found && check_dir_record(path + 5);
+    return ux_sys1(ES_NR_fdunlink, (long)path) == 0 && found;
+}
+
 void cmd_lsdemo(void)
 {
     char name[48];
@@ -723,6 +848,7 @@ void cmd_lsdemo(void)
             name[3] == 'c' && name[4] == '/' && name[5] == 'm')
             got_motd = 1;
     }
+    ux_puts(directory_bounds() ? "lsdemo: bounds ok\n" : "lsdemo: bounds FAIL\n");
     if (n >= 4 && got_motd) {
         ux_puts("lsdemo: entries ok, /etc/motd in list\n");
     } else {
@@ -760,6 +886,8 @@ void cmd_fblkdemo(void)
         ux_puts("\n");
         return;
     }
+    ux_puts(block_bounds(fd) ? "fblkdemo: bounds ok\n" : "fblkdemo: bounds FAIL\n");
+    ux_puts(socket_bounds() ? "socket: bounds ok\n" : "socket: bounds FAIL\n");
     ux_puts("fblkdemo: sector rw ok\n");
     ux_sys1(ES_NR_fdclose, fd);
 }

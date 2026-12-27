@@ -65,11 +65,12 @@ static void srv_blkdev(void *arg)
             break;
         }
         case RT_FDOP_READ: {
+            char out[RT_FD_RDATA];
             struct blk_ocb *o = blk_ocb_get(req.ocb);
             u32 insec = (u32)(o ? o->off % 512 : 0);
             u32 n = req.a;
 
-            if (!o || n > RT_FD_RDATA || o->off >= 64 * 512) {
+            if (!o || n > sizeof(out) || o->off >= 64 * 512) {
                 r = o ? -22 : -9;
                 break;
             }
@@ -85,10 +86,10 @@ static void srv_blkdev(void *arg)
                 u32 i;
 
                 for (i = 0; i < n; i++)
-                    req.data[i] = blk_sec[insec + i];
+                    out[i] = blk_sec[insec + i];
             }
             o->off += n;
-            rt_msg_reply(chid, ri.rcvid, req.data, n, (long)n);
+            rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
             continue;
         }
         case RT_FDOP_WRITE: {

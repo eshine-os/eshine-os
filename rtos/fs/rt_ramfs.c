@@ -803,6 +803,9 @@ void rt_srv_ramfs(void *arg)
          * result.
          */
         case RT_FDOP_READDIR: {
+            /* Type byte followed by the full NUL-terminated path. */
+            char out[1u + sizeof(rf_nodes[0].path)];
+            _Static_assert(sizeof(out) <= RT_FD_RDATA, "directory reply");
             u32 cur = req.a, next = 0, k = 0;
             int answered = 0;
 
@@ -871,10 +874,10 @@ void rt_srv_ramfs(void *arg)
                                 break;
                             }
                         }
-                        req.data[0] = (char)dt;
-                        for (k = 1; k - 1 < cl && k + 1 < RT_FD_RDATA; k++)
-                            req.data[k] = c[k - 1];
-                        req.data[k] = '\0';
+                        out[0] = (char)dt;
+                        for (k = 1; k - 1 < cl && k + 1 < sizeof(out); k++)
+                            out[k] = c[k - 1];
+                        out[k] = '\0';
                         k++;
                         next = i + 1u;
                         answered = 1;
@@ -884,18 +887,18 @@ void rt_srv_ramfs(void *arg)
                 for (i = cur; i < RF_TOTAL_MAX && !answered; i++) {
                     if (!rf_nodes[i].path[0] || rf_nodes[i].is_dir)
                         continue;
-                    req.data[0] = (char)8u;
-                    for (k = 1; k + 1 < RT_FD_RDATA &&
+                    out[0] = (char)8u;
+                    for (k = 1; k + 1 < sizeof(out) &&
                                 rf_nodes[i].path[k - 1]; k++)
-                        req.data[k] = rf_nodes[i].path[k - 1];
-                    req.data[k] = '\0';
+                        out[k] = rf_nodes[i].path[k - 1];
+                    out[k] = '\0';
                     k++;
                     next = i + 1u;
                     answered = 1;
                 }
             }
             if (answered)
-                rt_msg_reply(chid, ri.rcvid, req.data, k, (long)next);
+                rt_msg_reply(chid, ri.rcvid, out, k, (long)next);
             else
                 rt_msg_reply(chid, ri.rcvid, NULL, 0, 0);
             continue;
