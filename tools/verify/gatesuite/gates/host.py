@@ -161,7 +161,7 @@ def gate_host_boot(ctx):
 
     p = ctx.mark()
     s.send("vdev stat\n")
-    s.expect("Usage: vdev [test|con", 30.0, start=p)
+    s.expect("Usage: vdev [test|lat|con <vm> <port> <msg>]", 30.0, start=p)
     s.expect("hypervisor> ", 30.0, start=p)
 
 
