@@ -138,7 +138,26 @@ void cmd_mmapflagsdemo(void)
             ok = cpid > 0 && ux_sys3(ES_NR_wait4, cpid, (long)&cst, 0) == cpid &&
                  cst == 0 &&
                  *(volatile u64 *)priv == 0x1111222233334444ULL &&
-                 *(volatile u64 *)shrd == 0xBBBBBBBBBBBBBBBBULL &&
+                 *(volatile u64 *)shrd == 0xBBBBBBBBBBBBBBBBULL;
+        }
+        if (ok) {
+            /* Reap and reuse the first free slot. The second child must
+             * see the parent copy and the previous shared write. */
+            long next = ux_sys0(ES_NR_fork);
+
+            if (next == (long)RT_FORK_MAGIC) {
+                int inherited = *(volatile u64 *)priv == 0x1111222233334444ULL &&
+                                *(volatile u64 *)shrd == 0xBBBBBBBBBBBBBBBBULL;
+
+                *(volatile u64 *)priv = 1;
+                *(volatile u64 *)shrd = 2;
+                ux_sys1(ES_NR_exit, inherited ? 0 : 1);
+            }
+            cst = 1;
+            ok = next > 0 && ux_sys3(ES_NR_wait4, next, (long)&cst, 0) == next &&
+                 next == cpid && cst == 0 &&
+                 *(volatile u64 *)priv == 0x1111222233334444ULL &&
+                 *(volatile u64 *)shrd == 2 &&
                  ux_sys2(ES_NR_munmap, priv, 4096) == 0 &&
                  ux_sys2(ES_NR_munmap, shrd, 4096) == 0;
         }

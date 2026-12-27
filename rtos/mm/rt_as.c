@@ -345,6 +345,8 @@ long rt_as_attach_shm(struct rt_proc *p, u32 id, const u64 *pages, u32 count)
         .start = base, .end = base + count * AS_PAGE,
         .kind = RT_VMA_SHM, .shm_id = id,
     };
+    /* Publish the new leaves before a peer can use the attachment. */
+    __asm__ volatile("dsb ishst" ::: "memory");
     result = (long)base;
 out:
     rt_spin_unlock(&as_mmap_lock, d);
@@ -678,6 +680,25 @@ int rt_proc_fork_as(struct rt_proc *parent, struct rt_proc *child)
     return 0;
 }
 
+/* Keep only the physical address until all CPUs have retired the old
+ * translations. The caller holds as_mmap_lock for this entire range. */
+static void as_release_mmap(struct rt_proc *p, u64 start, u64 end)
+{
+    u64 *table = p->l2[UBLK_MMAP];
+
+    if (!table || start == end)
+        return;
+    for (u64 va = start; va < end; va += AS_PAGE)
+        table[(va >> 12) & 511] &= AS_PAGE_ADDR;
+    as_tlb_flush();
+    for (u64 va = start; va < end; va += AS_PAGE) {
+        u64 *entry = &table[(va >> 12) & 511];
+
+        as_pool_free_if_owned(*entry);
+        *entry = 0;
+    }
+}
+
 int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
 {
     u32 i;
@@ -698,21 +719,7 @@ int rt_as_munmap(struct rt_proc *p, u64 start, u64 len)
         if (p->vma[i].kind == RT_VMA_SHM)
             continue;
         if (p->vma[i].start == start && p->vma[i].end == end) {
-            for (u64 va = start; va < end; va += AS_PAGE) {
-                u32 pi = (u32)((va >> 12) & 511);
-
-                if (p->l2[UBLK_MMAP])
-                    p->l2[UBLK_MMAP][pi] &= AS_PAGE_ADDR;
-            }
-            as_tlb_flush();
-            for (u64 va = start; va < end; va += AS_PAGE) {
-                u32 pi = (u32)((va >> 12) & 511);
-
-                if (p->l2[UBLK_MMAP]) {
-                    as_pool_free_if_owned(p->l2[UBLK_MMAP][pi]);
-                    p->l2[UBLK_MMAP][pi] = 0;
-                }
-            }
+            as_release_mmap(p, start, end);
             if (p->vma[i].kind == RT_VMA_ANON || p->vma[i].kind == RT_VMA_FILE)
                 rt_mpart_uncharge(p,
                     (u32)((p->vma[i].end - p->vma[i].start) / AS_PAGE));
@@ -820,12 +827,7 @@ long rt_as_mmap_flags(struct rt_proc *p, u64 hint, u64 len, u32 prot,
             u64 pg = as_pool_alloc();
 
             if (!pg) {
-                for (u64 r = va; r < a; r += AS_PAGE) {
-                    u32 pi = (u32)((r >> 12) & 511);
-
-                    as_pool_free_if_owned(p->l2[UBLK_MMAP][pi]);
-                    p->l2[UBLK_MMAP][pi] = 0;
-                }
+                as_release_mmap(p, va, a);
                 p->nvma--;
                 rt_mpart_uncharge(p, (u32)(len / AS_PAGE));
                 rc = -ES_ENOMEM;
@@ -970,15 +972,20 @@ int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot)
 {
     const u64 *kernel = (const u64 *)(rt_mm0_l0[1] & AS_PAGE_ADDR);
     const u64 nx = AS_DESC_VALID | AS_PXN | AS_UXN;
-    const u64 rx = AS_DESC_VALID | AS_PXN | AS_AP_BOTH | AS_AP_RO;
-    const u64 rw = AS_DESC_VALID | AS_PXN | AS_UXN | AS_AP_BOTH;
+    const u64 rx = AS_DESC_VALID | AS_NG | AS_PXN | AS_AP_BOTH | AS_AP_RO;
+    const u64 rw = AS_DESC_VALID | AS_NG | AS_PXN | AS_UXN | AS_AP_BOTH;
     const u64 expected = (prot & AS_PROT_EXEC) ? rx : rw;
     const u32 el1_blocks[] = {2, 3, 4, 5, AS_BLK_DTB, 9};
     u32 pi = (u32)((va >> 12) & 511);
-    u64 mask = AS_PAGE_PERMS | AS_DESC_VALID;
+    u64 mask = AS_PAGE_PERMS | AS_DESC_VALID | AS_NG;
     u64 *user = p->l2[UBLK_USER], *mmap = p->l2[UBLK_MMAP];
     u32 data = (u32)(((u64)__user_rw_start >> 12) & 511);
 
+    u64 active;
+
+    __asm__ volatile("mrs %0, ttbr0_el1" : "=r"(active));
+    if (!p->asid || active != rt_proc_ttbr(p))
+        return -1;
     if (va < AS_MMAP_BASE || va >= AS_MMAP_END || !user || !mmap ||
         (mmap[pi] & mask) != expected ||
         (user[0] & mask) != rx || (user[data] & mask) != rw)
@@ -1140,6 +1147,17 @@ void rt_proc_exit(struct rt_proc *p, int code)
 {
     p->exit_code = code;
     rt_mpart_exit_all(p);
+    /* A failed fork tears down an unpublished child on the parent's CPU.
+     * Only the exiting task must stop restoring this root before the
+     * broadcast invalidation in as_drop_image and subsequent ASID reuse. */
+    if (rt_cur->proc == p) {
+        u64 d = rt_daif_save();
+
+        rt_cur->ttbr = 0;
+        __asm__ volatile("msr ttbr0_el1, %0\n\tisb"
+                         :: "r"((u64)rt_mm0_l0) : "memory");
+        rt_daif_load(d);
+    }
     as_drop_image(p);
     as_l2_free(p);
     as_free_asid(p->asid);
