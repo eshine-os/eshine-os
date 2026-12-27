@@ -230,7 +230,8 @@ static void exec_reset(struct rt_proc *p)
     rt_fd_close_exec(p);
     sys_ptimer_exit_all(p);
     for (u32 i = 0; i < RT_SIG_MAX; i++) {
-        p->sig_hand[i] = 0;
+        if (p->sig_hand[i] != RT_SIG_IGN)
+            p->sig_hand[i] = 0;
         p->sig_rest[i] = 0;
         p->sig_flags[i] = 0;
     }

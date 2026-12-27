@@ -254,7 +254,11 @@ long sys_demo(u64 *frame)
     case RT_U_LOWDEMO:    rt_demo_low();   break;
     case RT_U_STKDEMO:    rt_demo_stk();   break;
     case RT_U_STACKCHECK: k_stackcheck(); break;
-    case RT_U_OVERFLOW:  rt_demo_overflow(); break;
+    case RT_U_OVERFLOW:
+        if (!rt_admin_overflow_allowed())
+            return -ES_EPERM;
+        rt_demo_overflow();
+        break;
     case RT_U_FPSTAT:     k_fpstat();      break;
     case RT_U_HB:
         rt_puts_u64("rtos: alive tick=", rt_ticks, "\n");

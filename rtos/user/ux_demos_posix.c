@@ -399,6 +399,22 @@ void cmd_siginfodemo(void)
         }
     }
 
+    /* An invalid user handler is a failed EL0 return, not a kernel panic. */
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        ux_sys4(ES_NR_rt_sigaction, 10, 2, 0, 0);
+        ux_sys2(ES_NR_kill, ux_sys0(ES_NR_getpid), 10);
+        ux_sys1(ES_NR_exit, 1);
+    }
+    {
+        long st = 0;
+
+        if (pid > 0 && ux_sys3(ES_NR_wait4, pid, (long)&st, 0) == pid && st == 139)
+            ux_puts("siginfo: invalid handler reaped 139 ok\n");
+        else
+            fail++;
+    }
+
     if (!fail)
         ux_puts("siginfo: all ok\n");
     else {

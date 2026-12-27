@@ -270,6 +270,9 @@ long sys_timer_create(u64 *frame)
     if (ev.notify != 4 || ev.signo == 0 || ev.signo >= RT_SIG_MAX)
         return -ES_EINVAL;
 
+    if (ev.signo == RT_SIG_STOP)
+        return -ES_ENOSYS;
+
     /* No slot is published until its ID has reached user space. */
     d = rt_spin_lock(&ptimer_slots_lock);
 select_slot:

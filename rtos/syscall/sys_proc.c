@@ -332,6 +332,7 @@ long sys_rt_sigprocmask(u64 *frame)
     if (uold && sys_copy_to_user_checked(uold, &old, sizeof(old)))
         return -ES_EFAULT;
     if (uset) {
+        set &= ~RT_SIG_FIXED;
         if (how == 0)
             p->sig_blocked |= (u32)set;
         else if (how == 1)
@@ -662,7 +663,7 @@ long sys_rt_sigsuspend(u64 *frame)
     if (sys_copy_from_user_checked(&mask, (const void *)FR(0), sizeof(mask)))
         return -ES_EFAULT;
     old = p->sig_blocked;
-    p->sig_blocked = (u32)mask;
+    p->sig_blocked = (u32)mask & ~RT_SIG_FIXED;
     /* Publish the blocked state before allowing signal delivery. */
     for (;;) {
         u64 d;

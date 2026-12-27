@@ -9,6 +9,8 @@
  */
 #include "rtos.h"
 
+bool rt_admin_overflow_allowed(void);
+
 #define RT_TICK_NS (1000000000ULL / RT_HZ)
 
 static inline int sys_ts_to_ticks_ceil(const u64 ts[2], u64 *ticks)

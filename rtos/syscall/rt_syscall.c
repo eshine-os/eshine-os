@@ -230,17 +230,27 @@ void rt_syscall_dispatch(u64 *frame)
     } else {
         FR(0) = (u64)r;
     }
-    {
-        int term = rt_sig_deliver(frame);
+}
 
-        if (term) {
-            sys_mark_console_fault();
-            rt_crash_record(rt_cur->proc, frame, 0, 0, 0,
-                            (u32)term);
-            frame[2] = (u64)(long)term;
-            sys_exit(frame);
-            __builtin_unreachable();
-        }
+/* Called with IRQs masked after EOI and after switching address spaces.
+ * An EL0 register value is user input. EL1 stack/frame checks stay in vec.S. */
+void rt_el0_return(u64 *frame)
+{
+    int term;
+
+    if (!rt_cur->proc || (frame[1] & 0x1f))
+        rt_panic_fault("invalid EL0 return mode or task");
+    term = rt_sig_deliver(frame);
+    if (!term && (frame[0] < 0x40000000UL || frame[0] >= 0x80000000UL ||
+                  (frame[0] & 3) || rt_cur->usp < 0x40200000UL ||
+                  rt_cur->usp >= 0x80000000UL))
+        term = 139;
+    if (term) {
+        sys_mark_console_fault();
+        rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, (u32)term);
+        frame[2] = (u64)term;
+        sys_exit(frame);
+        __builtin_unreachable();
     }
 }
 
@@ -261,7 +271,8 @@ void rt_el0_fault(u64 *frame)
     {
         u32 fsc = (u32)(esr & 0x3Fu);
 
-        if (fsc >= 0x04 && fsc <= 0x07 && rt_pfault(far, esr) == 0)
+        if (((esr >> 26) == 0x20 || (esr >> 26) == 0x24) &&
+            fsc >= 0x04 && fsc <= 0x07 && rt_pfault(far, esr) == 0)
             return;
     }
     if (rt_cur->proc)

@@ -3,17 +3,6 @@
 #include "rtos.h"
 #include "syscall/sys_internal.h"
 
-int rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer,
-                  u32 flags)
-{
-    if (!p || sig == 0 || sig >= RT_SIG_MAX)
-        return -22;
-    p->sig_hand[sig] = handler;
-    p->sig_rest[sig] = restorer;
-    p->sig_flags[sig] = flags & ES_SA_SUPPORTED;
-    return 0;
-}
-
 /*
  * Static per-process RT queue. Entries are never coalesced; a full ring
  * rejects the sender with -EAGAIN. sigq_lock is a leaf lock: no calls out
@@ -71,6 +60,31 @@ static int sigq_pop(struct rt_proc *p, u32 sig, struct rt_sigq_ent *out)
     return -1;
 }
 
+int rt_sig_action(struct rt_proc *p, u32 sig, u64 handler, u64 restorer,
+                  u32 flags)
+{
+    if (!p || sig == 0 || sig >= RT_SIG_MAX)
+        return -22;
+    if (RT_SIG_FIXED & (1u << sig))
+        return -ES_EINVAL;
+    u64 d = rt_spin_lock(&p->sigq_lock);
+
+    p->sig_hand[sig] = handler;
+    p->sig_rest[sig] = restorer;
+    p->sig_flags[sig] = flags & ES_SA_SUPPORTED;
+    if (handler == RT_SIG_IGN) {
+        struct rt_sigq_ent ignored;
+
+        if (sig >= ES_SIGRT_MIN)
+            while (!sigq_pop(p, sig, &ignored))
+                ;
+        p->sig_pending &= ~(1u << sig);
+        rt_cur->sig_pending &= ~(1u << sig);
+    }
+    rt_spin_unlock(&p->sigq_lock, d);
+    return 0;
+}
+
 static u32 sig_sender_pid(void)
 {
     return rt_cur->proc ? (u32)rt_cur->proc->pid : 0;
@@ -123,6 +137,10 @@ int rt_sig_kill(int pid, u32 sig)
         return -22;
     if (!p)
         return -3;
+    if (sig == RT_SIG_STOP)
+        return -ES_ENOSYS;
+    if (p->sig_hand[sig] == RT_SIG_IGN)
+        return 0;
     if (sig >= ES_SIGRT_MIN) {
         u64 d = rt_spin_lock(&p->sigq_lock);
 
@@ -148,6 +166,8 @@ static long sig_deliver_common(long pid_or_tid, u32 sig, u64 value,
 
     if (sig == 0 || sig >= RT_SIG_MAX)
         return -22;
+    if (sig == RT_SIG_STOP)
+        return -ES_ENOSYS;
     /*
      * RT signals are process-queued (FIFO, no coalescing); only standard
      * signals may be steered to a private thread face by TID. The leader's
@@ -156,6 +176,10 @@ static long sig_deliver_common(long pid_or_tid, u32 sig, u64 value,
     if (sig < ES_SIGRT_MIN) {
         t = rt_task_find_by_id((u64)pid_or_tid);
         if (t) {
+            if (!t->proc)
+                return -ES_ESRCH;
+            if (t->proc->sig_hand[sig] == RT_SIG_IGN)
+                return 0;
             t->sig_pending |= 1u << sig;
             t->sig_val = value;
             sig_wake_task_i(t, do_sched);
@@ -165,6 +189,8 @@ static long sig_deliver_common(long pid_or_tid, u32 sig, u64 value,
     p = rt_proc_lookup((int)pid_or_tid);
     if (!p)
         return -3;
+    if (p->sig_hand[sig] == RT_SIG_IGN)
+        return 0;
     if (sig >= ES_SIGRT_MIN) {
         u64 d = rt_spin_lock(&p->sigq_lock);
         int rc = sigq_push(p, sig, value, (u32)ES_SI_QUEUE, sig_sender_pid());
@@ -197,7 +223,7 @@ long rt_sig_timedwait(u32 sig, u64 ticks)
     struct rt_proc *p = rt_cur->proc;
 
     (void)ticks;
-    if (sig == 0 || sig >= RT_SIG_MAX)
+    if (sig == 0 || sig >= RT_SIG_MAX || (RT_SIG_FIXED & (1u << sig)))
         return -22;
     if (!p)
         return -22;
@@ -246,9 +272,16 @@ int rt_sig_deliver(u64 *frame)
     u64 val, rest;
     int taskface = 0;
 
-    if (!p || p->sig_active)
+    if (!p)
         return 0;
-    pend = p->sig_pending & ~p->sig_blocked;
+    /* KILL takes priority even inside a handler. Process-directed signals
+     * are consumed by the leader, matching the wakeup target. */
+    pend = p->leader == rt_cur ? p->sig_pending : 0;
+    if ((pend | rt_cur->sig_pending) & (1u << RT_SIG_KILL))
+        return 128 + RT_SIG_KILL;
+    if (p->sig_active)
+        return 0;
+    pend &= ~p->sig_blocked;
     if (rt_cur->sig_pending & ~p->sig_blocked) {
         pend = rt_cur->sig_pending & ~p->sig_blocked;
         taskface = 1;
@@ -280,6 +313,8 @@ int rt_sig_deliver(u64 *frame)
         code = p->sig_code[sig];
         sender = p->sig_sender[sig];
     }
+    if (p->sig_hand[sig] == RT_SIG_IGN)
+        return 0;
     if (!p->sig_hand[sig])
         return (int)(128 + sig);
     {
@@ -417,7 +452,7 @@ int rt_sig_restartable(void)
 
     if (!p)
         return 1;
-    pend = p->sig_pending & ~p->sig_blocked;
+    pend = p->leader == rt_cur ? p->sig_pending & ~p->sig_blocked : 0;
     if (rt_cur->sig_pending & ~p->sig_blocked)
         pend = rt_cur->sig_pending & ~p->sig_blocked;
     if (!pend)
@@ -425,7 +460,7 @@ int rt_sig_restartable(void)
     sig = 1;
     while (sig < RT_SIG_MAX && !(pend & (1u << sig)))
         sig++;
-    if (sig >= RT_SIG_MAX || !p->sig_hand[sig])
+    if (sig >= RT_SIG_MAX || p->sig_hand[sig] <= RT_SIG_IGN)
         return 1;
     return (p->sig_flags[sig] & ES_SA_RESTART) != 0;
 }

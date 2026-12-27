@@ -151,6 +151,9 @@ def gate_user_signals(ctx):
     s.expect("sig: handler ran sig=10", 60.0, start=p)
     s.expect("sig: futex restarted -> -EAGAIN ok", 30.0, start=p)
     s.expect("sigdemo: reaped code=7 ok", 45.0, start=p)
+    s.expect("sig: ignored signal and IRQ kill 137 ok", 45.0, start=p)
+    p = recipes.shell_line(ctx.s, "rtctl crashinfo", approve=True)
+    s.expect(" code 137 tick ", 45.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo sigq", approve=True)
     s.expect("sigq: queued val=48879", 45.0, start=p)
@@ -242,6 +245,7 @@ def gate_user_devices(ctx):
 def gate_user_cap_uid(ctx):
     s = ctx.s
     p = recipes.shell_line(ctx.s, "rttest demo cap", approve=True)
+    s.expect("cap: diagnostics denied ok", 45.0, start=p)
     s.expect("cap: vfs dropped, open -EPERM ok", 45.0, start=p)
     s.expect("cap: getdents64 -EPERM ok", 30.0, start=p)
     s.expect("cap: self-inc-out (no add path) ok", 30.0, start=p)

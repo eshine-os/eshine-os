@@ -543,6 +543,61 @@ static void sig_handler(long sig)
     ux_sys0(ES_NR_rt_sigreturn);
 }
 
+/* Publish readiness after the last SVC. Only an IRQ can return this
+ * CPU-bound child to the signal delivery path. */
+static void sig_irq_demo(void)
+{
+    long seg = ux_sys1(ES_NR_shm_create, 0x400);
+    long va, pid, st = 0;
+    u64 mask = RT_SIG_FIXED, actual = 0;
+    u32 *ready;
+    int sent = 0;
+
+    if (seg <= 0)
+        goto fail;
+    va = ux_sys2(ES_NR_shm_attach, seg, 0);
+    if (va < 0) {
+        ux_sys1(ES_NR_shm_destroy, seg);
+        goto fail;
+    }
+    ready = (u32 *)va;
+    __atomic_store_n(ready, 0, __ATOMIC_RELEASE);
+    pid = ux_sys0(ES_NR_fork);
+    if (pid == (long)RT_FORK_MAGIC) {
+        long self = ux_sys0(ES_NR_getpid);
+
+        if (ux_sys4(ES_NR_rt_sigaction, RT_SIG_KILL, RT_SIG_IGN, 0, 0) != -ES_EINVAL ||
+            ux_sys4(ES_NR_rt_sigaction, RT_SIG_STOP, RT_SIG_IGN, 0, 0) != -ES_EINVAL ||
+            ux_sys3(ES_NR_rt_sigprocmask, 0, (long)&mask, 0) ||
+            ux_sys3(ES_NR_rt_sigprocmask, 0, 0, (long)&actual) ||
+            (actual & mask) ||
+            ux_sys2(ES_NR_kill, self, RT_SIG_STOP) != -ES_ENOSYS ||
+            ux_sys4(ES_NR_rt_sigaction, 10, RT_SIG_IGN, 0, 0) ||
+            ux_sys2(ES_NR_kill, self, 10)) {
+            __atomic_store_n(ready, 2, __ATOMIC_RELEASE);
+            ux_sys1(ES_NR_exit, 1);
+        }
+        __atomic_store_n(ready, 1, __ATOMIC_RELEASE);
+        for (;;)
+            __asm__ volatile("yield");
+    }
+    if (pid > 0) {
+        while (!__atomic_load_n(ready, __ATOMIC_ACQUIRE))
+            ux_sys0(ES_NR_sched_yield);
+        if (__atomic_load_n(ready, __ATOMIC_ACQUIRE) == 1)
+            sent = !ux_sys2(ES_NR_kill, pid, RT_SIG_KILL);
+        ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    }
+    ux_sys1(ES_NR_shm_detach, seg);
+    ux_sys1(ES_NR_shm_destroy, seg);
+    if (sent && st == 137) {
+        ux_puts("sig: ignored signal and IRQ kill 137 ok\n");
+        return;
+    }
+fail:
+    ux_puts("sig: IRQ delivery FAIL\n");
+}
+
 void cmd_sigdemo(void)
 {
     long pid, r, st = 0;
@@ -573,12 +628,13 @@ void cmd_sigdemo(void)
     pid = ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
     ux_puts(st == 7 ? "sigdemo: reaped code=7 ok\n"
                      : "sigdemo: reap FAIL\n");
+    sig_irq_demo();
 }
 
 void cmd_shmdemo(void)
 {
     long seg, va, pid, r;
-    int st = 0;
+    u64 st = 0;
     volatile u64 *w;
 
     seg = ux_sys1(ES_NR_shm_create, 0x2000);
@@ -613,7 +669,8 @@ void cmd_shmdemo(void)
 void cmd_msgsegdemo(void)
 {
     long chid, coid, pid, rcv, seg, va, r;
-    int st = 0, i, ok = 1;
+    u64 st = 0;
+    int i, ok = 1;
     volatile u64 *w;
     struct rt_recvinfo info;
 
@@ -667,7 +724,8 @@ void cmd_msgsegdemo(void)
             ok = 0;
     ux_puts(ok ? "msgseg: 1024B via window, wire=8B ok\n"
                 : "msgseg: pattern FAIL\n");
-    ux_sys3(ES_NR_wait4, pid, (long)&st, 0);
+    if (ux_sys3(ES_NR_wait4, pid, (long)&st, 0) != pid)
+        st = 1;
     r = ux_sys1(ES_NR_shm_detach, seg);
     if (r == 0)
         r = ux_sys1(ES_NR_shm_destroy, seg);
@@ -962,7 +1020,7 @@ void cmd_mqdemo(void)
 {
     long mqd, pid, r;
     u64 v = 0;
-    int st = 0;
+    u64 st = 0;
 
     mqd = ux_sys1(ES_NR_mq_open, (long)"/mq/demo");
     if (mqd <= 0) {
@@ -998,7 +1056,7 @@ void cmd_mqdemo(void)
 void cmd_pipedemo(void)
 {
     long r, wfd, rfd, n, pid;
-    int st = 0;
+    u64 st = 0;
     char buf[64];
 
     r = ux_sys0(ES_NR_pipe);
@@ -1113,6 +1171,9 @@ void cmd_capdemo(void)
         long fd;
 
         ux_sys1(ES_NR_cap_drop, (long)CAP_VFS);
+        if (ux_sys2(ES_NR_demo, RT_U_OVERFLOW, 0) == -ES_EPERM &&
+            ux_sys2(ES_NR_demo, RT_U_CRASHINFO, 0) == -ES_EPERM)
+            ux_puts("cap: diagnostics denied ok\n");
         fd = ux_sys1(ES_NR_fdopen, (long)"/etc/motd");
         ux_puts(fd == -1 ? "cap: vfs dropped, open -EPERM ok\n"
                           : "cap: open NOT denied?!\n");

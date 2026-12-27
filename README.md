@@ -155,6 +155,8 @@ Also available: [docs/code-walkthrough.md](docs/code-walkthrough.md) *(in Chines
 
 VM0 user IPC uses opaque handles. Fork inherits client connections. Channel administration stays with the creator process, and only the receiving task can reply. Use file descriptors for device services. See the [IPC authorization matrix](docs/rtos-ipc.md).
 
+VM0 checks pending signals on return to user mode, including after an interrupt. SIGKILL cannot be masked. Job control is unavailable and SIGSTOP returns ENOSYS. See [signal and fault handling](docs/rtos-signals.md).
+
 [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports strict CI status by commit (`skip=0`, `blocked=0`, `flaky=0`). List all [72 regular and 2 heavy release gates](tools/verify/) with `python3 tools/verify/gate_suite.py --list`.
 
 | Command | Scope | Notes |

@@ -22,6 +22,20 @@ bool rt_admin_rescue(void)
     return __atomic_load_n(&state, __ATOMIC_ACQUIRE) == RUNNING;
 }
 
+bool rt_admin_overflow_allowed(void)
+{
+    static const char name[] = "overflow";
+    struct rt_proc *p = rt_cur->proc;
+
+    if (!p || p->leader != rt_cur || !p->console_shell || p->caps != CAP_ALL ||
+        !rt_admin_rescue() || request.op != RT_ADMIN_TEST)
+        return false;
+    for (u32 i = 0; i < sizeof(name); i++)
+        if (request.name[i] != name[i])
+            return false;
+    return true;
+}
+
 static const char *operation(const struct rt_admin_request *r)
 {
     unsigned n = 0;

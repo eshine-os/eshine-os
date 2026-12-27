@@ -28,6 +28,7 @@ def gate_rtos_siginfo_rt_queue(ctx):
         b"siginfo: gpr restore ok",
         b"siginfo: pc redirect ok",
         b"siginfo: unwritable stack terminated ok",
+        b"siginfo: invalid handler reaped 139 ok",
         b"siginfo: all ok",
     ):
         assert proof in output, f"missing {proof!r}"

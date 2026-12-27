@@ -160,6 +160,10 @@ struct rt_fdrename {
 #define ES_NR_rt_sigaction 134
 #define ES_NR_rt_sigreturn 139
 #define RT_SIG_MAX          32u
+#define RT_SIG_IGN          1UL
+#define RT_SIG_KILL         9u
+#define RT_SIG_STOP         19u
+#define RT_SIG_FIXED        ((1u << RT_SIG_KILL) | (1u << RT_SIG_STOP))
 
 /* Signal action flags (Linux arm64 values). Only these bits are honored. */
 #define ES_SA_SIGINFO       4u

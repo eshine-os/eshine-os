@@ -144,24 +144,10 @@ guest_park:
     mov     x2, x0
     b       .Lbk_viol
 
-.Lbk_viol_usp:
-    mov     x3, x5
-    mov     x2, x0
-    b       .Lbk_viol
-
 .Lbk_viol_elr:
     mov     x2, x0
     mov     x3, x5
     ldr     x11, [x0, #RT_KSTK_OFF]
-    b       .Lbk_viol
-
-.Lbk_viol_elr_ret:
-    mov     x3, x0
-    ldr     x2, =rt_cur_arr
-    mrs     x9, tpidr_el1
-    ldr     x2, [x2, x9, lsl #3]
-    ldr     x11, [x2, #RT_KSTK_OFF]
-    mov     x0, x2
     b       .Lbk_viol
 
 .Lbk_x30_coop:
@@ -242,6 +228,11 @@ guest_irq:
     add     sp, sp, #16
     b       .Lregs
 .Lpop:
+    /* The selected task's stack and TTBR are installed. Keep the entire
+     * EL0 frame intact until pending signals and user state are checked. */
+    ldr     x6, [sp, #8]
+    tst     x6, #0xc
+    b.eq    .Luser_return
     ldp     x5, x6, [sp], #16
     movz    x11, #0x4000, lsl #16
     cmp     x5, x11
@@ -253,36 +244,7 @@ guest_irq:
 16:
     msr     elr_el1, x5
     msr     spsr_el1, x6
-    tst     x6, #0xc
-    bne     .Lel1
-    ldr     x5, [x0, #672]
-    movz    x11, #0x4020, lsl #16
-    cmp     x5, x11
-    adr     x4, 6f
-    b.lo    .Lbk_viol_usp
-    movz    x12, #0x8000, lsl #16
-    cmp     x5, x12
-    b.hs    .Lbk_viol_usp
-6:
-    mrs     x6, tpidr_el1
-    ldr     x7, =rt_el0_tramp
-    add     x7, x7, x6, lsl #5
-    add     x7, x7, #32
-#ifdef RT_TRACE_RETURN
-    mrs     x9, tpidr_el1
-    ldr     x10, =rt_el0_tramp
-    add     x10, x10, x9, lsl #5
-    add     x10, x10, #32
-    cmp     x7, x10
-    b.eq    13f
-    mov     x3, x7
-    ldr     x2, =rt_cur_arr
-    ldr     x2, [x2, x9, lsl #3]
-    ldr     x11, [x2, #RT_KSTK_OFF]
-    adr     x4, 13f
-    b       .Lbk_viol
-#endif
-13:
+    b       .Lel1
 .Lrestore_el0:
     /*
      * x5 = user SP, x7 = this CPU's exception stack top. Keep the saved
@@ -487,21 +449,13 @@ rt_store_user_u32:
     msr     spsel, #0
 .endm
 
-.macro RT_EL0_RET
-    /*
-     * Mask interrupts until eret so a nested IRQ cannot save a partially
-     * restored frame.
-     */
+.Luser_return:
     msr     daifset, #0xf
+    mov     x0, sp
+    msr     spsel, #0
+    mov     sp, x0
+    bl      rt_el0_return
     ldp     x0, x1, [sp], #16
-    movz    x11, #0x4000, lsl #16
-    cmp     x0, x11
-    adr     x4, 68f
-    b.lo    .Lbk_viol_elr_ret
-    movz    x12, #0x8000, lsl #16
-    cmp     x0, x12
-    b.hs    .Lbk_viol_elr_ret
-68:
     msr     elr_el1, x0
     msr     spsr_el1, x1
     mrs     x0, tpidr_el1
@@ -528,7 +482,6 @@ rt_store_user_u32:
     ldr     x5, [x10, #RT_USTK_OFF]
     mov     x7, x1
     b       .Lrestore_el0
-.endm
 
 guest_el0_sync:
     RT_EL0_ENTER
@@ -540,11 +493,11 @@ guest_el0_sync:
     msr     daifclr, #0xf
     mov     x0, sp
     bl      rt_syscall_dispatch
-    RT_EL0_RET
+    b       .Luser_return
 1:  mov     x0, sp
     bl      rt_el0_fault
 
-    RT_EL0_RET
+    b       .Luser_return
 
 guest_el0_irq:
     RT_EL0_ENTER
@@ -553,7 +506,7 @@ guest_el0_irq:
     RT_SWITCH_BOOKKEEP
     b       .Lpop
 .Lel0_same:
-    RT_EL0_RET
+    b       .Luser_return
 
 .global rt_frame_init_el0
 /* x0 to x4 hold task, kernel SP, user SP, entry and argument. */
