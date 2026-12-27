@@ -24,7 +24,7 @@ class Fixture:
 class FullLinuxFixture(Fixture):
     """Use the production launcher and the default full initramfs in both slots."""
     key = "8c4g"
-    artifacts = ("8c4g",)
+    artifacts = ("8c4g", "busybox")
 
     def qemu_args(self, env, sock, gdb_port=None):
         return ["env", "-u", "ESHINE_VM1_LINUX_IMAGE", "-u", "ESHINE_VM1_INITRAMFS",
@@ -41,6 +41,7 @@ class HostFixture(Fixture):
 
 class VM0Fixture(Fixture):
     key = "vm0"
+    artifacts = ("elf", "busybox")
 
     def prepare(self, s, env: Env) -> None:
         recipes.boot_host(s, env)
@@ -50,6 +51,7 @@ class VM0Fixture(Fixture):
 class VM0BootFixture(Fixture):
     """Host only; the boot-stream scenario issues vmcreate/vmrun itself."""
     key = "vm0boot"
+    artifacts = ("elf", "busybox")
 
 
 class VM0ReadyFixture(Fixture):
@@ -116,6 +118,7 @@ class DualFixture(Fixture):
     """VM0 attached then released, VM1 booted; console on the host."""
 
     key = "dual"
+    artifacts = ("elf", "busybox")
 
     def prepare(self, s, env: Env) -> None:
         recipes.boot_host(s, env)
@@ -126,7 +129,7 @@ class DualFixture(Fixture):
 
 class MultiFixture(Fixture):
     key = "multi"
-    artifacts = ("elf", "linux")
+    artifacts = ("elf", "linux", "busybox")
 
     def prepare(self, s, env: Env) -> None:
         recipes.boot_host(s, env)

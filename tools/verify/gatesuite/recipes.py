@@ -181,13 +181,19 @@ def vm2_ready(s, env: Env, *, timeout_s: float = 300.0) -> None:
 
 def _pump_until(s, payload: str | bytes, anchor: str | bytes, *,
                 timeout_s: float, start: int, max_tries: int | None = None,
-                check_flood: bool = False, err_msg: str) -> None:
+                check_flood: bool = False,
+                forbid: bytes | None = None,
+                forbid_msg: str | None = None,
+                err_msg: str) -> None:
     deadline = time.monotonic() + timeout_s
     last: Exception | None = None
     tries = 0
     while time.monotonic() < deadline:
         if max_tries is not None and tries >= max_tries:
             break
+        if forbid is not None and forbid in s.buf[start:]:
+            raise AssertionError(
+                forbid_msg or ("forbidden prompt %r appeared" % (forbid,)))
         if check_flood and s.flooded(start):
             raise FloodError("all-space flood at console attach: %r"
                              % s.buf[start:][-500:])
@@ -199,9 +205,15 @@ def _pump_until(s, payload: str | bytes, anchor: str | bytes, *,
             return
         except TimeoutError as e:
             last = e
+            if forbid is not None and forbid in s.buf[start:]:
+                raise AssertionError(
+                    forbid_msg or ("forbidden prompt %r appeared" % (forbid,))) from e
             if check_flood and s.flooded(start):
                 raise FloodError("all-space flood at console attach: %r"
                                  % s.buf[start:][-500:])
+    if forbid is not None and forbid in s.buf[start:]:
+        raise AssertionError(
+            forbid_msg or ("forbidden prompt %r appeared" % (forbid,)))
     if check_flood and s.flooded(start):
         raise FloodError("all-space flood while waiting for %r: %r"
                          % (anchor, s.buf[start:][-500:]))
@@ -215,9 +227,18 @@ def attach_vm(s, vm_id: int, prompt: str | bytes, *,
 
     Require a complete prompt so partial boot output cannot match.
     """
-    p = s.mark()
+    prompt_b = prompt.encode() if isinstance(prompt, str) else prompt
+    reject_rescue = vm_id == 0 and b"rescue> " not in prompt_b
+    forbid = b"rescue> " if reject_rescue else None
+    forbid_msg = (
+        "unexpected rescue> prompt during VM0 attach (busybox missing from ramfs/rtos.bin)"
+        if reject_rescue else None
+    )
+    p_console = s.mark()
     s.send("vmconsole %d\n" % vm_id)
-    s.expect("console -> vm", timeout_s, start=p)
+    s.expect("console -> vm", timeout_s, start=p_console)
+    if reject_rescue and b"rescue> " in s.buf[p_console:]:
+        raise AssertionError(forbid_msg)
     if pre_sleep_s:
         time.sleep(pre_sleep_s)
     p = s.mark()
@@ -227,10 +248,12 @@ def attach_vm(s, vm_id: int, prompt: str | bytes, *,
     _pump_until(
         s, "\n", prompt, timeout_s=timeout_s, start=p, max_tries=max_tries,
         check_flood=True,
+        forbid=forbid,
+        forbid_msg=forbid_msg,
         err_msg=("wake prompt %r never appeared after %d retries; "
                  "output so far:\n%%s" % (prompt, max_tries)))
-    if vm_id == 0 and b"rescue> " in s.buf[p:]:
-        raise AssertionError("unexpected rescue during normal VM0 attachment")
+    if reject_rescue and b"rescue> " in s.buf[p:]:
+        raise AssertionError(forbid_msg)
 
 
 def escape_pump(s, anchor: str | bytes = "console -> host", *,

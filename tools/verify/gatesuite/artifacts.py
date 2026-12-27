@@ -35,6 +35,7 @@ class Env:
     profile: str = "4c"
 
     full_linux_dir: str = ""
+    ramfs: str = ""
 
     def ensure_dirs(self) -> None:
         os.makedirs(self.run_dir, exist_ok=True)
@@ -77,6 +78,9 @@ def _build_env(environ: Mapping[str, str]) -> Env:
         busybox=environ.get(
             "ESHINE_BUSYBOX",
             os.path.join(REPO, "tools/ramfs/bin/busybox")),
+        ramfs=environ.get(
+            "ESHINE_RAMFS",
+            os.path.join(REPO, "rtos", "ramfs.cpio")),
         version=version,
         banner=("eshine-os " + version).encode(),
     )
@@ -96,6 +100,7 @@ LINUX_DIR = os.environ.get("ESHINE_LINUX_DIR", os.path.join(WORK, "linux"))
 LINUX_IMG = _DEFAULT_ENV.linux_img
 INITRAMFS = _DEFAULT_ENV.initramfs
 BB = _DEFAULT_ENV.busybox
+RAMFS = _DEFAULT_ENV.ramfs
 VERSION = _DEFAULT_ENV.version
 BANNER = _DEFAULT_ENV.banner
 
@@ -107,6 +112,41 @@ def load_env(overrides: Mapping[str, str] | None = None) -> Env:
     return env
 
 
+def _read_cpio_newc_member(path: str, member: str) -> bytes | None:
+    """Return raw bytes for `member` in a SVR4 newc CPIO archive, or None."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    off = 0
+    total = len(raw)
+    while off < total:
+        if off + 110 > total or raw[off:off + 6] != b"070701":
+            raise ValueError("invalid newc header at offset %d" % off)
+        hdr = raw[off:off + 110]
+        try:
+            filesize = int(hdr[54:62], 16)
+            namesize = int(hdr[94:102], 16)
+        except ValueError as exc:
+            raise ValueError("bad newc hex field at offset %d" % off) from exc
+        if namesize < 1:
+            raise ValueError("empty newc name at offset %d" % off)
+        name_start = off + 110
+        name_end = name_start + namesize
+        data_start = (name_end + 3) & ~3
+        data_end = data_start + filesize
+        next_off = (data_end + 3) & ~3
+        if data_end > total or next_off > total:
+            raise ValueError("truncated newc entry at offset %d" % off)
+        name = raw[name_start:name_end].rstrip(b"\x00").decode("utf-8", errors="replace")
+        if name == "TRAILER!!!":
+            return None
+        if name.startswith("./"):
+            name = name[2:]
+        if name == member:
+            return raw[data_start:data_end]
+        off = next_off
+    raise ValueError("missing newc TRAILER!!! in %s" % path)
+
+
 def artifact_problems(tag: str, env: Env) -> list[str]:
     """Return human-readable reasons why artifact group `tag` is unusable."""
     out: list[str] = []
@@ -114,12 +154,23 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
         return out
     if tag == "8c4g":
         build = os.path.join(env.repo, "build/qemu_virt/8c4g")
-        for path in (os.path.join(build, "eshine.elf"), os.path.join(build, "rtos.bin"),
+        rtos_8c4g = os.path.join(build, "rtos.bin")
+        for path in (os.path.join(build, "eshine.elf"), rtos_8c4g,
                      os.path.join(build, "resources/8c4g/qemu.args"), env.linux_img,
                      os.path.join(env.full_linux_dir, "linux-6.6-rt15/arch/arm64/boot/Image"),
                      os.path.join(env.full_linux_dir, "full.cpio")):
             if not os.path.isfile(path):
                 out.append(f"missing {path} (run make prepare-8c4g)")
+        ramfs = getattr(env, "ramfs", "")
+        if ramfs and os.path.isfile(ramfs) and os.path.getsize(ramfs) > 0 and os.path.isfile(rtos_8c4g):
+            with open(ramfs, "rb") as rf:
+                ramfs_bytes = rf.read()
+            with open(rtos_8c4g, "rb") as bf:
+                rtos_bytes = bf.read()
+            if ramfs_bytes not in rtos_bytes:
+                out.append(
+                    "stale 8c4g rtos.bin does not embed current %s (run make prepare-8c4g)"
+                    % ramfs)
     if tag == "elf":
         for p in (env.elf, env.rtos_bin, env.guest2):
             if not os.path.exists(p):
@@ -140,9 +191,39 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
             if result.returncode:
                 out.append(result.stderr.strip() or "invalid initramfs")
     if tag == "busybox":
-        if not os.path.isfile(env.busybox) or not os.path.getsize(env.busybox):
-            out.append("missing musl busybox %s (make prepare-smoke)"
+        bb_ok = os.path.isfile(env.busybox) and os.path.getsize(env.busybox) > 0
+        if not bb_ok:
+            out.append("missing musl busybox %s (run make prepare-smoke && make)"
                        % env.busybox)
+        ramfs = getattr(env, "ramfs", "")
+        if ramfs:
+            if not os.path.isfile(ramfs) or os.path.getsize(ramfs) == 0:
+                out.append("missing packed ramfs %s (run make to pack busybox into rtos.bin)"
+                           % ramfs)
+            else:
+                with open(ramfs, "rb") as rf:
+                    ramfs_bytes = rf.read()
+                try:
+                    embedded_bb = _read_cpio_newc_member(ramfs, "bin/busybox")
+                except ValueError:
+                    out.append("invalid ramfs cpio %s (run make)" % ramfs)
+                else:
+                    if not embedded_bb:
+                        out.append("ramfs %s lacks bin/busybox (run make prepare-smoke && make)"
+                                   % ramfs)
+                    elif bb_ok:
+                        with open(env.busybox, "rb") as bf:
+                            disk_bb = bf.read()
+                        if embedded_bb != disk_bb:
+                            out.append("stale ramfs %s does not match %s (run make to repack rtos.bin)"
+                                       % (ramfs, env.busybox))
+                rtos_bin = getattr(env, "rtos_bin", "")
+                if rtos_bin and os.path.isfile(rtos_bin) and os.path.getsize(rtos_bin) > 0:
+                    with open(rtos_bin, "rb") as bf:
+                        rtos_bytes = bf.read()
+                    if ramfs_bytes not in rtos_bytes:
+                        out.append("stale rtos.bin %s does not embed current %s (run make to relink rtos.bin)"
+                                   % (rtos_bin, ramfs))
     if tag == "yocto":
         poky = os.path.join(env.work, "poky")
         build = os.path.join(env.work, "yocto-build")

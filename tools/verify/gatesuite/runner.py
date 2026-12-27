@@ -30,6 +30,82 @@ class RunOptions:
     shard: tuple[int, int] | None = None   # (k, n) 1-based; None = whole suite
 
 
+def _gate_mode(gate: Gate) -> str:
+    if gate.scenario:
+        return "scenario"
+    if gate.batch:
+        return "batch"
+    if gate.fixture is None:
+        return "static"
+    return "fresh"
+
+
+def timeout_info(gate: Gate, opts: RunOptions, *,
+                 mode: str | None = None, timed_out: bool = False) -> dict:
+    """Return declared/effective timeout metadata and scope for a gate."""
+    m = mode or _gate_mode(gate)
+    if m == "scenario":
+        cap_s = opts.scenario_cap_s
+        effective_s = opts.scenario_cap_s
+        capped = gate.timeout_s > opts.scenario_cap_s
+        start_event, end_event = "after_fixture_prepare", "session_read_until"
+    else:
+        cap_s = opts.gate_cap_s
+        effective_s = min(gate.timeout_s, opts.gate_cap_s)
+        capped = gate.timeout_s > opts.gate_cap_s
+        if m == "multi_session":
+            start_event, end_event = "after_session_prepare", "session_read_until"
+        elif m == "static":
+            start_event, end_event = "gate_entry", "gate_return"
+        else:
+            start_event, end_event = "after_fixture_prepare", "session_read_until"
+    return {
+        "declared_s": gate.timeout_s,
+        "cap_s": cap_s,
+        "effective_s": effective_s,
+        "capped": capped,
+        "start_event": start_event,
+        "end_event": end_event,
+        "timed_out": timed_out,
+    }
+
+
+def timeout_audit(gates, opts: RunOptions) -> dict:
+    """Summarize declared vs effective timeout caps across selected gates."""
+    gate_list = list(gates)
+    capped_gates: list[dict] = []
+    standalone_capped = 0
+    batched_capped = 0
+    max_gate = max(gate_list, key=lambda g: g.timeout_s, default=None)
+    for gate in gate_list:
+        mode = _gate_mode(gate)
+        info = timeout_info(gate, opts, mode=mode)
+        if info["capped"]:
+            if mode in ("fresh", "static"):
+                standalone_capped += 1
+            elif mode == "batch":
+                batched_capped += 1
+            capped_gates.append({
+                "gate_id": gate.id,
+                "mode": mode,
+                "declared_s": info["declared_s"],
+                "cap_s": info["cap_s"],
+                "effective_s": info["effective_s"],
+                "start_event": info["start_event"],
+                "end_event": info["end_event"],
+            })
+    return {
+        "gate_cap_s": opts.gate_cap_s,
+        "scenario_cap_s": opts.scenario_cap_s,
+        "scope": "post-prepare session waits (QemuSession.read_until)",
+        "capped_count": len(capped_gates),
+        "standalone_capped_count": standalone_capped,
+        "batched_capped_count": batched_capped,
+        "max_declared_gate": (max_gate.id, max_gate.timeout_s) if max_gate else None,
+        "capped_gates": capped_gates,
+    }
+
+
 def _missing_artifacts(gate: Gate, env: artifacts.Env) -> list[str]:
     tags = set(gate.artifacts)
     fix_key = gate.fixture
@@ -143,7 +219,9 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             session.close()
             return GateResult(gate.id, gate.name, gate.fixture, status,
                               duration, detail=budget.first_failure,
-                              log_path=log, attempts=attempt)
+                              log_path=log, attempts=attempt,
+                              timeout=timeout_info(gate, opts, mode="fresh",
+                                                   timed_out=False))
         except (FloodError, FixtureError) as e:
             last = e
             duration = time.monotonic() - t0
@@ -166,10 +244,16 @@ def _run_fresh(gate: Gate, env: artifacts.Env,
             session.close(keep=opts.keep_on_fail)
             return GateResult(gate.id, gate.name, gate.fixture, FAIL,
                               duration, detail=budget.detail(e), log_path=log,
-                              attempts=attempt)
+                              attempts=attempt,
+                              timeout=timeout_info(
+                                  gate, opts, mode="fresh",
+                                  timed_out=isinstance(e, TimeoutError)))
     return GateResult(gate.id, gate.name, gate.fixture, BLOCKED,
                       duration, detail=budget.detail(last), log_path=log,
-                      attempts=attempt)
+                      attempts=attempt,
+                      timeout=timeout_info(
+                          gate, opts, mode="fresh",
+                          timed_out=isinstance(last, TimeoutError)))
 
 
 def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
@@ -214,14 +298,18 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
             results.append(GateResult(
                 f.gate_id, f.name, sc.fixture, FAIL,
                 time.monotonic() - t0, detail=budget.detail(f.cause),
-                log_path=log, scenario=key, attempts=attempt))
+                log_path=log, scenario=key, attempts=attempt,
+                timeout=timeout_info(
+                    rep, opts, mode="scenario",
+                    timed_out=isinstance(f.cause, TimeoutError))))
             done = {r.gate_id for r in results}
             for g in gates:
                 if g.id not in done:
                     results.append(GateResult(
                         g.id, g.name, sc.fixture, SKIP, 0.0,
                         detail="blocked_by=%s" % f.gate_id, log_path=log,
-                        scenario=key))
+                        scenario=key,
+                        timeout=timeout_info(g, opts, mode="scenario")))
             keep = opts.keep_on_fail
             return results
         except Exception as e:
@@ -233,26 +321,37 @@ def _run_scenario(key: str, gates: list[Gate], env: artifacts.Env,
                 # An exception after the final check still invalidates the run.
                 results[-1].status = FAIL
                 results[-1].detail = budget.detail(e)
+                results[-1].timeout = timeout_info(
+                    rep, opts, mode="scenario",
+                    timed_out=isinstance(e, TimeoutError))
             for g in gates:
                 if g.id not in done:
                     results.append(GateResult(
                         g.id, g.name, sc.fixture, BLOCKED,
                         time.monotonic() - t0,
                         detail="fixture: %s" % budget.detail(e),
-                        log_path=log, scenario=key, attempts=attempt))
+                        log_path=log, scenario=key, attempts=attempt,
+                        timeout=timeout_info(
+                            g, opts, mode="scenario",
+                            timed_out=isinstance(e, TimeoutError))))
             return results
         finally:
             # Emit only the final attempt, after its retry status is known.
             for r in results:
                 r.attempts = attempt
                 r.log_path = log
+                if not r.timeout:
+                    r.timeout = timeout_info(rep, opts, mode="scenario")
                 if attempt > 1 and r.status == PASS:
                     r.status = FLAKY
                     r.detail = budget.first_failure
             session.close(keep=keep)
     return [GateResult(g.id, g.name, sc.fixture, BLOCKED,
                        detail="fixture: %s" % budget.detail(last),
-                       scenario=key, attempts=attempt, log_path=log)
+                       scenario=key, attempts=attempt, log_path=log,
+                       timeout=timeout_info(
+                           g, opts, mode="scenario",
+                           timed_out=isinstance(last, TimeoutError)))
             for g in gates]
 
 
@@ -326,7 +425,10 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
                               duration,
                               detail=budget.detail(last),
                               log_path=log,
-                              attempts=attempt))
+                              attempts=attempt,
+                              timeout=timeout_info(
+                                  gate, opts, mode="batch",
+                                  timed_out=isinstance(last, TimeoutError))))
     if session is not None:
         session.close()
     return out
@@ -334,15 +436,82 @@ def _run_batch(key: str, gates: list[Gate], env: artifacts.Env,
 
 def _run_static(gate: Gate, env: artifacts.Env,
                 opts: RunOptions) -> GateResult:
-    t0 = time.monotonic()
-    try:
-        ctx = GateContext(None, gate, "static", env)
-        gate.fn(ctx)
-        return GateResult(gate.id, gate.name, "static", PASS,
-                          time.monotonic() - t0)
-    except Exception as e:
-        return GateResult(gate.id, gate.name, "static", FAIL,
-                          time.monotonic() - t0, detail=str(e)[:2000])
+    last: Exception | None = None
+    last_log = ""
+    last_sessions: list[dict] = []
+    last_mode = "static"
+    duration = 0.0
+    budget = _Attempts(opts)
+    while True:
+        attempt = budget.number
+        effective_s = min(gate.timeout_s, opts.gate_cap_s)
+        is_last_assertion = (budget.assertions + 1) >= opts.retries
+        ctx = GateContext(
+            None, gate, "static", env,
+            timeout_budget_s=effective_s,
+            session_factory=QemuSession,
+            attempt=attempt,
+            keep_on_fail=(opts.keep_on_fail and is_last_assertion),
+            forensics=opts.forensics,
+        )
+        t0 = time.monotonic()
+        try:
+            gate.fn(ctx)
+            duration = time.monotonic() - t0
+            mode = "multi_session" if ctx.sessions else "static"
+            status = PASS if attempt == 1 else FLAKY
+            return GateResult(
+                gate.id, gate.name, "static", status, duration,
+                detail=budget.first_failure,
+                log_path=ctx.last_log_path(),
+                attempts=attempt,
+                timeout=timeout_info(gate, opts, mode=mode, timed_out=False),
+                sessions=list(ctx.sessions),
+            )
+        except (FloodError, FixtureError) as e:
+            duration = time.monotonic() - t0
+            last = e
+            last_log = ctx.last_log_path()
+            last_sessions = list(ctx.sessions)
+            last_mode = "multi_session" if ctx.sessions else "static"
+            if opts.forensics:
+                print("  gate %s attempt %d fixture: %s"
+                      % (gate.id, attempt, e))
+            if not budget.retry(e, last_log):
+                break
+        except Exception as e:
+            duration = time.monotonic() - t0
+            last = e
+            last_log = ctx.last_log_path()
+            last_sessions = list(ctx.sessions)
+            last_mode = "multi_session" if ctx.sessions else "static"
+            if budget.retry(e, last_log):
+                continue
+            detail = budget.detail(e)
+            if (ctx.failed_session is not None
+                    and ctx.failed_session["phase"] not in detail):
+                detail = ("phase=%s %s"
+                          % (ctx.failed_session["phase"], detail))[:2000]
+            return GateResult(
+                gate.id, gate.name, "static", FAIL, duration,
+                detail=detail,
+                log_path=last_log,
+                attempts=attempt,
+                timeout=timeout_info(
+                    gate, opts, mode=last_mode,
+                    timed_out=isinstance(e, TimeoutError)),
+                sessions=last_sessions,
+            )
+    return GateResult(
+        gate.id, gate.name, "static", BLOCKED, duration,
+        detail=budget.detail(last),
+        log_path=last_log,
+        attempts=attempt,
+        timeout=timeout_info(
+            gate, opts, mode=last_mode,
+            timed_out=isinstance(last, TimeoutError)),
+        sessions=last_sessions,
+    )
 
 
 def build_groups(gates, order_map: dict[str, int] | None = None):
@@ -404,13 +573,16 @@ def run(selection, env: artifacts.Env | None = None,
 
     owned = sorted(group_gates(groups), key=lambda g: order_map[g.id])
     report.expected_ids = tuple(g.id for g in (owned if opts.shard else selection.gates))
+    report.timeouts = timeout_audit(
+        owned if opts.shard else selection.gates, opts)
     runnable = []
     for gate in owned:
         problems = _missing_artifacts(gate, env)
         if problems:
             status = BLOCKED if opts.strict_artifacts else SKIP
             result = GateResult(gate.id, gate.name, gate.fixture or "static",
-                                status, detail="; ".join(problems))
+                                status, detail="; ".join(problems),
+                                timeout=timeout_info(gate, opts))
             report.results.append(result)
             print_result(result)
         else:

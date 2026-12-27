@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import contextmanager
 import dataclasses
+import os
 import time
 from typing import Callable, Iterable
 
-from .session import FixtureError, FloodError
+from .session import FixtureError, FloodError, QemuSession
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -62,6 +64,8 @@ class GateResult:
     scenario: str | None = None
     attempts: int = 1
     streamed: bool = False
+    timeout: dict = dataclasses.field(default_factory=dict)
+    sessions: list[dict] = dataclasses.field(default_factory=list)
 
     def as_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -88,6 +92,7 @@ class RunReport:
     env: dict = dataclasses.field(default_factory=dict)
     partial: bool = False
     expected_ids: tuple[str, ...] = ()
+    timeouts: dict = dataclasses.field(default_factory=dict)
 
     def counts(self) -> dict[str, int]:
         out = {PASS: 0, FAIL: 0, SKIP: 0, BLOCKED: 0, FLAKY: 0}
@@ -130,18 +135,113 @@ class ScenarioFailure(Exception):
 class GateContext:
     """Per-gate execution context passed to a gate function."""
 
-    def __init__(self, session, gate: Gate, fixture_name: str, env=None):
+    def __init__(self, session, gate: Gate, fixture_name: str, env=None, *,
+                 timeout_budget_s: float | None = None,
+                 session_factory=None,
+                 attempt: int = 1,
+                 keep_on_fail: bool = False,
+                 forensics: bool = False):
         self.s = session
         self.gate = gate
         self.fixture_name = fixture_name
         self.env = env
         self.state: dict = {}
+        self.timeout_budget_s = timeout_budget_s
+        self._remaining_budget_s = timeout_budget_s
+        self._session_factory = session_factory
+        self.attempt = attempt
+        self.keep_on_fail = keep_on_fail
+        self.forensics = forensics
+        self.sessions: list[dict] = []
+        self.failed_session: dict | None = None
 
     def mark(self) -> int:
         return len(self.s.buf)
 
     def fail(self, message: str):
         raise AssertionError(message)
+
+    def last_log_path(self) -> str:
+        if self.failed_session is not None:
+            return self.failed_session["log_path"]
+        if self.sessions:
+            return self.sessions[-1]["log_path"]
+        return ""
+
+    @contextmanager
+    def child_session(self, phase: str, args_fn, *, prepare=None):
+        """Manage a correlated child QEMU session under the shared gate budget."""
+        if self.env is None:
+            raise RuntimeError("gate %s child_session requires env" % self.gate.id)
+        factory = self._session_factory or QemuSession
+        idx = len(self.sessions) + 1
+        safe_gate = self.gate.id.replace(".", "-")
+        safe_phase = phase.replace(".", "-")
+        tag = "g-%s-a%d-s%d-%s" % (safe_gate, self.attempt, idx, safe_phase)
+        base = "%s-%d" % (tag, os.getpid())
+        sock = os.path.join(self.env.run_dir, base + ".sock")
+        log = os.path.join(self.env.log_dir, base + ".log")
+        args = args_fn(sock) if callable(args_fn) else list(args_fn)
+        rec = {
+            "index": idx,
+            "phase": phase,
+            "name": tag,
+            "log_path": log,
+            "duration_s": 0.0,
+            "status": "RUNNING",
+            "error": "",
+        }
+        self.sessions.append(rec)
+        s = factory(args, sock, log, name=tag)
+        t_start = time.monotonic()
+        t_work: float | None = None
+        keep = False
+        try:
+            if prepare is not None:
+                try:
+                    prepare(s)
+                except (FixtureError, FloodError) as e:
+                    rec["status"] = "FIXTURE_ERROR"
+                    rec["error"] = ("%s: %s" % (type(e).__name__, e))[:500]
+                    self.failed_session = rec
+                    raise
+                except Exception as e:
+                    err = FixtureError("session %s: %s" % (phase, str(e)[:1500]))
+                    rec["status"] = "FIXTURE_ERROR"
+                    rec["error"] = ("%s: %s" % (type(err).__name__, err))[:500]
+                    self.failed_session = rec
+                    raise err from e
+            if self._remaining_budget_s is not None:
+                if self._remaining_budget_s <= 0:
+                    raise TimeoutError(
+                        "gate deadline exceeded before session %r" % phase)
+                s.gate_deadline = time.monotonic() + self._remaining_budget_s
+            t_work = time.monotonic()
+            yield s
+            rec["status"] = "OK"
+        except (FixtureError, FloodError) as e:
+            if rec["status"] == "RUNNING":
+                rec["status"] = "FIXTURE_ERROR"
+                rec["error"] = ("%s: %s" % (type(e).__name__, e))[:500]
+                self.failed_session = rec
+            raise
+        except Exception as exc:
+            rec["status"] = "TIMEOUT" if isinstance(exc, TimeoutError) else "FAIL"
+            rec["error"] = ("%s: %s" % (type(exc).__name__, exc))[:500]
+            self.failed_session = rec
+            keep = bool(self.keep_on_fail)
+            if self.forensics:
+                tail = s.tail(4000).decode(errors="replace")
+                print("  gate %s session %s (%s) failed: %s\n--- output tail ---\n%s"
+                      % (self.gate.id, idx, phase, exc, tail))
+            raise
+        finally:
+            now = time.monotonic()
+            rec["duration_s"] = round(now - t_start, 3)
+            if t_work is not None and self._remaining_budget_s is not None:
+                self._remaining_budget_s = max(
+                    0.0, self._remaining_budget_s - (now - t_work))
+            s.close(keep=keep)
 
 
 class ScenarioContext(GateContext):

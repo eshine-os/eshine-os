@@ -10,7 +10,7 @@ import os
 import sys
 
 from . import artifacts, registry, selection as selection_mod
-from .runner import RunOptions, run
+from .runner import RunOptions, run, timeout_audit
 from .session import install_signal_handlers
 from .model import SUITES
 
@@ -44,6 +44,8 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
                    help="print active/namespace/retired counts and exit")
     p.add_argument("--validate", action="store_true",
                    help="validate the registry and exit")
+    p.add_argument("--timeouts", action="store_true",
+                   help="print declared/effective timeout audit for the selected suite and exit")
     p.add_argument("--json", metavar="PATH", default=None,
                    help="write the result table as JSON (use - for stdout)")
     p.add_argument("--shard", metavar="K/N", default=None,
@@ -101,6 +103,25 @@ def _validate() -> int:
     return 0
 
 
+def _timeouts(suite: str, gate_cap_s: float, scenario_cap_s: float) -> int:
+    sel = selection_mod.select(suite=suite)
+    opts = RunOptions(gate_cap_s=gate_cap_s, scenario_cap_s=scenario_cap_s)
+    audit = timeout_audit(sel.gates, opts)
+    max_g = audit["max_declared_gate"]
+    max_desc = ("%s (%.0fs)" % max_g) if max_g else "none"
+    print("timeouts: suite=%s gate_cap=%.0fs scenario_cap=%.0fs capped=%d "
+          "(standalone=%d batched=%d) max_declared=%s"
+          % (suite, audit["gate_cap_s"], audit["scenario_cap_s"],
+             audit["capped_count"], audit["standalone_capped_count"],
+             audit["batched_capped_count"], max_desc))
+    print("scope: %s" % audit["scope"])
+    for item in audit["capped_gates"]:
+        print("  [%-25s] %-8s declared=%.0fs effective=%.0fs %s -> %s"
+              % (item["gate_id"], item["mode"], item["declared_s"],
+                 item["effective_s"], item["start_event"], item["end_event"]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     install_signal_handlers()
     args = _parse_args(sys.argv[1:] if argv is None else argv)
@@ -108,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
         return _validate()
     if args.count:
         return _count()
+    if args.timeouts:
+        return _timeouts(args.suite, args.gate_cap, args.scenario_cap)
     if args.list:
         return _list(args.include_retired)
 
@@ -161,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             "env": report.env,
             "counts": report.counts(),
             "coverage_error": report.coverage_error(),
+            "timeouts": report.timeouts,
             "red": [r.gate_id for r in report.red()],
             "results": [r.as_dict() for r in report.results],
         }
