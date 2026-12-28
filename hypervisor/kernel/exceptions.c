@@ -204,6 +204,8 @@ u64 el2_irq_guest(void)
     return preempt;
 }
 
+void el1_a32_fault(struct vcpu *v, u32 slot) __attribute__((noreturn));
+
 void el1_serror(struct vcpu *v) __attribute__((noreturn));
 void el1_serror(struct vcpu *v)
 {
@@ -211,6 +213,8 @@ void el1_serror(struct vcpu *v)
 
     if (!v)
         el2_unexpected(EXC_SLOT_LOWER_A64_SERROR);
+    if (exc_spsr_is_aarch32(v->pstate))
+        el1_a32_fault(v, EXC_SLOT_LOWER_A64_SERROR);
     __asm__ volatile("mrs %0, esr_el2" : "=r"(esr));
     __asm__ volatile("mrs %0, elr_el2" : "=r"(elr));
     console_puts("[SERROR-from-EL1] ESR=");
@@ -221,16 +225,17 @@ void el1_serror(struct vcpu *v)
     guest_fault(v, esr);
 }
 
-void el1_a32_fault(struct vcpu *v, u32 slot) __attribute__((noreturn));
 void el1_a32_fault(struct vcpu *v, u32 slot)
 {
     struct exc_slot_policy pol = exc_slot_policy_get(slot, v != NULL);
-    bool a32_via_a64_sync =
-        v && slot == EXC_SLOT_LOWER_A64_SYNC && exc_spsr_is_aarch32(v->pstate);
+    bool a32_via_a64 =
+        v && (slot == EXC_SLOT_LOWER_A64_SYNC ||
+              slot == EXC_SLOT_LOWER_A64_SERROR) &&
+        exc_spsr_is_aarch32(v->pstate);
     u64 esr = 0, far = 0, hpfar = 0;
 
     if (!v || pol.owner != EXC_OWNER_GUEST ||
-        (pol.disp != EXC_DISP_GUEST_FAULT_UNSUP && !a32_via_a64_sync))
+        (pol.disp != EXC_DISP_GUEST_FAULT_UNSUP && !a32_via_a64))
         el2_unexpected(slot);
 
     err_guest_fatal(v, ERR_UNSUPPORTED_EXEC);

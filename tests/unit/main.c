@@ -462,6 +462,27 @@ static void vgic_ctx(void)
     CHECK(vgic_lr_vintid(lrs[2]) == 52u && vgic_lr_vintid(lrs[3]) == 53u);
     CHECK(vgic_pend_contains(&pq, 50u) && vgic_pend_contains(&pq, 51u));
 
+    /* Evicting a Pending-only LR preserves FIFO order against equal-priority queued entries. */
+    head = tail = count = peak = 0;
+    enq = drop = 0;
+    lrs[0] = 50UL | (0x40UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING;
+    lrs[1] = 51UL | (0x20UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING;
+    lrs[2] = 52UL | (0x20UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING;
+    lrs[3] = 53UL | (0x20UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING;
+    vgic_pend_push(&pq, 54UL | (0x40UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING, true);
+    vgic_pend_push(&pq, 55UL | (0x10UL << ICH_LR_PRIO_SHIFT) | ICH_LR_GROUP1 | ICH_LR_PENDING, true);
+    vgic_drain_lrs(&pq, lrs, 4u);
+    CHECK(count == 2u && drop == 0u);
+    CHECK(vgic_lr_vintid(lrs[0]) == 55u && vgic_lr_prio(lrs[0]) == 0x10u);
+    CHECK(vgic_lr_vintid(pq.q[head]) == 50u);
+    CHECK(vgic_lr_vintid(pq.q[(head + 1u) & VGIC_PEND_Q_MASK]) == 54u);
+    lrs[0] = 0UL;
+    vgic_drain_lrs(&pq, lrs, 4u);
+    CHECK(vgic_lr_vintid(lrs[0]) == 50u && count == 1u);
+    lrs[0] = 0UL;
+    vgic_drain_lrs(&pq, lrs, 4u);
+    CHECK(vgic_lr_vintid(lrs[0]) == 54u && count == 0u);
+
     /* Active (0b10) and Pending+Active (0b11) LRs must never be evicted. */
     head = tail = count = peak = 0;
     enq = drop = 0;

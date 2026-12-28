@@ -120,6 +120,8 @@ static void vuart_tx_emit_snapshot(const char *buf, u32 len,
     }
     for (i = 0; i < len; i++)
         console_putc(buf[i]);
+    if (tagged && buf[len - 1] != '\n')
+        console_putc('\n');
     console_unlock();
     virtio_lat_record_phase(&vuart_lat, VIRTIO_LAT_LOG_OUT,
                             virtio_lat_now() - t0);

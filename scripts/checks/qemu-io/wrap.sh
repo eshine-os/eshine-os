@@ -7,7 +7,7 @@ REPO=$PWD
 . scripts/lib/work-paths.sh
 out=build/qemu_virt/io-wrap
 make -j4 BOARD=qemu_virt ESHINE_PROFILE=8c4g ESHINE_IO_TEST=1 ESHINE_IO_WRAP=1 "$out/eshine.elf"
-"${CROSS}gcc" -nostdlib -static -O2 -mgeneral-regs-only -fno-stack-protector -Wall -Wextra -Werror \
+"${CROSS}gcc" -ffreestanding -nostdlib -static -O2 -mgeneral-regs-only -fno-stack-protector -Wall -Wextra -Werror \
     -Wl,--build-id=none,-Ttext=0x40000000,-e,start scripts/checks/qemu-io/guest.c -o "$out/guest.elf"
 "${CROSS}objcopy" -O binary -j .text "$out/guest.elf" "$out/guest.bin"
 "$ESHINE_QEMU" --version | tee "$out/version"

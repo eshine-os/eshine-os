@@ -31,6 +31,8 @@ class RunOptions:
 
 
 def _gate_mode(gate: Gate) -> str:
+    if gate.timeout_mode:
+        return gate.timeout_mode
     if gate.scenario:
         return "scenario"
     if gate.batch:
@@ -45,25 +47,38 @@ def timeout_info(gate: Gate, opts: RunOptions, *,
     """Return declared/effective timeout metadata and scope for a gate."""
     m = mode or _gate_mode(gate)
     if m == "scenario":
-        cap_s = opts.scenario_cap_s
-        effective_s = opts.scenario_cap_s
+        cap_s: float | None = opts.scenario_cap_s
+        effective_s: float | None = opts.scenario_cap_s
         capped = gate.timeout_s > opts.scenario_cap_s
+        enforced_by_runner = True
         start_event, end_event = "after_fixture_prepare", "session_read_until"
+        actual_limit = "runner scenario_cap=%.0fs" % opts.scenario_cap_s
+    elif m == "static":
+        cap_s = None
+        effective_s = None
+        capped = False
+        enforced_by_runner = False
+        start_event = "per_phase_internal" if gate.timeout_note else "gate_internal"
+        end_event = "no_unified_gate_cap"
+        actual_limit = gate.timeout_note or "no unified runner cap"
     else:
         cap_s = opts.gate_cap_s
         effective_s = min(gate.timeout_s, opts.gate_cap_s)
         capped = gate.timeout_s > opts.gate_cap_s
+        enforced_by_runner = True
         if m == "multi_session":
             start_event, end_event = "after_session_prepare", "session_read_until"
-        elif m == "static":
-            start_event, end_event = "gate_entry", "gate_return"
         else:
             start_event, end_event = "after_fixture_prepare", "session_read_until"
+        actual_limit = "runner gate_cap=%.0fs (effective=%.0fs)" % (
+            opts.gate_cap_s, effective_s)
     return {
         "declared_s": gate.timeout_s,
         "cap_s": cap_s,
         "effective_s": effective_s,
         "capped": capped,
+        "enforced_by_runner": enforced_by_runner,
+        "actual_limit": actual_limit,
         "start_event": start_event,
         "end_event": end_event,
         "timed_out": timed_out,
@@ -74,14 +89,27 @@ def timeout_audit(gates, opts: RunOptions) -> dict:
     """Summarize declared vs effective timeout caps across selected gates."""
     gate_list = list(gates)
     capped_gates: list[dict] = []
+    uncapped_static_gates: list[dict] = []
     standalone_capped = 0
     batched_capped = 0
     max_gate = max(gate_list, key=lambda g: g.timeout_s, default=None)
     for gate in gate_list:
         mode = _gate_mode(gate)
         info = timeout_info(gate, opts, mode=mode)
+        if mode == "static":
+            uncapped_static_gates.append({
+                "gate_id": gate.id,
+                "mode": mode,
+                "declared_s": info["declared_s"],
+                "cap_s": info["cap_s"],
+                "effective_s": info["effective_s"],
+                "enforced_by_runner": info["enforced_by_runner"],
+                "actual_limit": info["actual_limit"],
+                "start_event": info["start_event"],
+                "end_event": info["end_event"],
+            })
         if info["capped"]:
-            if mode in ("fresh", "static"):
+            if mode in ("fresh", "multi_session"):
                 standalone_capped += 1
             elif mode == "batch":
                 batched_capped += 1
@@ -103,6 +131,7 @@ def timeout_audit(gates, opts: RunOptions) -> dict:
         "batched_capped_count": batched_capped,
         "max_declared_gate": (max_gate.id, max_gate.timeout_s) if max_gate else None,
         "capped_gates": capped_gates,
+        "uncapped_static_gates": uncapped_static_gates,
     }
 
 

@@ -44,7 +44,8 @@ def _check(s, command, expected):
 
 
 @gate("64.linux.blk_persist", "VM2 partition survives a cold boot",
-      fixture=None, artifacts=("elf", "linux"), isolated=True, weight=30)
+      fixture=None, artifacts=("elf", "linux"), isolated=True, weight=30,
+      timeout_mode="multi_session")
 def blk_persist(ctx):
     token = secrets.token_hex(12)
     with tempfile.TemporaryDirectory(dir=ctx.env.run_dir) as tmp:
@@ -67,7 +68,8 @@ def blk_persist(ctx):
 
 
 @gate("65.linux.ext_net_isolation", "external gateway replies, private NIC stays idle",
-      fixture=None, artifacts=("elf", "linux"), isolated=True, weight=20)
+      fixture=None, artifacts=("elf", "linux"), isolated=True, weight=20,
+      timeout_mode="multi_session")
 def ext_net(ctx):
     args = ["-netdev", "user,id=wan", "-device",
             "virtio-net-device,netdev=wan,mac=52:54:00:12:34:56"]

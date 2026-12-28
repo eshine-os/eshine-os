@@ -39,7 +39,7 @@ VM2 持续读写的同时，EL2 在直接读请求未完成时停止 VM1，完�
 | VM2 | 通用 Linux 6.6 | 1, 2 | 1 GiB |
 
 - **构建期资源生成**：[resources.py](scripts/build/resources.py) 统一生成平台/域头文件、链接脚本与启动参数，并校验各域 DTB（支持 `8c4g`、`4c`、`8c`、`12c8g`）。
-- **EL2 Hypervisor**：Stage-1 `W^X` 与多窗口 Stage-2（32–39 bit 可变 IPA、VMID 0 保留、事务性回收），完整保存/恢复 EL1/EL0 上下文，控制台焦点与调度解耦，并提供 `cpustat` 计数。
+- **EL2 Hypervisor**：全栈（EL2/EL1/EL0）仅支持 AArch64，整个架构不支持 AArch32（任意 AArch32 入口均按 fail-closed 拦截并隔离故障域）。Stage-1 `W^X` 与多窗口 Stage-2（32–39 bit 可变 IPA、VMID 0 保留、事务性回收），完整保存/恢复 EL1/EL0 上下文，控制台焦点与调度解耦，并提供 `cpustat` 计数。
 - **VM0 SMP RTOS**：双 vCPU，默认启动 BusyBox `ash`（支持工作目录、常用 RAMFS 命令，删除或覆盖后已打开的文件仍可访问，目录改名后工作目录和目录 FD 仍指向原目录、重定向与管道），`rtctl`/`rttest` 特权请求需 **Ctrl+G** 人工确认，缺省 BusyBox 时回退至 `rescue>`；支持 [ELF Core Dump](rtos/diag/rt_crash.c) 与重启后保留 Panic 摘要。
 - **双 Linux 域**：VM1 与 VM2 均使用 glibc + BusyBox 1.36.1 与独立可写内存根文件系统；VM2 另备 `virtio-blk` 持久存储及隔离的内外部 `virtio-net`。三域可运行[同一份静态 musl 程序](tools/ramfs/bin/hello)。
 
@@ -134,6 +134,8 @@ VM0 用户 IPC 使用不透明句柄。子进程继承客户端连接，通道�
 VM0 的 CPU 亲和性在任务下次返回用户态时生效。原始系统调用 `exit`（93）只退出调用线程，组长也遵循这一规则。需要终止整个进程时，任意成员均可调用 `exit_group`（94）。详见[任务生命周期与门禁 26](docs/rtos-lifetime.md)。
 
 VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL 不可屏蔽。当前不支持作业控制，发送 SIGSTOP 返回 ENOSYS。详见[信号与异常处置](docs/rtos-signals.md)。
+
+补充契约文档：[文件服务消息容量与栈](docs/rtos-service-abi.md)、[VM0 地址空间与 ASID 生命周期](docs/rtos-mmu.md)、[EL2 Stage-2 / 异常归属 / 资源隔离](docs/el2-isolation.md)。
 
 | 入口 | 覆盖范围 | 说明 |
 | --- | --- | --- |

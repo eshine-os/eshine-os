@@ -35,7 +35,7 @@ Inspect declared vs effective values for any suite with:
 python3 tools/verify/gate_suite.py --timeouts --suite green
 ```
 
-### Gates Declared Over 300 s (`green`: 12 = 7 standalone + 5 batched; `heavy`: 1)
+### Gates Declared Over 300 s (`green`: 12 = 7 standalone + 5 batched; `heavy`: 0 runner-capped)
 
 | Gate ID | Suite | Mode | Declared | Cap | Effective |
 |---|---|---|---|---|---|
@@ -51,9 +51,20 @@ python3 tools/verify/gate_suite.py --timeouts --suite green
 | `53.vm2.multi_world` | `green` | `fresh` | 450 s | 300 s | 300 s |
 | `57.host.smc_trap_deny` | `green` | `fresh` | 480 s | 300 s | 300 s |
 | `70.host.virtio_rng_console` | `green` | `fresh` | 360 s | 300 s | 300 s |
-| `55.heavy.yocto_image` | `heavy` | `static` | 1800 s | 300 s | 300 s |
 
-Every `GateResult` records `timeout` (`declared_s`, `cap_s`, `effective_s`, `capped`, `start_event`, `end_event`, `timed_out`), and `RunReport` JSON includes a top-level `timeouts` summary.
+### Static Gates With No Unified Runner Cap
+
+`runner.py` invokes `fixture=None` static gates directly without enforcing a unified 300 s deadline. Their real execution limits are per-phase internal timeouts; `timeout_info` reports `cap_s=None`, `effective_s=None`, `capped=False`, `enforced_by_runner=False`, and `end_event="no_unified_gate_cap"`.
+
+| Gate ID | Suite | Declared | Effective | Start -> End Event | Actual Limit |
+|---|---|---|---|---|---|
+| `55.heavy.yocto_image` | `heavy` | 1800 s | none | `per_phase_internal` -> `no_unified_gate_cap` | build subprocess `1800 s` + independent boot session (`connect 90 s`, `banner 30 s`, step expects `<=60 s`) |
+| `56.heavy.release_scripts` | `heavy` | 120 s | none | `per_phase_internal` -> `no_unified_gate_cap` | `bash -n` subprocess `30 s` per script |
+| `72.linux.full_userland` | `green` / `8c4g` | 120 s | none | `per_phase_internal` -> `no_unified_gate_cap` | in-process image and manifest inspection |
+
+Gates `64.linux.blk_persist` and `65.linux.ext_net_isolation` explicitly declare `timeout_mode="multi_session"` so their child sessions share the post-prepare 300 s runner cap (`after_session_prepare` -> `session_read_until`).
+
+Every `GateResult` records `timeout` (`declared_s`, `cap_s`, `effective_s`, `capped`, `enforced_by_runner`, `actual_limit`, `start_event`, `end_event`, `timed_out`), and `RunReport` JSON includes a top-level `timeouts` summary with both `capped_gates` and `uncapped_static_gates`.
 
 ## 3. Multi-Session Gate Evidence (64, 65)
 

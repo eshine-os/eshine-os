@@ -187,10 +187,17 @@ class A5TimeoutTests(unittest.TestCase):
         self.assertEqual({item["gate_id"] for item in audit["capped_gates"]}, expected_ids)
 
         heavy_audit = runner.timeout_audit(select(suite="heavy").gates, runner.RunOptions())
-        self.assertEqual(heavy_audit["capped_count"], 1)
-        self.assertEqual(heavy_audit["capped_gates"][0]["gate_id"], "55.heavy.yocto_image")
-        self.assertEqual(heavy_audit["capped_gates"][0]["declared_s"], 1800.0)
-        self.assertEqual(heavy_audit["capped_gates"][0]["effective_s"], 300.0)
+        self.assertEqual(heavy_audit["capped_count"], 0)
+        static_heavy = {item["gate_id"]: item for item in heavy_audit["uncapped_static_gates"]}
+        self.assertIn("55.heavy.yocto_image", static_heavy)
+        g55 = static_heavy["55.heavy.yocto_image"]
+        self.assertEqual(g55["declared_s"], 1800.0)
+        self.assertIsNone(g55["cap_s"])
+        self.assertIsNone(g55["effective_s"])
+        self.assertFalse(g55["enforced_by_runner"])
+        self.assertEqual(g55["start_event"], "per_phase_internal")
+        self.assertEqual(g55["end_event"], "no_unified_gate_cap")
+        self.assertIn("1800s", g55["actual_limit"])
 
         with tempfile.TemporaryDirectory() as td:
             env = _make_env(Path(td))

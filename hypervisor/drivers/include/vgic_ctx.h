@@ -179,6 +179,17 @@ static inline void vgic_pend_push(struct vgic_pend_refs *pq, u64 lr, bool count_
     }
 }
 
+static inline void vgic_pend_push_front(struct vgic_pend_refs *pq, u64 lr)
+{
+    if (*pq->count >= VGIC_PEND_Q_CAP) {
+        (*pq->drop)++;
+        return;
+    }
+    *pq->head = (u16)((*pq->head + VGIC_PEND_Q_CAP - 1u) & VGIC_PEND_Q_MASK);
+    pq->q[*pq->head] = lr;
+    (*pq->count)++;
+}
+
 static inline void vgic_pend_remove_at(struct vgic_pend_refs *pq, u32 k)
 {
     u32 n = *pq->count;
@@ -339,7 +350,7 @@ static inline void vgic_drain_lrs(struct vgic_pend_refs *pq,
                     continue;
                 u8 prio = vgic_lr_prio(hw_lrs[i]);
 
-                if (worst_slot == nr_lrs || prio > worst_prio) {
+                if (worst_slot == nr_lrs || prio >= worst_prio) {
                     worst_slot = i;
                     worst_prio = prio;
                 }
@@ -348,7 +359,8 @@ static inline void vgic_drain_lrs(struct vgic_pend_refs *pq,
                 u64 evicted = hw_lrs[worst_slot];
 
                 hw_lrs[worst_slot] = best_lr;
-                pq->q[best_idx] = evicted;
+                vgic_pend_remove_at(pq, best_k);
+                vgic_pend_push_front(pq, evicted);
                 continue;
             }
             break;

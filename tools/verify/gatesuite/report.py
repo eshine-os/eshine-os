@@ -14,8 +14,10 @@ def print_result(r: GateResult) -> None:
     if r.sessions:
         suffix += " sessions=%d" % len(r.sessions)
     if r.timeout.get("timed_out"):
-        suffix += (" timeout=effective:%.0fs/declared:%.0fs"
-                   % (r.timeout["effective_s"], r.timeout["declared_s"]))
+        eff = r.timeout.get("effective_s")
+        eff_txt = "none" if eff is None else "%.0fs" % eff
+        suffix += (" timeout=effective:%s/declared:%.0fs"
+                   % (eff_txt, r.timeout["declared_s"]))
     if r.scenario:
         suffix += " scenario=%s" % r.scenario
     print("  [%s] %s ... %s (%.1fs)%s"

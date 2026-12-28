@@ -699,7 +699,6 @@ extern void guest_a32_irq_gadget(void);
 static void enter_a32_probe(const char *label, void (*gadget)(void), u64 arg0)
 {
     u64 pfr0;
-    register u64 r_arg0 __asm__("x0") = arg0;
 
     __asm__ volatile("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
     if ((pfr0 & 0xFUL) != 2UL) {
@@ -710,10 +709,11 @@ static void enter_a32_probe(const char *label, void (*gadget)(void), u64 arg0)
     __asm__ volatile(
         "msr elr_el1, %0\n\t"
         "msr spsr_el1, %1\n\t"
+        "mov x0, %2\n\t"
         "isb\n\t"
         "eret"
-        :: "r"((u64)gadget), "r"(0x10UL), "r"(r_arg0)
-        : "memory");
+        :: "r"((u64)gadget), "r"(0x10UL), "r"(arg0)
+        : "x0", "memory");
     puts_uart("unreachable\n");
 }
 

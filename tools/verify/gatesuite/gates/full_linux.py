@@ -12,7 +12,8 @@ from .hrtimer import gate_rtos_hrtimer_subtick
 
 
 @gate("72.linux.full_userland", "8c4g loader slots and full glibc userland",
-      fixture=None, suites=("green", "8c4g"), artifacts=("8c4g",))
+      fixture=None, suites=("green", "8c4g"), artifacts=("8c4g",),
+      timeout_note="in-process image and manifest inspection; no unified runner cap")
 def full_userland(ctx):
     env = ctx.env
     build = Path(env.repo, "build/qemu_virt/8c4g")

@@ -41,6 +41,8 @@ class Gate:
     weight: int = 0               # extra shard-balancing cost weight
     status: str = "active"        # active | retired | quarantined
     reason: str = ""
+    timeout_mode: str | None = None
+    timeout_note: str = ""
 
     def selected_by(self, suite: str) -> bool:
         if self.status == "retired":

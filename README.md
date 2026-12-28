@@ -41,7 +41,7 @@ The default `8c4g` profile allocates eight physical CPUs and 4 GiB of RAM. CPUs 
 [Watch all three guests boot](https://www.eshine-os.org/#panel-boot) · [Watch both real-time domains under load](https://www.eshine-os.org/#panel-rt) · [Architecture and timing page](https://www.eshine-os.org/dual-rt/)
 
 - **Build-time resource generation:** [resources.py](scripts/build/resources.py) generates platform/domain headers, linker layout, and QEMU/RK3588 launch arguments while validating each guest DTB across `8c4g` (default), `4c` (test fixture), `8c`, and `12c8g` profiles.
-- **EL2 hypervisor & isolation:** Stage-1 MMU enforces `W^X` from a bounded pool using hardware `PARange` for `TCR_EL2.PS`. Guest Stage-2 supports multi-window memory and passthrough devices, variable 32–39 bit IPA (`VTCR_EL2`), VMID 0 reservation, full EL1/EL0 context preservation, decoupled console focus, transactional teardown reclamation, and `cpustat` counters.
+- **EL2 hypervisor & isolation:** Strictly AArch64-only across EL2, EL1, and EL0 (AArch32 is unsupported architecture-wide; any AArch32 entry traps fail-closed to guest fault isolation). Stage-1 MMU enforces `W^X` from a bounded pool using hardware `PARange` for `TCR_EL2.PS`. Guest Stage-2 supports multi-window memory and passthrough devices, variable 32–39 bit IPA (`VTCR_EL2`), VMID 0 reservation, full EL1/EL0 context preservation, decoupled console focus, transactional teardown reclamation, and `cpustat` counters.
 - **VM0 SMP RTOS:** Runs on two vCPUs with BusyBox `ash` as its default shell (per-process working directories, RAMFS commands with open files retained after unlink or replacement and directory references preserved across rename, redirection, pipes), operator-confirmed `rtctl`/`rttest` admin requests (**Ctrl+G**), a minimal `rescue>` fallback when BusyBox is absent, [ELF core dumps](rtos/diag/rt_crash.c), and panic summaries retained across restarts.
 - **Dual Linux domains:** Both VM1 (`6.6-rt15`) and VM2 (`6.6`) run glibc-based BusyBox 1.36.1 (`init`, `syslogd`, serial root shell) on private writable volatile RAM roots. VM2 uses `virtio-blk` for optional persistent storage and separate `virtio-net` interfaces for private VM0 traffic and external networking. All three guests execute the [same static musl binary](tools/ramfs/bin/hello).
 
@@ -165,6 +165,8 @@ VM0 user IPC uses opaque handles. Fork inherits client connections. Channel admi
 VM0 applies CPU affinity at the next return to user mode. Raw `exit` (93) ends only the calling thread, even for the leader. Use `exit_group` (94) from any member to terminate the process. See [task lifetime and Gate 26](docs/rtos-lifetime.md).
 
 VM0 checks pending signals on return to user mode, including after an interrupt. SIGKILL cannot be masked. Job control is unavailable and SIGSTOP returns ENOSYS. See [signal and fault handling](docs/rtos-signals.md).
+
+Additional design contracts: [file-service message capacities](docs/rtos-service-abi.md), [VM0 MMU & ASID lifecycle](docs/rtos-mmu.md), and [EL2 Stage-2, exception attribution, and resource isolation](docs/el2-isolation.md).
 
 [GitHub Actions](https://github.com/eshine-os/eshine-os/actions/workflows/ci.yml) reports strict CI status by commit (`skip=0`, `blocked=0`, `flaky=0`). List all [72 regular and 2 heavy release gates](tools/verify/) with `python3 tools/verify/gate_suite.py --list`. See [gate evidence and timeout semantics](docs/gate-evidence.md) for preflight contracts, timeout caps, and compiler baselines.
 

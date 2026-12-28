@@ -69,7 +69,8 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
 
 @gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + recovery shell boots musl hello",
       fixture=None, suites=("heavy",), status="heavy",
-      artifacts=("yocto",), timeout_s=1800.0)
+      artifacts=("yocto",), timeout_s=1800.0,
+      timeout_note="build subprocess 1800s + independent boot session (connect 90s, banner 30s, step expects <=60s); no unified runner cap")
 def gate_heavy_yocto_image(ctx):
     env = ctx.env
     imgdir = _build(ctx).get("IMAGE", "")
@@ -117,7 +118,8 @@ def gate_heavy_yocto_image(ctx):
 
 @gate("56.heavy.release_scripts", "Dockerfile.build pinned toolchain + docker-build/make-release audit hooks",
       fixture=None, suites=("heavy",), status="heavy",
-      artifacts=("docker",), timeout_s=120.0)
+      artifacts=("docker",), timeout_s=120.0,
+      timeout_note="bash -n subprocess 30s per script; no unified runner cap")
 def gate_heavy_release_scripts(ctx):
     env = ctx.env
     docker_files = ("docker/Dockerfile.build",

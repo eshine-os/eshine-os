@@ -46,7 +46,8 @@ class _FakeFixture:
 
 class EnvAndKeepTests(unittest.TestCase):
     def test_load_env_resolves_overrides_dynamically(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {}, clear=True):
             work = os.path.join(td, "custom-work")
             env = artifacts.load_env({"ESHINE_WORK": work})
             self.assertEqual(env.work, work)
@@ -56,7 +57,8 @@ class EnvAndKeepTests(unittest.TestCase):
             self.assertTrue(os.path.isdir(env.log_dir))
 
     def test_load_env_profile_selection(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {}, clear=True):
             env = artifacts.load_env({"ESHINE_WORK": td, "ESHINE_PROFILE": "8c"})
             base = os.path.join(artifacts.REPO, "build", "qemu_virt", "8c")
             self.assertEqual(env.profile, "8c")

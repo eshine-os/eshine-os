@@ -58,16 +58,15 @@ struct exc_slot_policy {
 };
 
 /*
- * Lower-EL execution state support matrix (Arm DDI 0487 D1.10.2):
- * - EL1 AArch64: supported (enforced by HCR_EL2.RW=1)
- * - EL0 AArch64: supported
+ * Architecture-wide AArch64-only execution policy (Arm DDI 0487 D1.10.2):
+ * - EL2/EL1/EL0 AArch64: supported (EL1 enforced by HCR_EL2.RW=1)
  * - EL1 AArch32: unsupported (prevented by HCR_EL2.RW=1)
  * - EL0 AArch32: unsupported even when ID_AA64PFR0_EL1.EL0 == 2
  *
- * When HCR_EL2.RW=1 (EL1 is AArch64), exceptions taken from AArch32 EL0 to
- * EL2 enter via the Lower-EL AArch64 slots (0x400/0x480/0x580) with
- * SPSR_EL2.M[4] == 1 and are rejected as ERR_UNSUPPORTED_EXEC. Slots
- * 0x600/0x680/0x780 remain wired as defense-in-depth if HCR_EL2.RW == 0.
+ * The entire architecture does not support AArch32 at any privilege level.
+ * When HCR_EL2.RW=1, exceptions from AArch32 EL0 enter via Lower-EL AArch64
+ * slots (0x400/0x480/0x580) with SPSR_EL2.M[4] == 1 and fail closed as
+ * ERR_UNSUPPORTED_EXEC. Slots 0x600/0x680/0x780 remain wired for containment.
  */
 static inline bool exc_lower_el_supported(u32 el, bool aarch64)
 {

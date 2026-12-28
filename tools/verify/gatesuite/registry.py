@@ -81,6 +81,8 @@ def gate(gate_id: str, name: str, *,
          weight: int = 0,
          status: str = "active",
          reason: str = "",
+         timeout_mode: str | None = None,
+         timeout_note: str = "",
          steps: tuple[Step, ...] | None = None,
          fn: Callable[[GateContext], None] | None = None):
     """Register a gate.  Use as a decorator or with steps=/fn=."""
@@ -98,7 +100,8 @@ def gate(gate_id: str, name: str, *,
             artifacts=frozenset(artifacts), timeout_s=timeout_s,
             timing=timing, scenario=scenario, batch=batch,
             isolated=isolated, weight=weight,
-            status=status, reason=reason)
+            status=status, reason=reason,
+            timeout_mode=timeout_mode, timeout_note=timeout_note)
         ORDER.append(gate_id)
         return callable_fn
 

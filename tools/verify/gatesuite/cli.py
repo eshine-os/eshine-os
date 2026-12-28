@@ -119,6 +119,10 @@ def _timeouts(suite: str, gate_cap_s: float, scenario_cap_s: float) -> int:
         print("  [%-25s] %-8s declared=%.0fs effective=%.0fs %s -> %s"
               % (item["gate_id"], item["mode"], item["declared_s"],
                  item["effective_s"], item["start_event"], item["end_event"]))
+    for item in audit.get("uncapped_static_gates", ()):
+        print("  [%-25s] %-8s declared=%.0fs effective=none %s -> %s (%s)"
+              % (item["gate_id"], item["mode"], item["declared_s"],
+                 item["start_event"], item["end_event"], item["actual_limit"]))
     return 0
 
 

@@ -18,10 +18,10 @@ Thanks for checking out **eshine-os**! Questions, bug reports, architecture disc
 ```bash
 git clone https://github.com/eshine-os/eshine-os.git && cd eshine-os
 scripts/container.sh build      # Ubuntu 24.04 + cross-gcc + QEMU 10.2.1
-scripts/container.sh run-lite   # Boot EL2 + VM0 RTOS + VM1 in seconds
+scripts/container.sh run-lite   # Boot 4c fixture (EL2 + VM0 RTOS + bare-metal VM1, no Linux download)
 ```
 
-To run the full dual-world setup (including VM2 Linux 6.6), run `scripts/container.sh run` (first run downloads and builds Linux 6.6 + BusyBox inside the container and caches them in `.work/`).
+To run the default `8c4g` dual-Linux setup (VM0 RTOS + VM1 `PREEMPT_RT` Linux 6.6 + VM2 Linux 6.6), run `scripts/container.sh run` (first run downloads and builds both Linux 6.6 kernels, musl, BusyBox, and initramfs images inside the container and caches them in `.work/`).
 
 ### Option B — Native Linux
 
@@ -32,12 +32,12 @@ If neither is available, they fall back to
 `$ESHINE_WORK/qemu-10.2.1/bin/qemu-system-aarch64` (default work directory `.work`).
 
 ```bash
-make run-lite         # Instant boot: EL2 + VM0 RTOS + VM1 (no Linux download)
-make prepare-smoke    # Build VM0 BusyBox for gate 06 (ash prompt)
-make verify-fast      # Build + run smoke gates (host, EL2 MMU, VM0 boot)
+make ESHINE_PROFILE=4c run-lite  # Instant 4c boot: EL2 + VM0 RTOS + bare-metal VM1 (no Linux download)
+make prepare-smoke               # Build VM0 BusyBox for gate 06 (ash prompt)
+make verify-fast                 # Build + run 4c smoke gates (host, EL2 MMU, VM0 boot)
 ```
 
-For Docker, `scripts/container.sh selftest` builds the toolchain image, prepares BusyBox with network access, then runs strict 4c smoke offline.
+Default `make` / `make run` selects `ESHINE_PROFILE=8c4g` and requires the Linux images cached under `.work/linux/`. For Docker, `scripts/container.sh selftest` builds the toolchain image, prepares BusyBox with network access, then runs strict 4c smoke offline.
 
 ## Pull Request Guidelines
 
