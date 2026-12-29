@@ -1,62 +1,44 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-# Query BitBake for DEPLOY_DIR_IMAGE because the path depends on TCLIBC.
 set -e
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
-. "$REPO/scripts/lib/work-paths.sh"
-Poky="$ESHINE_POKY_DIR"
-BUILD="$ESHINE_YOCTO_BUILD"
-
-if [ ! -d "$Poky/bitbake" ] || [ ! -f "$BUILD/conf/local.conf" ]; then
-    echo "setup first: $REPO/scripts/build/setup-yocto.sh" >&2
-    exit 2
+. "$REPO/scripts/build/yocto-common.sh"
+check_revision "$ESHINE_POKY_DIR" "$POKY_REV"
+if (( dev )); then check_revision "$OE" "$OE_REV"; fi
+[[ -f "$BUILD/conf/local.conf" && -f "$BUILD/conf/bblayers.conf" ]] || {
+    echo "Run scripts/build/setup-yocto.sh ${1:-release}" >&2; exit 2; }
+"$REPO/scripts/release/archive-source.sh"
+. "$ESHINE_POKY_DIR/oe-init-build-env" "$BUILD" >/dev/null
+state=$(bitbake -e "$target")
+getvar() { sed -n "s/^$1=\"\(.*\)\"/\1/p" <<< "$state"; }
+deploy=$(getvar DEPLOY_DIR_IMAGE)
+[[ -n "$deploy" && $(getvar MACHINE) == eshine-qemu-a57-type1 &&
+   $(getvar ESHINE_DEV) == "$dev" && $(getvar ESHINE_REPO) == "$REPO/meta-eshine/.." ]] || {
+    echo "Unexpected Yocto configuration in $BUILD" >&2; exit 2; }
+if (( ! dev )); then
+    excluded=" $(getvar INCOMPATIBLE_LICENSE) "
+    for pattern in 'GPL-3.0*' 'LGPL-3.0*' 'AGPL-3.0*'; do
+        [[ "$excluded" == *" $pattern "* ]] || {
+            echo "Missing effective INCOMPATIBLE_LICENSE: $pattern" >&2; exit 2; }
+    done
 fi
-
-# Verify effective INCOMPATIBLE_LICENSE guardrail in reused local.conf
-python3 - "$BUILD/conf/local.conf" <<'PYEOF'
-import re, sys
-path = sys.argv[1]
-txt = open(path, encoding="utf-8").read()
-vals = []
-for ln in txt.splitlines():
-    s = ln.strip()
-    if not s or s.startswith("#"):
-        continue
-    m = re.match(r'^INCOMPATIBLE_LICENSE\s*[?:+]?=\s*"([^"]*)"', s)
-    if m:
-        vals.extend(m.group(1).split())
-missing = [p for p in ("GPL-3.0*", "LGPL-3.0*", "AGPL-3.0*") if p not in vals]
-if missing:
-    sys.stderr.write(
-        "ERROR: %s missing INCOMPATIBLE_LICENSE families: %s "
-        "(re-run scripts/build/setup-yocto.sh or update local.conf)\n"
-        % (path, ", ".join(missing))
-    )
-    sys.exit(2)
-PYEOF
-
-# Refresh the source archive so BitBake sees changes to HEAD.
-bash "$REPO/scripts/release/archive-source.sh" > /dev/null
-
-cd "$BUILD"
-. "$Poky/oe-init-build-env" "$BUILD" > /dev/null 2>&1
-
-bitbake eshine-rtos > /dev/null
-DEPLOY="$(bitbake -e eshine-rtos | sed -n 's/^DEPLOYDIR="\(.*\)"/\1/p')"
-if [ -z "$DEPLOY" ] || [ ! -f "$DEPLOY/rtos.bin" ]; then
-    echo "deploy artifacts missing (DEPLOY='$DEPLOY')" >&2
-    exit 3
-fi
-echo "DEPLOY=$DEPLOY"
-
-MACHINE=eshine-qemu-a57-type1 bitbake eshine-image > /dev/null
-IMAGE_DEPLOY="$(MACHINE=eshine-qemu-a57-type1 bitbake -e eshine-image \
-    | sed -n 's/^DEPLOYDIR="\(.*\)"/\1/p')"
-IMG="$IMAGE_DEPLOY/eshine-image"
-if [ ! -f "$IMG/run.sh" ] || [ ! -f "$IMG/manifest.json" ] || \
-   [ ! -f "$IMG/boot/eshine.elf" ]; then
-    echo "image assembly missing (IMG='$IMG')" >&2
-    exit 4
-fi
-echo "IMAGE=$IMG"
+image_link=$(getvar IMAGE_LINK_NAME)
+unset state
+bitbake "$target" || exit $?
+[[ -s "$deploy/rtos.bin" ]]
+echo "DEPLOY=$deploy"
+case "$target" in
+    eshine-image)
+        img="$deploy/eshine-image"
+        [[ -x "$img/run.sh" && -s "$img/manifest.json" && -s "$img/boot/eshine.elf" ]]
+        echo "IMAGE=$img" ;;
+    eshine-image-dev)
+        [[ -s "$deploy/$image_link.tar.bz2" ]]
+        tar -xOf "$deploy/$image_link.tar.bz2" ./etc/eshine/dev-sbom.json |
+            python3 -c 'import json, sys
+doc = json.load(sys.stdin)
+if doc["profile"] != "dev-opt-in" or not doc["packages"]:
+    raise SystemExit("missing installed package inventory")'
+        echo "DEV_IMAGE=$deploy/$image_link.tar.bz2" ;;
+esac

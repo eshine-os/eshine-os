@@ -4,8 +4,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
+import sys
 import os
 import re
 import subprocess
@@ -95,34 +94,8 @@ def gate_heavy_yocto_image(ctx):
         if not os.path.isfile(os.path.join(imgdir, f)):
             raise AssertionError("image missing %s" % f)
     _check_image_licenses(env.repo, imgdir)
-    with open(os.path.join(imgdir, "manifest.json"), encoding="utf-8") as mf:
-        man = json.load(mf)
-    if man.get("machine") != "eshine-qemu-a57-type1":
-        raise AssertionError("manifest machine wrong: %r"
-                             % man.get("machine"))
-    for key in ("payload_licenses", "corresponding_source"):
-        if key not in man:
-            raise AssertionError("manifest missing %s" % key)
-    src_path = os.path.join(imgdir, man["corresponding_source"]["path"])
-    if not os.path.isfile(src_path):
-        raise AssertionError("corresponding source missing: %s" % src_path)
-    cpio_path = os.path.join(imgdir, "boot/eshine-ramfs.cpio")
-    rtos_path = os.path.join(imgdir, "boot/rtos.bin")
-    with open(cpio_path, "rb") as cf, open(rtos_path, "rb") as rf:
-        cpio_bytes = cf.read()
-        if not cpio_bytes or cpio_bytes not in rf.read():
-            raise AssertionError("eshine-ramfs.cpio not embedded in rtos.bin")
-    cpio_list = subprocess.check_output(
-        ["cpio", "-it", "--quiet"], input=cpio_bytes
-    ).decode("utf-8", errors="replace").splitlines()
-    if any("busybox" in ln for ln in cpio_list):
-        raise AssertionError("busybox must not be in release eshine-ramfs.cpio")
-    for art in man["artifacts"]:
-        path = os.path.join(imgdir, "boot", art["name"])
-        with open(path, "rb") as af:
-            digest = hashlib.sha256(af.read()).hexdigest()
-        if digest != art["sha256"]:
-            raise AssertionError("sha256 mismatch %s" % art["name"])
+    subprocess.run([sys.executable, "tools/image/assemble_release.py", "--verify",
+                    imgdir, env.repo], cwd=env.repo, check=True)
     sock = os.path.join(env.run_dir, "image-%d.sock" % os.getpid())
     _boot_product(ctx, ["bash", os.path.join(imgdir, "run.sh"), sock], sock)
 
@@ -147,7 +120,8 @@ def gate_heavy_release_scripts(ctx):
                    "device-tree-compiler"):
         if needle not in dtext:
             raise AssertionError("Dockerfile.build lacks %r" % needle)
-    for p in docker_files[1:]:
+    for p in (*docker_files[1:], "scripts/build/setup-yocto.sh", "scripts/build/yocto-common.sh",
+              "scripts/build/yocto-build.sh", "scripts/release/archive-source.sh"):
         r = subprocess.run(["bash", "-n", os.path.join(env.repo, p)],
                            capture_output=True, timeout=30)
         if r.returncode != 0:

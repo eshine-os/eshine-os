@@ -52,7 +52,7 @@ jobs:
         run: scripts/checks/check-host-independence.sh
       - name: shell & python syntax
         run: bash scripts/checks/syntax.sh
-      - name: gate registry & ledger tests
+      - name: gate registry, ledger & Yocto release tests
         run: python3 -m unittest discover -s tools/verify/tests -v
       - name: source archive and incremental builds
         run: bash tests/build/regression.sh

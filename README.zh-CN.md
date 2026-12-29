@@ -175,3 +175,5 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 [主线版本](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee 镜像](https://gitee.com/eshine-os/eshine-os)
 
 底层之光，守护生命 · The light beneath, guarding life.
+
+4c 恢复镜像、可选开发根文件系统和门禁 55 的构建与验证见 [Yocto 层说明](meta-eshine/README.md)。

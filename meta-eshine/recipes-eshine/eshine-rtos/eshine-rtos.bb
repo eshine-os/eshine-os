@@ -20,6 +20,19 @@ require recipes-eshine/eshine-version.inc
 
 # Use the cross tools listed in HOSTTOOLS instead of building gcc-cross.
 ESHINE_ARCHIVE = "eshine-os-${PV}.tar.gz"
+FILESEXTRAPATHS:prepend := "${ESHINE_SOURCE_DIR}:"
+BB_DONT_CACHE = "1"
+python () {
+    import subprocess
+    import os
+    repo = d.getVar("ESHINE_REPO")
+    env = dict(os.environ, ESHINE_SOURCE_DIR=d.getVar("ESHINE_SOURCE_DIR"))
+    if d.getVar("ESHINE_DEV") != "1":
+        required = {"GPL-3.0*", "LGPL-3.0*", "AGPL-3.0*"}
+        if required.difference((d.getVar("INCOMPATIBLE_LICENSE") or "").split()):
+            bb.fatal("Incomplete release INCOMPATIBLE_LICENSE")
+    subprocess.check_call(["bash", repo + "/scripts/release/archive-source.sh", "--check"], env=env)
+}
 SRC_URI = "file://${ESHINE_ARCHIVE}"
 
 # The local fetcher extracts the tarball without keeping it in WORKDIR.
@@ -45,6 +58,9 @@ do_compile () {
 inherit deploy nopackages
 
 do_deploy () {
+    for tool in gcc ld objcopy ar; do
+        aarch64-linux-gnu-$tool --version | head -1
+    done > "${DEPLOYDIR}/eshine-toolchain.txt"
     install -m 0644 build/qemu_virt/4c/resources/qemu.args ${DEPLOYDIR}/eshine-qemu.args
     install -m 0644 eshine.elf ${DEPLOYDIR}/eshine.elf
     install -m 0644 rtos.bin    ${DEPLOYDIR}/rtos.bin
@@ -58,5 +74,3 @@ do_deploy () {
     install -m 0644 ${WORKDIR}/${ESHINE_ARCHIVE} ${DEPLOYDIR}/source/eshine-os-${PV}-src.tar.gz
 }
 addtask deploy after do_compile before do_build
-
-do_test[depends] = "eshine-rtos:do_deploy"

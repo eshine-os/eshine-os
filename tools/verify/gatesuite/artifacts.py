@@ -227,11 +227,12 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
                         out.append("stale rtos.bin %s does not embed current %s (run make to relink rtos.bin)"
                                    % (rtos_bin, ramfs))
     if tag == "yocto":
-        poky = os.path.join(env.work, "poky")
-        build = os.path.join(env.work, "yocto-build")
+        poky = os.getenv("ESHINE_POKY_DIR") or os.path.join(env.work, "poky")
+        build = os.getenv("ESHINE_YOCTO_BUILD") or os.path.join(env.work, "yocto-build")
         if not os.path.exists(os.path.join(poky, "bitbake")):
             out.append("missing poky/bitbake (scripts/build/setup-yocto.sh)")
-        if not os.path.exists(os.path.join(build, "conf", "local.conf")):
+        if not all(os.path.isfile(os.path.join(build, "conf", name))
+                   for name in ("local.conf", "bblayers.conf")):
             out.append("missing yocto build tree (scripts/build/setup-yocto.sh)")
     if tag == "docker":
         for p in ("docker/Dockerfile.build", "scripts/build/docker-build.sh",

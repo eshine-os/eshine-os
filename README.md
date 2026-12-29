@@ -270,3 +270,5 @@ See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE), and the 
 [Version](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [Gitee mirror](https://gitee.com/eshine-os/eshine-os)
 
 底层之光，守护生命 · The light beneath, guarding life.
+
+See the [Yocto layer guide](meta-eshine/README.md) for the 4c recovery release, optional developer rootfs and Gate 55.
