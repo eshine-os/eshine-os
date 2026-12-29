@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "drivers/include/uart.h"
+#include "kernel/include/vcpu.h"
 #include "drivers/include/pl011.h"
 #include "drivers/include/pl011_regs.h"
 #include "platform/platform.h"
@@ -29,17 +30,14 @@ void pl011_init(void)
 
 void pl011_putc(char c)
 {
-    while (rd(UART_FR) & FR_TXFF)
-        ;
-    wr(UART_DR, (u8)c);
+    if (uart_wait_tx(rd, UART_FR, FR_TXFF, 0u, cpu_id()))
+        wr(UART_DR, (u8)c);
 }
 
 /* Lockless physical-base polling write for pre-MMU and fatal-path diagnostics. */
 void pl011_early_putc(char c)
 {
-    while (rd(UART_FR) & FR_TXFF)
-        ;
-    wr(UART_DR, (u8)c);
+    pl011_putc(c);
 }
 
 int pl011_getc_poll(void)

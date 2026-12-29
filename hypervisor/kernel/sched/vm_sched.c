@@ -537,6 +537,8 @@ u64 vm_psci_cpu_on(struct vcpu *caller, u64 mpidr, u64 entry, u64 ctx)
 
     if (!psci_mpidr_to_vcpu(mpidr, vm_vcpu_count(id), &vi))
         return PSCI_RET_INVALID_PARAMS;
+    if (!sched_cpu_online(vm_host_cpu(id, vi)))
+        return PSCI_RET_DENIED;
     flags = vm_slot_lock(id);
     {
         struct vcpu *tv = &tvm->vcpus[vi];

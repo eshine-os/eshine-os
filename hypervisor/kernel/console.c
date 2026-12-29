@@ -4,6 +4,7 @@
 #include "drivers/include/uart.h"
 #include "kernel/include/vcpu.h"
 
+u32 uart_tx_drops[PLAT_HOST_CPUS];
 static volatile unsigned long con_lock;
 static volatile long con_owner = -1;
 static volatile unsigned long con_nest;
@@ -22,7 +23,7 @@ void early_uart_puts(const char *s)
         early_uart_putc(*s++);
 }
 
-void early_uart_puthex(u64 v)
+static void puthex(u64 v, void (*puts_fn)(const char *))
 {
     static const char hex[] = "0123456789abcdef";
     char buf[17];
@@ -33,7 +34,12 @@ void early_uart_puthex(u64 v)
         buf[i] = hex[v & 0xf];
         v >>= 4;
     }
-    early_uart_puts(buf);
+    puts_fn(buf);
+}
+
+void early_uart_puthex(u64 v)
+{
+    puthex(v, early_uart_puts);
 }
 
 void console_lock(void)
@@ -119,14 +125,5 @@ void console_puts(const char *s)
 
 void console_puthex(u64 v)
 {
-    static const char hex[] = "0123456789abcdef";
-    char buf[17];
-    int i;
-
-    buf[16] = '\0';
-    for (i = 15; i >= 0; i--) {
-        buf[i] = hex[v & 0xf];
-        v >>= 4;
-    }
-    console_puts(buf);
+    puthex(v, console_puts);
 }

@@ -54,6 +54,13 @@ extern volatile unsigned long sched_wake_pending[PLAT_HOST_CPUS];
 void sched_poke_cpu(u32 cpu);
 extern volatile unsigned long sched_cpu_up[PLAT_HOST_CPUS];
 
+/* A secondary publishes readiness once, after MMU, GIC and timer setup. */
+static inline bool sched_cpu_online(u32 cpu)
+{
+    return cpu < PLAT_HOST_CPUS &&
+           __atomic_load_n(&sched_cpu_up[cpu], __ATOMIC_ACQUIRE) != 0UL;
+}
+
 void pump_cpu(u32 cpu) __attribute__((noreturn));
 
 u32 sched_vtimer_sweep(void);

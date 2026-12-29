@@ -5,6 +5,7 @@
  * A zero divisor preserves the baud rate set by the bootloader.
  */
 #include "drivers/include/uart.h"
+#include "kernel/include/vcpu.h"
 #include "drivers/include/uart8250.h"
 #include "platform/platform.h"
 
@@ -96,9 +97,8 @@ void uart8250_init(void)
 
 void uart8250_putc(char c)
 {
-    while ((rd(UART8250_LSR) & LSR_THRE) == 0u)
-        ;
-    wr(UART8250_THR, (u8)c);
+    if (uart_wait_tx(rd, UART8250_LSR, LSR_THRE, LSR_THRE, cpu_id()))
+        wr(UART8250_THR, (u8)c);
 }
 
 /* Lockless physical-base polling write preserving bootloader baud configuration. */

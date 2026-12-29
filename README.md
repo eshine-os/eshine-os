@@ -79,6 +79,8 @@ Requires Git, Make, Python 3, AArch64 GCC/binutils, `dtc`, `patch`, `xz-utils`, 
 
 At the `hypervisor>` prompt, create and start each domain in order, waiting for each guest to finish booting:
 
+If a host CPU fails to come online, `vmrun` reports its number and refuses to start or resume VMs pinned to it. Other VMs remain available. Retry after the CPU comes online.
+
 1. **VM0 (SMP RTOS):** Enter `vmcreate 0`, then `vmrun 0`. Wait for `init: inittab processed`, enter `vmconsole 0` (press Enter if needed), and run `/bin/hello` inside `ash>` (plus `cd`, `pwd`, `ls`, `mkdir`, `rm`, `cp`, `mv`, `touch`, `stat`, `sync`, redirection, and pipes). Press **Ctrl+]** to return to EL2.
 2. **VM1 (`PREEMPT_RT` Linux):** Enter `vmcreate 1`, then `vmrun 1`. Wait for `Linux userland ready`, enter `vmconsole 1`, then check:
    - `uname -r` (expect `6.6.0-rt15`)

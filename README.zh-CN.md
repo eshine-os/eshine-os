@@ -83,6 +83,8 @@ make run
 
 进入 `hypervisor>` 后按顺序启动，等待上一域启动完成后再起下一域：
 
+若物理核未上线，`vmrun` 会报告核编号，拒绝启动或恢复绑定该核的 VM。其他 VM 仍可运行。待该核上线后可重新执行 `vmrun`。
+
 1. **VM0（SMP RTOS）**：依次输入 `vmcreate 0`、`vmrun 0`，待 `init: inittab processed` 后输入 `vmconsole 0`（如提示符被遮挡按回车），执行 `/bin/hello`。按 **Ctrl+]** 返回 EL2。
 2. **VM1（`PREEMPT_RT` Linux）**：输入 `vmcreate 1`、`vmrun 1`，待 `Linux userland ready` 后输入 `vmconsole 1`，可验证 `uname -r`（`6.6.0-rt15`）、`cat /sys/kernel/realtime`（`1`）及 `/bin/hello`。按 **Ctrl+]** 返回 EL2。
 3. **VM2（通用 Linux）**：输入 `vmcreate 2`、`vmrun 2`，待 `Linux userland ready` 后输入 `vmconsole 2`，运行 `/bin/hello`、`ps`、`free`。按 **Ctrl+]** 返回 EL2。

@@ -5,9 +5,10 @@
 
 void panic(const char *msg)
 {
-    console_puts("\n[panic] ");
-    console_puts(msg);
-    console_puts("\n");
+    __asm__ volatile("msr daifset, #0xf" ::: "memory");
+    early_uart_puts("\n[panic] ");
+    early_uart_puts(msg);
+    early_uart_puts("\n");
     for (;;)
         __asm__ volatile("wfi");
 }

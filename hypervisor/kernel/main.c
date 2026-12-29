@@ -70,7 +70,7 @@ static u64 online_mask(void)
     u64 mask = 0;
 
     for (u32 cpu = 0; cpu < PLAT_HOST_CPUS; cpu++)
-        if (__atomic_load_n(&sched_cpu_up[cpu], __ATOMIC_ACQUIRE))
+        if (sched_cpu_online(cpu))
             mask |= 1UL << cpu;
     return mask;
 }

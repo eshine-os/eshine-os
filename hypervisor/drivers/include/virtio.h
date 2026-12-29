@@ -103,4 +103,6 @@ bool virtio_net_attach(struct eshine_vm *vm);
 void virtio_net_reset(struct eshine_vm *vm);
 bool virtio_net_irq_ready(const struct eshine_vm *vm);
 
+void virtio_ext_selftest(void);
+
 #endif /* ESHINE_VIRTIO_H */

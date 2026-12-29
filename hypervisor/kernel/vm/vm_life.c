@@ -91,6 +91,14 @@ u64 vm_device_generation(const struct eshine_vm *vm)
     return vm_life[vm->vmid].generation;
 }
 
+static void vm_reset_virtio_devices(struct eshine_vm *vm)
+{
+    virtio_net_reset(vm);
+    virtio_rng_reset(vm);
+    virtio_con_reset(vm);
+    virtio_vsock_reset(vm);
+}
+
 static int create_reserved(u32 id)
 {
     struct eshine_vm *vm = &vm_table[id];
@@ -120,10 +128,7 @@ static int create_reserved(u32 id)
         console_unlock();
         return -1;
     }
-    virtio_net_reset(vm);
-    virtio_rng_reset(vm);
-    virtio_con_reset(vm);
-    virtio_vsock_reset(vm);
+    vm_reset_virtio_devices(vm);
     sched_frt_reset_vm(id);
     vm->n_mem = 1;
     vm->mem[0].ipa  = VM_RAM_IPA;
@@ -153,6 +158,10 @@ static int create_reserved(u32 id)
     {
         const unsigned char *blob = vm_descs[id].dtb;
         u64 dtb_size = (u64)(vm_descs[id].dtb_end - blob);
+        if (dtb_size < 8UL) {
+            console_puts("dtb rejected (short header)\n");
+            return -1;
+        }
         u32 be32_0 = ((u32)blob[0] << 24) | ((u32)blob[1] << 16) |
                      ((u32)blob[2] << 8) | (u32)blob[3];
         u32 be32_4 = ((u32)blob[4] << 24) | ((u32)blob[5] << 16) |
@@ -276,6 +285,20 @@ static int start_reserved(u32 id)
         console_puts("denied: vmcreate first\n");
         console_unlock();
         return -1;
+    }
+    /* Static pinning leaves no alternate pump for an offline CPU. */
+    for (u32 vi = 0; vi < vm_vcpu_count(id); vi++) {
+        u32 cpu = vm_host_cpu(id, vi);
+
+        if (!sched_cpu_online(cpu)) {
+            console_lock();
+            vm_id_label(id);
+            console_puts("denied: host CPU ");
+            util_putdec(cpu);
+            console_puts(" offline\n");
+            console_unlock();
+            return -1;
+        }
     }
     if (!resumed && vm_is_linux(id)) {
         u32 magic = *(volatile u32 *)(vm_descs[id].ram_pa +
@@ -498,10 +521,7 @@ static void vm_scrub_private_state(struct eshine_vm *vm, u32 id)
     vgic_reset(&vm->vgic, vm_descs[id].n_vcpu);
     vuart_init(&vm->vu);
     memset(&vm->virtio, 0, sizeof(vm->virtio));
-    virtio_net_reset(vm);
-    virtio_rng_reset(vm);
-    virtio_con_reset(vm);
-    virtio_vsock_reset(vm);
+    vm_reset_virtio_devices(vm);
     sched_frt_reset_vm(id);
     memset(vm->mem, 0, sizeof(vm->mem));
     memset(vm->devices, 0, sizeof(vm->devices));
@@ -531,10 +551,7 @@ static u64 retire_slot(u32 id, u64 reason)
         if (vm_is_linux(id) && io_linux_stop(id - 1) != IO_STOPPED)
             return VCPU_FAULT; /* Leave reservation and all mappings pinned. */
 #endif
-        virtio_net_reset(vm);
-        virtio_rng_reset(vm);
-        virtio_con_reset(vm);
-        virtio_vsock_reset(vm);
+        vm_reset_virtio_devices(vm);
     }
     vcpu_flush_tables(vm->space.vttbr);
     flags = vm_slot_lock(id);

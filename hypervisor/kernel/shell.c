@@ -18,6 +18,7 @@
 #include "drivers/include/timer.h"
 #include "drivers/include/virtio_rng.h"
 #include "drivers/include/virtio_con.h"
+#include "drivers/include/virtio.h"
 #include "drivers/include/virtio_vsock.h"
 #include "platform/platform.h"
 
@@ -222,6 +223,16 @@ static void cmd_board(void)
     util_putdec((u32)PLAT_IRQ_SPI_UART);
     console_puts(" drv=");
     console_puts(uart_name());
+    for (u32 cpu = 0; cpu < PLAT_HOST_CPUS; cpu++) {
+        u32 drops = __atomic_load_n(&uart_tx_drops[cpu], __ATOMIC_RELAXED);
+
+        if (drops) {
+            console_puts(" tx_drops_cpu");
+            util_putdec(cpu);
+            console_puts("=");
+            util_putdec(drops);
+        }
+    }
     console_puts("\n  guest virtio: blk=0x");
     console_puthex(VIRTIO_BASE);
     console_puts(" net=0x");

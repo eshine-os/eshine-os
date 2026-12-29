@@ -75,6 +75,5 @@ u64  virtio_vsock_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off);
 bool virtio_vsock_irq_ready(const struct eshine_vm *vm);
 void virtio_vsock_dump(void);
 const struct virtio_lat_stats *virtio_vsock_lat_stats(void);
-void virtio_ext_selftest(void);
 
 #endif /* ESHINE_VIRTIO_VSOCK_H */
