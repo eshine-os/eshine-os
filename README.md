@@ -261,6 +261,8 @@ English and Chinese are welcome. Before opening a pull request, run `make verify
 
 See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE), and the [third-party ledger](3rd/LEDGER.md). Original project code in tags `v26.10` and `26.11-*` retains its Apache-2.0 license.
 
+[Third-party inputs](3rd/LEDGER.md) include full musl and trimmed cJSON and zlib. Run `python3 tools/sbom-check.py` to check pins and notices. Run `scripts/bootstrap.sh --fetch` to refresh dependencies after an archive change. Each rebuild verifies the archive before extracting into a fresh directory. The full Linux image records the actual loader and library hashes in `/etc/glibc-runtime`. For a custom cross libc, set `GLIBC_COPYRIGHT` to its package copyright file.
+
 [Version](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [Gitee mirror](https://gitee.com/eshine-os/eshine-os)
 
 底层之光，守护生命 · The light beneath, guarding life.

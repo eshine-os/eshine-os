@@ -24,6 +24,7 @@ reject() {
 }
 printf 'fetch_artifact() { :; }\nartifact_verify_sha() { :; }\n' > scripts/lib/fetch-artifact.sh
 printf 'udp-demo: ; @:\n' > Makefile
+touch tools/deps/bundled.py 3rd/{musl,cjson,zlib}-fixture.tar.gz
 touch tools/artifacts.json 3rd/manifest.yaml tools/image/check_initramfs.py
 mkdir -p work/{linux/linux-6.6/arch/arm64/boot,musl-build/inst/lib,cjson-build,zlib-build}
 touch work/linux/linux-6.6/arch/arm64/boot/Image work/musl-build/inst/lib/musl-gcc.specs \
@@ -66,6 +67,10 @@ for name in linux cjson zlib busybox musl; do
         expect_builds "$name"
     fi
 done
+echo changed >> 3rd/cjson-fixture.tar.gz
+reject --check
+grep -F 'STALE: cjson' result
+expect_builds cjson
 rm work/stamps/linux.sha256
 reject --check
 grep -F 'linux.sha256' result

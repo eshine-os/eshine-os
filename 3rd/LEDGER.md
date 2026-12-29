@@ -1,31 +1,33 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 Julian Chu -->
-# 3rd 台账(第三方组件清单)
+# 第三方组件
 
-> 站五十九起步(批次 C 第三站)。纪律:每入一组件先记台账(名/版/许可/
-> 形态/源/用途),append-only;许可政策=本仓内核 GPL-2.0-only / 工具与示例 BSD-2-Clause(详见 [LICENSING.md](../LICENSING.md)),**大型外部 GPL 上游组件(BusyBox/Linux)坚持仓外隔离**
-> (源与产物皆不入仓);台账=站 62 SBOM 的前置事实源(§62 前置)。
+以 [manifest.yaml](manifest.yaml) 为准。用 `python3 tools/deps/bundled.py ledger` 生成两条标记之间的表格。
 
-| 组件 | 版本 | 许可 | 形态 | 源 | 用途 |
-|------|------|------|------|-----|------|
-| musl | 1.2.5 | MIT | tarball 入仓(3rd/musl-1.2.5.tar.gz) | Debian 重打包(上游 musl.libc.org) | EL0 libc(vm0 ramfs+vm2 initramfs 双 musl 世界,tools/deps/build-musl.sh) |
-| busybox | 1.36.1 | GPL-2.0 | **仓外**(legacy 外部工件区,GPL 隔离,站 40 先例;现经 `bootstrap --from` 迁入 `ESHINE_WORK`) | busybox.net | vm0/vm2 用户态工具(tools/deps/build-busybox.sh 精选集) |
-| cJSON | 1.7.18 | MIT | tarball 入仓(3rd/cjson-1.7.18.tar.gz) | github.com/DaveGamble/cJSON | JSON 解析(jsontest demo;RTOS 内核自研最小 JSON 不动,站 51 决策) |
-| zlib | 1.3.1 (superseded) | Zlib | 曾入仓完整归档(含未编译 contrib/ 混杂许可,已按纯净裁剪策略替代) | github.com/madler/zlib codeload (sha256: `17e88863...`) | 已替换为 core 裁剪包 |
-| zlib | 1.3.1 (core) | Zlib | tarball 入仓(3rd/zlib-1.3.1-core.tar.gz,确定性裁剪 24 核文件,sha256: `2913cd2e...`) | github.com/madler/zlib codeload 经 tools/deps/prune-zlib.py 裁剪(原包 `17e88863...`) | 压缩(ztest demo:slog 压缩落盘) |
+<!-- generated -->
+| Component | Version | License | Location | Purpose |
+|---|---|---|---|---|
+| musl | 1.2.5 | MIT | 3rd/musl-1.2.5.tar.gz | Static EL0 libc for VM0 and shared demos |
+| busybox | 1.36.1 | GPL-2.0 | external | VM0 shell and both Linux userlands |
+| cjson | 1.7.18 | MIT | 3rd/cjson-1.7.18-core.tar.gz | cJSON parser for jsontest |
+| zlib | 1.3.1 | Zlib | 3rd/zlib-1.3.1-core.tar.gz | Compression for ztest |
+| linux-image | 6.6 | GPL-2.0 | external | VM2 kernel and VM1 base |
+| gcc | 13.3.0 | GPL-3.0-with-GCC-exception | external | Cross compiler and runtime objects |
+| binutils | 2.42 | GPL-3.0 | external | Cross assembler and linker |
+| qemu | 10.2.1 | GPL-2.0 | external | Verification platform |
+| linux-rt | 6.6-rt15 | GPL-2.0-only | external | VM1 PREEMPT_RT patch |
+| glibc | 2.39 | LGPL-2.1-or-later | external | Linux loader and shared libraries |
+<!-- generated -->
 
-## 台账纪律
+## 更新和验证
 
-1. 组件入仓(3rd/*.tar.gz)必须先有本表行;版本钉死在文件名与行内。
-2. GPL 组件不入仓(busybox 先例):台账记"仓外"+外部路径+构建配方入仓。
-3. 每行许可以组件自带 LICENSE 为准;in-repo 工件以 3rd/manifest.yaml
-   的 sha256 钉死,由 tools/sbom-check.py(门 [179])逐项实算核验。
-4. 台账只增不减(append-only);升级=新行+旧行标 superseded。
-5. tools/dtb/*.dts 由 QEMU 8.2.2 `-M virt,dumpdtb` 产物反编译裁剪派生
-   (QEMU 为 GPL-2.0+),属硬件描述数据;派生依据已在 dts 头注标明,
-   文件本体以 GPL-2.0-only 头发布(编译嵌入 EL2 hypervisor)。
-6. 上游第三方版权原文归档于 `3rd/notices/`(`musl-COPYRIGHT.txt`、
-   `arm-musl-aarch64-MIT.txt`、`cjson-LICENSE.txt`、`zlib-LICENSE.txt`);
-   其中 musl 包含 Arm Limited (2012-2020) MIT aarch64 `memcpy.S`/`memset.S`,
-   cJSON `tests/unity` 为 MIT(仅核心 `cJSON.c`/`.h` 入链);GCC Runtime
-   (`crtstuff.c`/`libgcc`/`soft-fp`)适用条件见 `3rd/manifest.yaml` 与 `NOTICE`。
+- 入仓前核对来源、版本和上游声明。保留完整 musl。cJSON 和 zlib 仅保留构建所需文件和随附说明。
+- 用 `python3 tools/deps/bundled.py prune cjson INPUT OUTPUT` 重建裁剪包。zlib 同理。更新时先核对原包 SHA-256，再更新文件白名单和裁剪包摘要。
+- 外部下载由 [artifacts.json](../tools/artifacts.json) 固定地址及摘要。Linux、RT 补丁和 BusyBox 源码及构建产物留在仓外。glibc 版本为参考环境值，实际版本、库摘要和声明见 full.cpio 内的 /etc/glibc-runtime 和 /etc/glibc-copyright。
+- 同步 [NOTICE](../NOTICE)、[REUSE.toml](../REUSE.toml) 和 [上游声明](notices/)，运行 `python3 tools/sbom-check.py`。许可分层见 [LICENSING.md](../LICENSING.md)。
+- 设备树的派生依据见各 DTS 文件头。GCC 运行时归属和适用条件见 NOTICE。
+
+## 变更历史
+
+- zlib 1.3.1 完整归档已由 24 个核心文件组成的裁剪包替代，移除未编译的 contrib 目录。
+- cJSON 1.7.18 完整归档已由 cJSON.c、cJSON.h 和 LICENSE 替代，移除示例和 Unity 测试依赖。

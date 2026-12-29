@@ -406,10 +406,10 @@ demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): FORCE
 $(BOARD_DIR)/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
 
-tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
+tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/include
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
 tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a userland/include/ramfs-common.h
-tools/ramfs/bin/ztest: private DEMO_INC := -I$(ZLIBDIR)/zlib-1.3.1
+tools/ramfs/bin/ztest: private DEMO_INC := -I$(ZLIBDIR)/include
 tools/ramfs/bin/ztest: private DEMO_LIB := $(ZLIBDIR)/libz.a
 tools/ramfs/bin/ztest: $(ZLIBDIR)/libz.a userland/include/ramfs-common.h
 

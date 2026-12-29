@@ -117,7 +117,7 @@ class RegistryTest(unittest.TestCase):
             ledger = lf.read()
         for comp in ("musl", "busybox", "cJSON", "zlib"):
             self.assertIn(comp, ledger)
-        for tb in ("musl-1.2.5.tar.gz", "cjson-1.7.18.tar.gz",
+        for tb in ("musl-1.2.5.tar.gz", "cjson-1.7.18-core.tar.gz",
                    "zlib-1.3.1-core.tar.gz"):
             self.assertTrue(
                 os.path.exists(os.path.join(artifacts.REPO, "3rd", tb)),

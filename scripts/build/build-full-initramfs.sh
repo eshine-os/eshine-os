@@ -8,9 +8,16 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/scripts/lib/fetch-artifact.sh"
 dir="$ESHINE_LINUX_DIR"
 image="$dir/full.cpio"
+libc=$(realpath "$("${CROSS}gcc" -print-file-name=libc.so.6)")
+copyright=${GLIBC_COPYRIGHT:-/usr/share/doc/libc6-arm64-cross/copyright}
+if [[ -z ${GLIBC_COPYRIGHT:-} ]] && ! dpkg-query -L libc6-arm64-cross | grep -Fx "$libc" >/dev/null; then
+    echo "Set GLIBC_COPYRIGHT to the copyright file for the selected cross libc" >&2
+    exit 1
+fi
+[[ -s $copyright ]] || { echo "Missing glibc copyright" >&2; exit 1; }
 if [[ ${1:-} == --if-needed && -f $image && $(stat -c %s "$image") == 67108864 ]]; then
     fresh=true
-    for input in "$0" "$REPO"/tools/{artifacts.json,verify/rt_period.c,image/{mkinitcpio,cpio_newc}.py,ramfs/bin/{hello,udpdemo}}; do
+    for input in "$0" "$copyright" "$libc" "$(dirname "$libc")"/*.so.* "$REPO"/tools/{artifacts.json,verify/rt_period.c,image/{mkinitcpio,cpio_newc}.py,ramfs/bin/{hello,udpdemo}}; do
         [[ -f $input && $image -nt $input ]] || fresh=false
     done
     if "$fresh"; then exit 0; fi
@@ -31,12 +38,20 @@ sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
 build -j"$(nproc)"
 build CONFIG_PREFIX="$root" install
 mkdir -p "$root"/{lib,etc/init.d,dev,proc,sys,tmp,run,root,mnt,var/log}
-for lib in ld-linux-aarch64.so.1 $("${CROSS}readelf" -d busybox |
-    sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
-    cp -L "$("${CROSS}gcc" -print-file-name="$lib")" "$root/lib/$lib"
-done
 cp "$REPO/tools/ramfs/bin/"{hello,udpdemo} "$root/bin/"
 "${CROSS}gcc" -O2 -Wall -Werror "$REPO/tools/verify/rt_period.c" -o "$root/bin/rt-period"
+needed=$(LC_ALL=C "${CROSS}readelf" -d busybox "$root/bin/rt-period" |
+    sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u)
+for lib in ld-linux-aarch64.so.1 $needed; do
+    cp -L "$("${CROSS}gcc" -print-file-name="$lib")" "$root/lib/$lib"
+done
+cp "$copyright" "$root/etc/glibc-copyright"
+version=$(LC_ALL=C strings "$root/lib/libc.so.6" | grep '^GNU C Library .*stable release version ')
+(
+    cd "$root"
+    printf '# %s\n' "$version"
+    sha256sum lib/* etc/glibc-copyright
+) > "$root/etc/glibc-runtime"
 ln -s sbin/init "$root/init"
 echo 'root:x:0:0:root:/root:/bin/sh' > "$root/etc/passwd"
 echo 'root:x:0:' > "$root/etc/group"

@@ -26,7 +26,7 @@ SPDX-FileCopyrightText = "2005-2020 Rich Felker, et al."
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "3rd/cjson-1.7.18.tar.gz"
+path = "3rd/cjson-1.7.18-core.tar.gz"
 SPDX-FileCopyrightText = "2009-2017 Dave Gamble and cJSON contributors"
 SPDX-License-Identifier = "MIT"
 

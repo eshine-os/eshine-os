@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Julian Chu
 """Default 8c4g image, independent Linux roots and concurrent RT progress."""
 
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -36,10 +37,23 @@ def full_userland(ctx):
                      "bin/sh", "bin/busybox", "bin/hello", "bin/udpdemo", "bin/rt-period",
                      "usr/bin/chrt", "lib/ld-linux-aarch64.so.1", "lib/libc.so.6"):
             assert files.count(name) == 1, name
-        for name in ("bin/busybox", "bin/rt-period", "bin/hello", "bin/udpdemo"):
+        def read_entry(name):
             archive.seek(0)
-            data = subprocess.check_output(["cpio", "-i", "--quiet", "--to-stdout", name],
+            return subprocess.check_output(["cpio", "-i", "--quiet", "--to-stdout", name],
                                            stdin=archive)
+
+        runtime = read_entry("etc/glibc-runtime").decode().splitlines()
+        assert runtime[0].startswith("# GNU C Library ")
+        assert runtime[0][2:].encode() in read_entry("lib/libc.so.6")
+        expected = sorted(n for n in files if n.startswith("lib/") and ".so" in n)
+        expected.append("etc/glibc-copyright")
+        assert len(runtime) == 1 + len(expected)
+        for name, record in zip(expected, runtime[1:]):
+            data = read_entry(name)
+            assert data and record == hashlib.sha256(data).hexdigest() + "  " + name, name
+
+        for name in ("bin/busybox", "bin/rt-period", "bin/hello", "bin/udpdemo"):
+            data = read_entry(name)
             assert data[:5] == b"\x7fELF\x02" and data[18:20] == b"\xb7\x00", name
             if name in ("bin/hello", "bin/udpdemo"):
                 assert data == (Path(env.repo, "tools/ramfs") / name).read_bytes(), name

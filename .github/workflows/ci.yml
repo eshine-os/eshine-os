@@ -77,7 +77,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', 'scripts/build/build-linux.sh', 'scripts/build/build-linux-rt.sh', 'scripts/build/build-full-initramfs.sh', 'tools/verify/rt_period.c', 'tools/image/*.py', 'docker/Dockerfile.build', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', '3rd/*.tar.gz', 'tools/deps/bundled.py', 'scripts/build/build-linux.sh', 'scripts/build/build-linux-rt.sh', 'scripts/build/build-full-initramfs.sh', 'tools/verify/rt_period.c', 'tools/image/*.py', 'docker/Dockerfile.build', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
       - name: build toolchain image
         if: steps.work-cache.outputs.cache-hit != 'true'
         run: docker build -t eshine-build:ci -f docker/Dockerfile.build .

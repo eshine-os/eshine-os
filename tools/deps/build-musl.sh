@@ -11,18 +11,16 @@ WORK="$ESHINE_MUSL_DIR"
 CROSS=${CROSS:-aarch64-linux-gnu-}
 
 mkdir -p "$WORK"
-cd "$WORK"
-if [ ! -d musl-1.2.5 ]; then
-    tar xf "$REPO/3rd/musl-1.2.5.tar.gz"
-fi
-cd musl-1.2.5
-if [ ! -f lib/libc.a ]; then
-    # Force wrapper generation because the link step needs musl-gcc.specs even
-    # on hosts without libc headers.
-    CC="${CROSS}gcc" ./configure --target=aarch64 --disable-shared \
-        --prefix="$WORK/inst" --enable-wrapper=gcc
-    sed -i "s|^AR = .*|AR = ${CROSS}ar|; s|^RANLIB = .*|RANLIB = ${CROSS}ranlib|" \
-        config.mak
-    make -j"$(nproc)"
-    make install
-fi
+WORK=$(realpath "$WORK")
+tmp=$(mktemp -d "$WORK/.source.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+src=$(python3 "$REPO/tools/deps/bundled.py" extract musl "$tmp")
+cd "$src"
+# Force wrapper generation because the link step needs musl-gcc.specs even
+# on hosts without libc headers.
+CC="${CROSS}gcc" ./configure --target=aarch64 --disable-shared \
+    --prefix="$WORK/inst" --enable-wrapper=gcc
+sed -i "s|^AR = .*|AR = ${CROSS}ar|; s|^RANLIB = .*|RANLIB = ${CROSS}ranlib|" \
+    config.mak
+make -j"$(nproc)"
+make install

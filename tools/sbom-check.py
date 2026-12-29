@@ -4,46 +4,20 @@
 """Check component metadata, archive hashes and license notices."""
 import fnmatch
 import glob
-import hashlib
+import json
 import os
 import re
 import sys
 import tomllib
+from pathlib import Path
+
+from deps.bundled import inspect_archive, ledger, load_manifest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-REQUIRED_FIELDS = ("name", "version", "license", "source", "in-repo")
+REQUIRED_FIELDS = ("name", "version", "license", "source", "in-repo", "purpose")
 FORBIDDEN_INREPO_RE = re.compile(r"^(?:A?L?GPL|BSL)(?:-|$)", re.IGNORECASE)
 FORBIDDEN_V3_RE = re.compile(r"^(?:A?L?GPL)-3\.0", re.IGNORECASE)
-
-
-def load_manifest(path):
-    """Parse the flat component list supported by this manifest."""
-    comps = []
-    cur = None
-    with open(path, encoding="utf-8") as f:
-        for ln in f:
-            s = ln.rstrip("\n")
-            m = re.match(r"^  - name: (.+)$", s)
-            if m:
-                if cur:
-                    comps.append(cur)
-                cur = {"name": m.group(1).strip()}
-                continue
-            m = re.match(r"^    ([a-z0-9-]+): (.*)$", s)
-            if m and cur is not None:
-                cur[m.group(1)] = m.group(2).strip()
-    if cur:
-        comps.append(cur)
-    return comps
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def license_tokens(expr):
@@ -124,11 +98,9 @@ def main():
             if "sha256" not in c:
                 print("FAIL: in-repo artifact missing sha256 pin: %s" % c["name"])
                 return 1
-            actual = sha256_file(art)
-            if actual != c["sha256"]:
-                print("FAIL: sha256 mismatch: %s (ledger %s, actual %s)"
-                      % (c["name"], c["sha256"], actual))
-                return 1
+            for filename, expected in inspect_archive(c).items():
+                if Path(REPO, "3rd/notices", filename).read_bytes() != expected:
+                    raise ValueError("upstream notice mismatch: " + filename)
             for tok in toks:
                 if FORBIDDEN_INREPO_RE.match(tok):
                     print("FAIL: forbidden in-repo license token %r on %s"
@@ -150,11 +122,29 @@ def main():
               % ", ".join(untracked_tar))
         return 1
 
+    external = {c["external"]: c for c in comps if "external" in c}
+    pins = json.loads(Path(REPO, "tools/artifacts.json").read_text())
+    pins.pop("_comment", None)
+    if set(external) != set(pins):
+        raise ValueError("external artifact coverage mismatch")
+    for key, pin in pins.items():
+        c = external[key]
+        if (c["in-repo"] != "false" or c["version"] != pin["version"]
+                or c["source"] != pin["url"]):
+            raise ValueError("external pin mismatch: " + key)
+    if (external["linux_rt"]["base"] != external["linux"]["name"]
+            or not external["linux_rt"]["version"].startswith(external["linux"]["version"] + "-rt")):
+        raise ValueError("RT patch base mismatch")
+    doc = Path(REPO, "3rd/LEDGER.md").read_text()
+    parts = doc.split("<!-- generated -->")
+    if len(parts) != 3 or parts[1] != "\n" + ledger(comps) + "\n":
+        raise ValueError("regenerate LEDGER.md with tools/deps/bundled.py ledger")
     with open(os.path.join(REPO, "NOTICE"), encoding="utf-8") as f:
         notice = f.read()
     for c in comps:
-        if c["name"] not in notice:
-            print("FAIL: NOTICE missing component %r" % c["name"])
+        prefix = f'  {c["name"]} {c["version"]} ({c["license"]}) '
+        if not any(line.startswith(prefix) for line in notice.splitlines()):
+            print("FAIL: NOTICE missing or inconsistent entry for %r" % c["name"])
             return 1
 
     reuse_required = (
@@ -212,4 +202,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, OSError) as exc:
+        sys.exit(f"FAIL: {exc}")

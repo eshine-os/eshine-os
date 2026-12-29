@@ -7,16 +7,13 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 . "$REPO/scripts/lib/work-paths.sh"
 WORK="$ESHINE_ZLIB_DIR"
 CROSS=${CROSS:-aarch64-linux-gnu-}
-MUSL="$ESHINE_MUSL_DIR"
-VER=1.3.1
-
+MUSL=$(realpath "$ESHINE_MUSL_DIR")
 mkdir -p "$WORK"
-cd "$WORK"
-if [ ! -d zlib-${VER} ]; then
-    tar xf "$REPO/3rd/zlib-${VER}-core.tar.gz"
-fi
-cd zlib-${VER}
-
+WORK=$(realpath "$WORK")
+tmp=$(mktemp -d "$WORK/.source.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+src=$(python3 "$REPO/tools/deps/bundled.py" extract zlib "$tmp")
+cd "$src"
 echo "== 编 libz.a(核心源直编;CC 携 musl 头)=="
 SRCS=(adler32.c crc32.c deflate.c infback.c inffast.c inflate.c inftrees.c
       trees.c zutil.c compress.c uncompr.c)
@@ -25,8 +22,11 @@ for s in "${SRCS[@]}"; do
     "${CROSS}gcc" -O2 -c -I. \
         -isystem "$MUSL/inst/include" \
         -specs "$MUSL/inst/lib/musl-gcc.specs" \
-        -o "$WORK/${s%.c}.o" "$s"
-    OBJS+=("$WORK/${s%.c}.o")
+        -o "$tmp/${s%.c}.o" "$s"
+    OBJS+=("$tmp/${s%.c}.o")
 done
-"${CROSS}ar" rcs "$WORK/libz.a" "${OBJS[@]}"
+"${CROSS}ar" rcs "$tmp/libz.a" "${OBJS[@]}"
+mkdir -p "$WORK/include"
+cp zlib.h zconf.h "$WORK/include/"
+mv "$tmp/libz.a" "$WORK/libz.a"
 echo "== 产物: $WORK/libz.a =="

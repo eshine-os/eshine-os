@@ -133,9 +133,9 @@ adopt() {
 
 manifest_files=("$REPO/tools/artifacts.json" "$REPO/3rd/manifest.yaml")
 linux_inputs=("${manifest_files[@]}" "$REPO/scripts/build/build-linux.sh")
-musl_inputs=("${manifest_files[@]}" "$REPO/tools/deps/build-musl.sh")
-cjson_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-cjson.sh")
-zlib_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-zlib.sh")
+musl_inputs=("${manifest_files[@]}" "$REPO/tools/deps/bundled.py" "$REPO"/3rd/musl-*.tar.gz "$REPO/tools/deps/build-musl.sh")
+cjson_inputs=("$REPO"/3rd/cjson-*.tar.gz "${musl_inputs[@]}" "$REPO/tools/deps/build-cjson.sh")
+zlib_inputs=("$REPO"/3rd/zlib-*.tar.gz "${musl_inputs[@]}" "$REPO/tools/deps/build-zlib.sh")
 busybox_inputs=("${musl_inputs[@]}" "$REPO/tools/deps/build-busybox.sh")
 
 stamp_of() {  # stamp_of <file...>
@@ -178,7 +178,6 @@ fetch() {
     if stamp_fresh musl "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" "${musl_inputs[@]}"; then
         echo "skip (fresh): musl"
     else
-        rm -f "$ESHINE_MUSL_DIR/musl-1.2.5/lib/libc.a"
         "$REPO/tools/deps/build-musl.sh"
         stamp_write musl "${musl_inputs[@]}"
     fi
