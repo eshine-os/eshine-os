@@ -84,3 +84,36 @@ def gate_vgic_overflow_spi(ctx):
 
     recipes.attach_vm(s, 0, "\r\nash> ", wake_retries=6, timeout_s=60.0)
     serial.token_echo(s, "VGIC0")
+
+    # Keep the original zero-drop checks independent of the saturation probe.
+    recipes.escape_to_host(s)
+    recipes.attach_vm(s, 1, "\nvm1> ")
+    p = ctx.mark()
+    s.send("vgicprio\n")
+    s.expect("\nvm1> ", 30.0, start=p)
+    lines = s.buf[p:].splitlines()
+    for case in (b"prio-preempt", b"prio-overflow"):
+        assert lines.count(b"vgic " + case + b" OK") == 1, lines
+
+    p = ctx.mark()
+    s.send("vgicyield\n")
+    s.expect("yielded -> PAUSED", 30.0, start=p)
+    p = ctx.mark()
+    s.send("vmrun 1\n")
+    s.expect("vgic yield-active OK", 30.0, start=p)
+    recipes.attach_vm(s, 1, "\nvm1> ")
+    p = ctx.mark()
+    s.send("vgicdrop\n")
+    s.expect("\nvm1> ", 30.0, start=p)
+    counts = re.findall(rb"vgic drop-probe seen=(\d+) total=72", s.buf[p:])
+    assert len(counts) == 1, s.buf[p:]
+    seen = int(counts[0])
+    recipes.escape_to_host(s)
+    p = ctx.mark()
+    s.send("vgicstat\n")
+    s.expect("hypervisor> ", 30.0, start=p)
+    stats = re.search(vm1.re, s.buf[p:])
+    assert stats, s.buf[p:]
+    pending, dropped = map(int, stats.group(4, 5))
+    assert pending == 0 and seen == min(72, nr_lrs + 64) and seen + dropped == 72, (
+        seen, pending, dropped, nr_lrs)

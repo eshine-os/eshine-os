@@ -46,6 +46,18 @@ def gate_dual_basic(ctx):
     s.expect("Commands: echo <text>", 30.0, start=p)
     s.expect("Console: Ctrl-^", 30.0, start=p)
     s.expect("vm1> ", 30.0, start=p)
+    for command in (b"vgicprio", b"vgicyield", b"vgicdrop", b"a32sync", b"a32irq"):
+        assert command + b"  " in s.buf[p:], command
+    p = ctx.mark()
+    # Pace input by echo, isolating the line limit from the RX FIFO limit.
+    for chunk in ["echo "] + ["X" * 16] * 8:
+        start = ctx.mark()
+        s.send(chunk)
+        s.expect(chunk, 30.0, start=start)
+    s.send("\n")
+    s.expect("input overflow, retype line", 30.0, start=p)
+    s.expect("vm1> ", 30.0, start=p)
+    assert b"\n" + b"X" * 122 not in s.buf[p:]
     serial.token_echo(s, "GOKB%d" % os.getpid())
     _release_host(ctx)
 
