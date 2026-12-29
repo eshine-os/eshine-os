@@ -50,11 +50,11 @@ def gate_dual_basic(ctx):
         assert command + b"  " in s.buf[p:], command
     p = ctx.mark()
     # Pace input by echo, isolating the line limit from the RX FIFO limit.
-    for chunk in ["echo "] + ["X" * 16] * 8:
+    for chunk in ["echo "] + ["X" * 16] * 7 + ["X" * 10]:
         start = ctx.mark()
         s.send(chunk)
         s.expect(chunk, 30.0, start=start)
-    s.send("\n")
+    s.send("X\n")
     s.expect("input overflow, retype line", 30.0, start=p)
     s.expect("vm1> ", 30.0, start=p)
     assert b"\n" + b"X" * 122 not in s.buf[p:]
@@ -79,6 +79,15 @@ def gate_dual_basic(ctx):
         raise AssertionError("spontaneous heartbeat at interactive prompt: %r"
                              % s.buf[p2:][-200:])
     _escape(ctx)
+
+    _attach(ctx, 1, "\nvm1> ")
+    p = ctx.mark()
+    s.send("el1fault\n")
+    s.expect("guest exception vector=4 ESR=", 30.0, start=p)
+    s.expect(" SPSR=", 30.0, start=p)
+    s.expect("\n", 30.0, start=s.buf.index(b" SPSR=", p))
+    assert re.search(rb"vector=4 ESR=[0-9a-f]{16} ELR=[0-9a-f]{16} "
+                     rb"FAR=[0-9a-f]{16} SPSR=[0-9a-f]{16}", s.buf[p:]), s.buf[p:]
 
 
 @gate("21.dual.sleep_fairness", "dual sleep: vm1 WAIT fairness, rtos 2s beats vm1 4s, both alive",

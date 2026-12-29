@@ -133,6 +133,8 @@ scripts/container.sh make verify-fast
 
 ## 验证与当前边界
 
+4c 测试配置的 VM1 运行裸机测试客体，可用 `help` 查看诊断命令。门禁 20 检查超长输入拒绝及 `el1fault` 记录异常后停机，门禁 66 检查优先级嵌套、中断内暂停恢复及 72 个 SPI 的交付和丢弃计数。块设备超时后停用队列，重启客体后恢复。
+
 VM0 用户 IPC 使用不透明句柄。子进程继承客户端连接，通道由创建进程管理，只有接收任务可以回复。设备服务通过文件描述符访问。详见 [IPC 授权矩阵](docs/rtos-ipc.md)。
 
 VM0 的 CPU 亲和性在任务下次返回用户态时生效。原始系统调用 `exit`（93）只退出调用线程，组长也遵循这一规则。需要终止整个进程时，任意成员均可调用 `exit_group`（94）。详见[任务生命周期与门禁 26](docs/rtos-lifetime.md)。
@@ -166,7 +168,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 提交 PR 前请运行 `make verify-fast` 并使用 `git commit -s` 签署 DCO。
 
-主线采用分层许可：`hypervisor/`、`rtos/`、`linker.ld` 与 `tools/dtb/*` 为 `GPL-2.0-only`；共享 ABI（`common/`、`guest/include/*.h`）为 `GPL-2.0-only OR BSD-2-Clause`；`userland/`、工具、脚本与文档为 `BSD-2-Clause`。详见 [LICENSE](LICENSE)、[LICENSING.md](LICENSING.md)、[NOTICE](NOTICE) 与 [3rd/LEDGER.md](3rd/LEDGER.md)。历史 `v26.10` 与 `26.11-*` 标签中的原自研代码保留 Apache-2.0。
+主线采用分层许可：`hypervisor/`、`rtos/`、`linker.ld` 与 `tools/dtb/*` 为 `GPL-2.0-only`；共享 ABI（`common/`、`guest/include/*.h`, `guest/drivers/`）为 `GPL-2.0-only OR BSD-2-Clause`；`userland/`、工具、脚本与文档为 `BSD-2-Clause`。详见 [LICENSE](LICENSE)、[LICENSING.md](LICENSING.md)、[NOTICE](NOTICE) 与 [3rd/LEDGER.md](3rd/LEDGER.md)。历史 `v26.10` 与 `26.11-*` 标签中的原自研代码保留 Apache-2.0。
 
 [第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档、声明和许可证正文摘要。归档变化后运行 `scripts/bootstrap.sh --fetch` 刷新依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
 

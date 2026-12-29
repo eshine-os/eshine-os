@@ -375,6 +375,11 @@ static void cmd_fault(void)
     puts_uart("unreachable\n");
 }
 
+static void cmd_el1fault(void)
+{
+    __asm__ volatile(".inst 0"); /* Permanently undefined, taken locally at EL1. */
+}
+
 static void cmd_help(void);
 
 static const struct {
@@ -397,6 +402,7 @@ static const struct {
     { "spin", cmd_spin, "preemption" },
     { "dwrite", cmd_dwrite, "write sector 7" },
     { "dread", cmd_dread, "read sector 7" },
+    { "el1fault", cmd_el1fault, "FAULT: record EL1 syndrome and park" },
     { "fault", cmd_fault, "FAULT: unmapped read" },
     { "a32sync", cmd_a32sync, "FAULT: A32 sync" },
     { "a32irq", cmd_a32irq, "FAULT: A32 IRQ" },
