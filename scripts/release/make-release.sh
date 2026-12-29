@@ -25,7 +25,7 @@ if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
     COMMIT_SHA="snapshot"
     tar -C "$REPO" \
-        --exclude='.git' --exclude='.work' --exclude='release' \
+        --exclude='./build' --exclude='.git' --exclude='.work' --exclude='release' \
         --exclude='*.o' --exclude='*.d' --exclude='*.elf' --exclude='*.bin' \
         --exclude='rtos/ramfs.cpio' --exclude='tools/ramfs/bin/busybox' \
         --exclude='tools/ramfs/bin/rtctl' --exclude='tools/ramfs/bin/rttest' \
@@ -49,7 +49,7 @@ grep -qE "warning:|error:" "$ESHINE_LOG_DIR/release-make.log" && {
     echo "build not clean (warnings/errors in make -B)" >&2; exit 1; }
 
 echo "== verify allowlisted ramfs and embedded bytes =="
-python3 - "$SRC/$ALLOWLIST_REL" "$SRC/rtos/ramfs.cpio" "$SRC/rtos.bin" <<'PYEOF'
+python3 - "$SRC/$ALLOWLIST_REL" "$SRC/build/qemu_virt/4c/ramfs.cpio" "$SRC/rtos.bin" <<'PYEOF'
 import subprocess, sys
 
 allow_path, cpio_path, rtos_path = sys.argv[1:4]
@@ -78,7 +78,7 @@ echo "== assemble staged release/eshine-os-$VER =="
 IMG="$PUB_STAGE/eshine-os-$VER"
 install -d "$IMG/boot" "$IMG/LICENSES" "$IMG/3rd/notices" "$IMG/source"
 install -m 0644 "$SRC/eshine.elf" "$SRC/rtos.bin" "$SRC/guest2.bin" "$IMG/boot/"
-install -m 0644 "$SRC/rtos/ramfs.cpio" "$IMG/boot/eshine-ramfs.cpio"
+install -m 0644 "$SRC/build/qemu_virt/4c/ramfs.cpio" "$IMG/boot/eshine-ramfs.cpio"
 install -m 0644 "$SRC/LICENSE" "$SRC/LICENSING.md" "$SRC/NOTICE" "$IMG/"
 install -m 0644 "$SRC/$ALLOWLIST_REL" "$IMG/ramfs-release.allowlist"
 install -m 0644 "$SRC"/LICENSES/*.txt "$IMG/LICENSES/"
@@ -134,7 +134,7 @@ PYEOF
 {
     read -r machine
     read -r rtos guest _ _
-} < "$SRC/build/qemu_virt/resources/4c/qemu.args"
+} < "$SRC/build/qemu_virt/4c/resources/qemu.args"
 cat > "$IMG/run.sh" <<'RUNEOF'
 #!/bin/sh
 # Usage: ./run.sh [serial-socket-path]

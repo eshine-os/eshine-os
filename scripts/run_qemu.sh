@@ -8,7 +8,7 @@ initrd_override=${ESHINE_INITRAMFS:-}
 profile=${ESHINE_PROFILE:-8c4g}
 build="$D/build/qemu_virt"
 case "$profile" in
-  4c) images="$D" ;;
+  4c) build="$build/$profile"; images="$D" ;;
   8c|8c1g|8c4g|12c8g) build="$build/$profile"; images="$build" ;;
   *) echo "Unsupported profile: $profile" >&2; exit 1 ;;
 esac
@@ -26,7 +26,7 @@ QEMU="${ESHINE_QEMU:-qemu-system-aarch64}"
   read -r -a MACHINE
   read -r -a LOADS
   read -r -a LIMITS
-} < "$build/resources/$profile/qemu.args"
+} < "$build/resources/qemu.args"
 files=("$images/rtos.bin")
 if (( ${#LOADS[@]} == 5 )); then
   files+=("${ESHINE_VM1_LINUX_IMAGE:-$VM1_IMG}" "${ESHINE_VM1_INITRAMFS:-$INITRD}")

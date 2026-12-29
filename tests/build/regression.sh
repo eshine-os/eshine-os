@@ -33,15 +33,28 @@ touch userland/demos/*.c userland/linker.lds
 build DTC=
 sha256sum -c shipped.sha256
 cp eshine.elf original.elf
-cp rtos/ramfs.cpio original.cpio
+ramfs=build/qemu_virt/4c/ramfs.cpio
+cp "$ramfs" original.cpio
 snapshot() {
     find build -type f -printf '%p %T@\n' | sort
-    stat -c '%n %y' *.elf *.bin rtos/ramfs.cpio
+    stat -c '%n %y' *.elf *.bin "$ramfs"
 }
 snapshot > before
 build DTC=
 snapshot > after
 diff -u before after
+# An assembly flag change must invalidate cached objects. A link-only
+# change must leave them untouched.
+obj=build/qemu_virt/4c/hypervisor/arch/arm64/start.o
+touch -r "$obj" object.time
+build ASFLAGS="-mgeneral-regs-only -march=armv8-a -g" "$obj"
+test "$obj" -nt object.time
+build DTC=
+touch -r "$obj" object.time
+build DTC= LDFLAGS="-nostdlib -Wl,--build-id=none -T linker.ld -Wl,-Map=link.map"
+test -s link.map
+test ! "$obj" -nt object.time
+build DTC=
 make -n verify-all > plan
 grep -F 'gate_suite.py --strict-artifacts --suite all' plan || {
     echo 'verify-all must run the full suite with strict artifact checks' >&2
@@ -54,7 +67,7 @@ echo '// drift' >> tools/dtb/eshine-vm.dts
 reject 'eshine-vm.dts: FAILED' build DTC=
 sed -i '$d' tools/dtb/eshine-vm.dts
 build BOARD=rk3588
-cmp build/rk3588/eshine.elf eshine.elf
+cmp build/rk3588/4c/eshine.elf eshine.elf
 build
 cmp original.elf eshine.elf
 # A plain build must produce the default dual Linux layout without touching 4c.
@@ -81,29 +94,30 @@ cmp original.elf eshine.elf
 reject '12c8g requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=12c8g
 make -s host-test
 for tree in eshine-vm eshine-linux; do
-    cmp "build/qemu_virt/$tree.dtb" "tools/dtb/$tree.dtb"
+    cmp "build/qemu_virt/4c/$tree.dtb" "tools/dtb/$tree.dtb"
 done
 sha256sum -c tools/dtb/dtb.sha256
 
 # Test changes with identical timestamps and switching back from release mode.
 extra=tools/ramfs/etc/extra
 echo first > "$extra"
-build rtos/ramfs.cpio
-cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
+build "$ramfs"
+cpio -i --quiet --to-stdout etc/extra < "$ramfs" | cmp - "$extra"
 echo second > "$extra"
-touch -r rtos/ramfs.cpio "$extra"
-build rtos/ramfs.cpio
-cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
-build RAMFS_ALLOWLIST=tools/ramfs-release.allowlist rtos/ramfs.cpio
-cpio -t --quiet < rtos/ramfs.cpio | LC_ALL=C sort | \
+touch -r "$ramfs" "$extra"
+build "$ramfs"
+cpio -i --quiet --to-stdout etc/extra < "$ramfs" | cmp - "$extra"
+build RAMFS_ALLOWLIST=tools/ramfs-release.allowlist "$ramfs"
+cmp original.cpio build/qemu_virt/8c4g/ramfs.cpio
+cpio -t --quiet < "$ramfs" | LC_ALL=C sort | \
     diff -u <(grep -Ev '^[[:space:]]*(#|$)' tools/ramfs-release.allowlist | LC_ALL=C sort) -
-build rtos/ramfs.cpio
-cpio -i --quiet --to-stdout etc/extra < rtos/ramfs.cpio | cmp - "$extra"
+build "$ramfs"
+cpio -i --quiet --to-stdout etc/extra < "$ramfs" | cmp - "$extra"
 rm "$extra"
-build rtos/ramfs.cpio
-cmp original.cpio rtos/ramfs.cpio
+build "$ramfs"
+cmp original.cpio "$ramfs"
 echo 'raise RuntimeError("encoder changed")' >> tools/image/cpio_newc.py
-reject 'RuntimeError: encoder changed' build rtos/ramfs.cpio
+reject 'RuntimeError: encoder changed' build "$ramfs"
 sed -i '$d' tools/image/cpio_newc.py
 
 # A valid base slot must not satisfy the UDP-specific check.
@@ -113,6 +127,29 @@ for f in init bin/busybox bin/hello etc/motd; do echo test > "fixture/$f"; done
 python3 tools/image/mkinitcpio.py fixture --size 8388608 > slot.cpio
 python3 tools/image/check_initramfs.py slot.cpio
 reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
+# Each clean must preserve sibling builds, root copies and shared tools.
+for variant in io-test io-wrap io-linux; do
+    case "$variant" in
+        io-test) opts=(ESHINE_IO_TEST=1) ;;
+        io-wrap) opts=(ESHINE_IO_TEST=1 ESHINE_IO_WRAP=1) ;;
+        io-linux) opts=(ESHINE_IO_LINUX=1) ;;
+    esac
+    mkdir -p "build/qemu_virt/$variant"
+    touch "build/qemu_virt/$variant/orphan.o"
+    build ESHINE_PROFILE=8c4g DTC= "${opts[@]}" clean
+    test ! -e "build/qemu_virt/$variant"
+    cmp dual.elf build/qemu_virt/8c4g/eshine.elf
+done
+echo 'invalid dependency' > build/rk3588/4c/guest/vm1/main1.d
+build BOARD=rk3588 clean
+test ! -e build/rk3588/4c
+test -s "$ramfs"
+reject 'run clean separately' build clean all
+build clean
+test ! -e build/qemu_virt/4c
+test -s tools/ramfs/bin/rtctl
+cmp original.elf eshine.elf
+cmp dual.elf build/qemu_virt/8c4g/eshine.elf
 # Cleanup spans profiles and must ignore stale dependency files.
 mkdir -p build/qemu_virt/io-linux build/rk3588 .work/host-test .work/cache
 touch .work/cache/keep .work/host-test/unit rtos.bin.123 tools/ramfs/bin/busybox

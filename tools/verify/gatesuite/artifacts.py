@@ -80,7 +80,7 @@ def _build_env(environ: Mapping[str, str]) -> Env:
             os.path.join(REPO, "tools/ramfs/bin/busybox")),
         ramfs=environ.get(
             "ESHINE_RAMFS",
-            os.path.join(REPO, "rtos", "ramfs.cpio")),
+            os.path.join(REPO, "build", "qemu_virt", profile, "ramfs.cpio")),
         version=version,
         banner=("eshine-os " + version).encode(),
     )
@@ -156,13 +156,15 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
         build = os.path.join(env.repo, "build/qemu_virt/8c4g")
         rtos_8c4g = os.path.join(build, "rtos.bin")
         for path in (os.path.join(build, "eshine.elf"), rtos_8c4g,
-                     os.path.join(build, "resources/8c4g/qemu.args"), env.linux_img,
+                     os.path.join(build, "resources/qemu.args"), env.linux_img,
                      os.path.join(env.full_linux_dir, "linux-6.6-rt15/arch/arm64/boot/Image"),
                      os.path.join(env.full_linux_dir, "full.cpio")):
             if not os.path.isfile(path):
                 out.append(f"missing {path} (run make prepare-8c4g)")
-        ramfs = getattr(env, "ramfs", "")
-        if ramfs and os.path.isfile(ramfs) and os.path.getsize(ramfs) > 0 and os.path.isfile(rtos_8c4g):
+        ramfs = os.path.join(build, "ramfs.cpio")
+        if not os.path.isfile(ramfs) or not os.path.getsize(ramfs):
+            out.append(f"missing packed ramfs {ramfs} (run make prepare-8c4g)")
+        elif os.path.isfile(rtos_8c4g):
             with open(ramfs, "rb") as rf:
                 ramfs_bytes = rf.read()
             with open(rtos_8c4g, "rb") as bf:

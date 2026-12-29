@@ -134,7 +134,8 @@ Alternatively, `scripts/container.sh selftest` builds the toolchain image and ru
 - If `gate 06` reports `unexpected rescue`, check that the image includes `/bin/busybox`, run `make prepare-smoke` and re-run `make verify-fast`.
 - If Ubuntu QEMU reports missing `efi-virtio.rom`, install `ipxe-qemu`.
 - If a long checkout path triggers `AF_UNIX path too long`, run `ESHINE_RUN_DIR=.work/run make verify-fast`.
-- `make clean` clears only the selected profile. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
+- Each configuration owns `build/<board>/<profile>/`, including `resources/`, `ramfs.cpio` for RTOS builds, and compiler settings. I/O builds use `io-test`, `io-wrap` or `io-linux` in place of the profile. EL2 and wrap logs go to unique directories under `ESHINE_LOG_DIR` (default `.work/logs`).
+- Run `make clean` separately with the same board, profile and I/O options to remove only that configuration. For example, `make ESHINE_IO_LINUX=1 clean` keeps the ordinary 8c4g build. Shared tools and root-level 4c image copies remain. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
 - If `run-lite` or `scripts/container.sh` is missing, verify you are on `master` (release tag `v26.10` predates both).
 
 </details>
@@ -213,7 +214,7 @@ Optional SMMUv3 + GICv3 ITS passthrough checks run **outside the 74 CI gates**. 
 | Script | What it exercises |
 | --- | --- |
 | `scripts/container.sh make -f scripts/checks/qemu-io/minimal.mk` | Run the host queue model and build the wrap and dual-Linux EL2 images. |
-| `bash scripts/checks/qemu-io/wrap.sh` | Independent QEMU 11.2.0 run with 64 extra FLR cycles. Checks 402 SMMU commands, 67 attributed events and 397 ITS commands. Raw trace and serial log stay in `build/qemu_virt/io-wrap/`. |
+| `bash scripts/checks/qemu-io/wrap.sh` | Independent QEMU 11.2.0 run with 64 extra FLR cycles. Checks 402 SMMU commands, 67 attributed events and 397 ITS commands. Raw trace and serial log stay in `${ESHINE_LOG_DIR}/io-wrap.*/`. |
 | `bash scripts/checks/qemu-io/el2.sh` | Separate `build/qemu_virt/io-test` image with two minimal EL1 guests, private BARs, denied DMA checks, mapping revocation, controller reset, PCI FLR, and reattachment. |
 | `make prepare-8c4g && bash scripts/checks/qemu-io/kernels.sh && bash scripts/checks/qemu-io/linux.sh` | Concurrent dual-Linux (`ESHINE_IO_LINUX=1`) NVMe passthrough with two disposable 32 MiB disks, PSCI reboot recovery, in-flight 128 KiB direct read drain + FLR on `vmkill 1`, and offline `ioswap`. |
 | `bash scripts/checks/qemu-io/run.sh` | Standalone Linux 6.6 + QEMU model check (does not exercise EL2 passthrough). |
@@ -233,7 +234,7 @@ In the dual-Linux fixture, teardown collects translation faults by physical SID.
 <details>
 <summary>Additional QEMU profiles & interference soak (<code>8c</code>, <code>8c1g</code>, <code>12c8g</code>, <code>dual_soak.py</code>)</summary>
 
-- `make resources` validates the default `8c4g` layout in [resources.py](scripts/build/resources.py) without compiling; generated headers, `report.json`, `layout.ld`, `qemu.args`, and `rk3588.args` live under `build/qemu_virt/8c4g/resources/8c4g/`.
+- `make resources` validates the default `8c4g` layout in [resources.py](scripts/build/resources.py) without compiling; generated headers, `report.json`, `layout.ld`, `qemu.args`, and `rk3588.args` live under `build/qemu_virt/8c4g/resources/`.
 - `ESHINE_PROFILE=8c` — 8 physical CPUs, 512 MiB (VM0: 0,3; VM1 shares CPU0; VM2: 1,2; CPUs 4–7 idle). Verify with `make ESHINE_PROFILE=8c && ESHINE_PROFILE=8c python3 tools/verify/gate_suite.py --gates 52 --strict-artifacts`.
 - `ESHINE_PROFILE=8c1g` — Dual Linux with 128 MiB each and the minimal static initramfs (ordinary kernel in both slots). Override kernels/initramfs via `ESHINE_LINUX_IMAGE`, `ESHINE_INITRAMFS`, `ESHINE_VM1_LINUX_IMAGE`, `ESHINE_VM1_INITRAMFS` (zero text offset, 2 MiB-aligned, Image ≤ 64 MiB; initramfs ≤ 64 MiB on `8c4g`, ≤ 8 MiB on `8c1g`).
 - `ESHINE_PROFILE=12c8g` — Isolated 12-core / 8 GiB profile under `build/qemu_virt/12c8g/` (36-bit guest IPA, VM1/VM2/XVM backed above 4 GiB, CPUs 4–11 idle).

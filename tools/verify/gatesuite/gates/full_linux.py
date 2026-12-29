@@ -20,7 +20,7 @@ def full_userland(ctx):
     linux = Path(env.full_linux_dir)
     image = linux / "full.cpio"
     rt = linux / "linux-6.6-rt15/arch/arm64/boot/Image"
-    machine, loads, limits = (build / "resources/8c4g/qemu.args").read_text().splitlines()
+    machine, loads, limits = (build / "resources/qemu.args").read_text().splitlines()
     args = machine.split()
     assert args[args.index("-smp") + 1] == "8" and args[args.index("-m") + 1] == "4096"
     assert len(set(loads.split())) == 5 and len(limits.split()) == 5

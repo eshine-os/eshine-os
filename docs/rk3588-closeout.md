@@ -20,7 +20,7 @@ scripts/container.sh make -j4 BOARD=rk3588 ESHINE_PROFILE=4c \
 - [ ] Record source commit, local changes, toolchain image ID, build log
   and exit code. Retain the printed bundle directory under the work root
   (container `/work`), including `load.txt` and `SHA256SUMS`.
-- [ ] Archive `build/rk3588/resources/4c/{report.json,rk3588.args}`
+- [ ] Archive `build/rk3588/4c/resources/{report.json,rk3588.args}`
   alongside the bundle. Record the report's config_id. Preserve the ELF
   for symbol resolution. Keep separate bundles for the diagnostic builds
   in stages 2 and 4 and record their source changes.

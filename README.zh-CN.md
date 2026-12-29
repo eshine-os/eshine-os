@@ -75,6 +75,8 @@ scripts/container.sh run
 make run
 ```
 
+每个配置独占 `build/<board>/<profile>/`，其中包含资源目录 `resources/`、编译参数和 RTOS 镜像使用的 `ramfs.cpio`。I/O 专项使用 `io-test`、`io-wrap`、`io-linux` 替代配置名。单独执行 `make clean` 时传入与构建相同的板型、配置及 I/O 参数，仅清理选定目录，保留共享工具和根目录镜像。EL2 和回绕专项日志默认保存到 `.work/logs/`。
+
 需安装 Git、Make、Python 3、AArch64 GCC/binutils、`dtc`、`patch`、`xz-utils`、`libc6-dev-arm64-cross` 与 `qemu-system-aarch64`（依赖清单见 [docker/Dockerfile.build](docker/Dockerfile.build)，CI 使用 QEMU 10.2.1）。可通过 `ESHINE_DOWNLOAD_DIR`、`ESHINE_FETCH_MIRROR` 或 `ESHINE_PROXY` 指定缓存目录、镜像或代理。
 
 #### 启动并验证三个域
@@ -143,7 +145,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 | `make verify-8c4g` | 门禁 72–74 | 需先运行 `scripts/bootstrap.sh --fetch`；覆盖 `8c4g` 完整用户态、双 Linux 启动隔离及双实时域负载验证 |
 | `make verify` / `verify-heavy` / `verify-all` | 72 常规 / 2 发布专项 / 全部 74 项 | 与 GitHub Actions 三分片口径一致 |
 | `scripts/container.sh make -f scripts/checks/qemu-io/minimal.mk` | 运行队列模型并构建回绕和双 Linux 的 EL2 镜像 | 不启动虚拟机 |
-| `bash scripts/checks/qemu-io/wrap.sh` | 独立回绕专项，追加 64 轮 FLR，检查 402 条 SMMU 命令、67 条归属事件和 397 条 ITS 命令 | QEMU 11.2.0，原始 trace 和串口日志保存在 `build/qemu_virt/io-wrap/` |
+| `bash scripts/checks/qemu-io/wrap.sh` | 独立回绕专项，追加 64 轮 FLR，检查 402 条 SMMU 命令、67 条归属事件和 397 条 ITS 命令 | QEMU 11.2.0，原始 trace 和串口日志保存在 `${ESHINE_LOG_DIR}/io-wrap.*/` |
 | `scripts/checks/qemu-io/{el2,linux,run}.sh` | 可选 NVMe 直通专项 | 位于 74 项门禁之外，依赖 QEMU 11.2.0（SMMUv3/ITS/NVMe/trace） |
 
 双 Linux 专项在停机时按物理 SID 收集翻译故障。故障所属槽在退役时冻结，排空或 FLR 失败同样冻结。EL2 保留 RAM、页表、ITS 路由和设备，拒绝重建及换盘，健康域继续运行。共享队列状态不可信时请求关机。

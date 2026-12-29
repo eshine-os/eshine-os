@@ -109,7 +109,7 @@ def progress(s, vms):
 
 
 def recovery(s):
-    report = json.loads((ROOT / "build/qemu_virt/8c4g/resources/8c4g/report.json").read_text())
+    report = json.loads((ROOT / "build/qemu_virt/8c4g/resources/report.json").read_text())
     assert [g["vnet"] for g in report["guests"]] == [True, False, True]
     boot(s)
     for vm in range(3):

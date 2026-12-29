@@ -13,7 +13,7 @@ echo "$run"
     read -ra machine
     read -ra loads
     read -ra limits
-} < "$out/resources/8c4g/qemu.args"
+} < "$out/resources/qemu.args"
 initrd=$ESHINE_LINUX_DIR/full.cpio
 files=("$out/rtos.bin" "$ESHINE_WORK/io-linux/linux-6.6-rt15/arch/arm64/boot/Image" "$initrd"
        "$ESHINE_WORK/io-linux/linux-6.6/arch/arm64/boot/Image" "$initrd")

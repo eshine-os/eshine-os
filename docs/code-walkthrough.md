@@ -331,7 +331,7 @@ void main(void)
 - fd 为 `{coid, ocb}` 三元组，`open/read/write/close` 是发往服务器的三段消息（Send-Recv-Reply）；通道与命名在 `rt_msg.c`。
 - `rt_srv_boot()`（`rt_fsrv.c:1464`）启动 `ttysrv`（挂名 `/dev/tty`）、`pm`、ramfs 服务器。`srv_pm()`（`:725`）把 shell 的 fd 0/1/2 绑到 `/dev/tty`，随后打印 `srv: pm bound stdio, ramfs files=15`。
 - `sys_read/sys_write`（`sys_fs.c:6/52`）：控制台 fd 查 UART 环形队列（空则 `rt_block_rx()` 等 RX 中断）；其他 fd 经 `rt_fd_read_file/rt_fd_write_file` 发消息到对应服务器。
-- ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/image/gen_ramfs.py` 生成的 `rtos/ramfs.cpio`），文件内容只经消息送达用户态。
+- ramfs 是内核只读段内嵌 CPIO（`rtos/fs/ramfs.S` 通过 `.incbin` 引入构建期由 `tools/image/gen_ramfs.py` 生成的 `build/<board>/<profile>/ramfs.cpio`），文件内容只经消息送达用户态。
 - `rt_shell_task()` 解析 `/etc/inittab`，随后从标准输入读取命令。`run <path>` 经 `cmd_run()` 进入 `cmd_run_args()`。
 
 ### 8.4 从控制台输入追到前台进程

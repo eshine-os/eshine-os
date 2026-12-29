@@ -15,7 +15,7 @@ if (( $# != 0 && $# != 2 )); then
     echo "supply both Image and initrd or neither" >&2
     exit 2
 fi
-board=build/rk3588
+board=build/rk3588/4c
 files=("$board/eshine.elf" "$board/eshine-rk3588.dtb" "$board/rtos.bin" "$board/guest2.bin" "$@")
 names=(eshine.elf eshine-rk3588.dtb rtos.bin guest2.bin Image initrd)
 # Keep guest DTB slots and the Linux initrd window clear.
@@ -23,7 +23,7 @@ names=(eshine.elf eshine-rk3588.dtb rtos.bin guest2.bin Image initrd)
     read -r entry
     read -r rtos guest image initrd
     read -r -a sizes
-} < "$board/resources/4c/rk3588.args"
+} < "$board/resources/rk3588.args"
 (( ${#sizes[@]} == 4 )) || exit 1
 limits=(0 0 "${sizes[@]}")
 for i in "${!files[@]}"; do

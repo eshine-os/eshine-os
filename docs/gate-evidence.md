@@ -7,13 +7,13 @@ This document records the verification harness contracts and tool baselines for 
 ## 1. BusyBox & Ramfs Preflight and VM0 Rescue Rejection
 
 - **Artifact contract** (`tools/verify/gatesuite/artifacts.py`):
-  - `Env.ramfs` defaults to `rtos/ramfs.cpio` (overridable via `ESHINE_RAMFS`).
+  - `Env.ramfs` defaults to `build/<board>/<profile>/ramfs.cpio` (overridable via `ESHINE_RAMFS`).
   - The `busybox` artifact check verifies four invariants using a pure-Python SVR4 `newc` CPIO reader (no external `cpio` dependency on macOS or Linux):
     1. `tools/ramfs/bin/busybox` exists and is non-empty (`make prepare-smoke`).
-    2. `rtos/ramfs.cpio` exists, is valid `newc` CPIO, and contains a non-empty `bin/busybox`.
+    2. `build/<board>/<profile>/ramfs.cpio` exists, is valid `newc` CPIO, and contains a non-empty `bin/busybox`.
     3. Embedded `bin/busybox` bytes match `tools/ramfs/bin/busybox` on disk.
-    4. When `rtos.bin` exists, it embeds the current `rtos/ramfs.cpio` bytes.
-  - The `8c4g` artifact check additionally verifies that `build/qemu_virt/8c4g/rtos.bin` embeds the current `rtos/ramfs.cpio` when both files exist.
+    4. When `rtos.bin` exists, it embeds the current `build/<board>/<profile>/ramfs.cpio` bytes.
+  - The `8c4g` artifact check additionally verifies that `build/qemu_virt/8c4g/rtos.bin` embeds the current `build/<board>/<profile>/ramfs.cpio` when both files exist.
 - **Fixture declarations** (`tools/verify/gatesuite/fixtures.py`):
   - `FullLinuxFixture` (`8c4g`), `VM0Fixture` (`vm0`), `VM0BootFixture` (`vm0boot`), `DualFixture` (`dual`), and `MultiFixture` (`multi`) declare `busybox` so missing or stale BusyBox/ramfs fails preflight as `BLOCKED` (under `--strict-artifacts`) or `SKIP` (otherwise), with exit code `1`.
   - `VM0ReadyFixture` (`vm0ready`) keeps `("elf",)` because it uses `attach=False`.

@@ -57,15 +57,17 @@ ASFLAGS := -mgeneral-regs-only -march=armv8-a
 LDFLAGS := -nostdlib -Wl,--build-id=none -T linker.ld
 
 # Board-specific code and dependencies live together. Guests use a fixed IPA ABI.
-BOARD_DIR := build/$(BOARD)
 FIXTURE_GOALS := verify verify-fast verify-heavy verify-all ci-smoke container-verify host-test host-cov
 ESHINE_PROFILE ?= $(if $(or $(filter rk3588,$(BOARD)),$(filter $(FIXTURE_GOALS),$(MAKECMDGOALS))),4c,8c4g)
 export ESHINE_PROFILE
+ifneq ($(words $(ESHINE_PROFILE)),1)
+$(error expected one ESHINE_PROFILE)
+endif
+override BOARD_DIR := build/$(BOARD)/$(ESHINE_PROFILE)
 ifneq ($(filter 8c 8c1g 8c4g 12c8g,$(ESHINE_PROFILE)),)
 ifneq ($(BOARD),qemu_virt)
 $(error $(ESHINE_PROFILE) requires BOARD=qemu_virt)
 endif
-BOARD_DIR := $(BOARD_DIR)/$(ESHINE_PROFILE)
 else ifneq ($(ESHINE_PROFILE),4c)
 $(error unsupported ESHINE_PROFILE=$(ESHINE_PROFILE))
 endif
@@ -74,10 +76,10 @@ ifneq ($(BOARD)/$(ESHINE_PROFILE),qemu_virt/8c4g)
 $(error ESHINE_IO_TEST requires qemu_virt/8c4g)
 endif
 ifeq ($(ESHINE_IO_WRAP),1)
-BOARD_DIR := build/qemu_virt/io-wrap
+override BOARD_DIR := build/qemu_virt/io-wrap
 BOARD_CFLAGS += -DESHINE_IO_WRAP
 else
-BOARD_DIR := build/qemu_virt/io-test
+override BOARD_DIR := build/qemu_virt/io-test
 endif
 BOARD_CFLAGS += -DESHINE_IO_TEST
 endif
@@ -85,10 +87,19 @@ ifeq ($(ESHINE_IO_LINUX),1)
 ifneq ($(BOARD)/$(ESHINE_PROFILE)/$(ESHINE_IO_TEST),qemu_virt/8c4g/)
 $(error ESHINE_IO_LINUX requires standalone qemu_virt/8c4g)
 endif
-BOARD_DIR := build/qemu_virt/io-linux
+override BOARD_DIR := build/qemu_virt/io-linux
 BOARD_CFLAGS += -DESHINE_IO_LINUX
 endif
-RESOURCE_DIR := $(BOARD_DIR)/resources/$(ESHINE_PROFILE)
+ifneq ($(filter clean,$(MAKECMDGOALS)),)
+ifneq ($(MAKECMDGOALS),clean)
+$(error run clean separately from other goals)
+endif
+.PHONY: clean
+clean:
+	@test ! -L build && test ! -L build/$(BOARD)
+	rm -rf -- "$(BOARD_DIR)"
+else
+RESOURCE_DIR := $(BOARD_DIR)/resources
 BOARD_CFLAGS += -I$(RESOURCE_DIR)
 EL2_CFLAGS := $(CFLAGS) -fno-omit-frame-pointer $(BOARD_CFLAGS)
 # Sort by basename to keep link order independent of subsystem paths.
@@ -282,7 +293,7 @@ container-build:
 container-verify:
 	scripts/container.sh verify --suite smoke
 
-$(BOARD_DIR)/guest/vm1/main1.o: guest/vm1/main.c guest/include/hvc.h guest/include/mmio.h guest/include/miniuart.h guest/include/gic.h guest/include/timer.h guest/include/virtio.h guest/include/fdt.h guest/include/xvm.h
+$(BOARD_DIR)/guest/vm1/main1.o: guest/vm1/main.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
 
@@ -326,13 +337,14 @@ tools/ramfs/bin/rttest: common/shell_demos.def
 
 # Compare deterministic output to cover removals and allowlist switches.
 # Only explicitly requested demo builds may update the shipped binaries.
-rtos/ramfs.cpio: tools/image/gen_ramfs.py tools/image/cpio_newc.py $(RAMFS_ALLOWLIST) FORCE \
+$(BOARD_DIR)/ramfs.cpio: tools/image/gen_ramfs.py tools/image/cpio_newc.py $(RAMFS_ALLOWLIST) FORCE \
                  $(if $(strip $(RAMFS_ALLOWLIST)),,$(RAMFS_TOOLS))
+	@mkdir -p $(@D)
 	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
 	python3 $< $(if $(RAMFS_ALLOWLIST),--allowlist $(RAMFS_ALLOWLIST)) tools/ramfs "$$tmp"; \
 	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
 
-$(BOARD_DIR)/rtos/fs/ramfs.o: rtos/ramfs.cpio
+$(BOARD_DIR)/rtos/fs/ramfs.o: $(BOARD_DIR)/ramfs.cpio
 # Keep the boot profile in sync even when reusing an existing build tree.
 $(BOARD_DIR)/rtos/user/rt_init.o: $(BOARD_DIR)/vm0-profile.h
 $(BOARD_DIR)/rtos/user/rt_init.o: private RT_CFLAGS += -include $(BOARD_DIR)/vm0-profile.h
@@ -342,7 +354,7 @@ $(BOARD_DIR)/vm0-profile.h: FORCE
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 $(BOARD_DIR)/rtos/%.o: rtos/%.S
 	@mkdir -p $(@D)
-	$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
+	$(CC) $(ASFLAGS) -DRAMFS_PATH=\"$(BOARD_DIR)/ramfs.cpio\" -MMD -MP -c -o $@ $<
 $(BOARD_DIR)/rtos/%.o: rtos/%.c rtos/rtos.h
 	@mkdir -p $(@D)
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
@@ -354,19 +366,21 @@ $(BOARD_DIR)/rtos.elf: $(RTOBJS) rtos/linker.ld $(RESOURCE_DIR)/layout.ld
 $(BOARD_DIR)/rtos.bin: $(BOARD_DIR)/rtos.elf | rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 
+# Invalidate only the affected compilation or link steps. Keep timestamps
+# stable across identical invocations, even when switching toolchains.
+$(BOARD_DIR)/compile.flags: private export SETTINGS := $(CC) $(CROSS) $(CFLAGS) $(EL2_CFLAGS) $(RT_CFLAGS) $(ASFLAGS) $(BOARD_CFLAGS)
+$(BOARD_DIR)/link.flags: private export SETTINGS := $(LDFLAGS)
+$(BOARD_DIR)/compile.flags $(BOARD_DIR)/link.flags: FORCE
+	@mkdir -p $(@D)
+	@set -e; tmp=$@.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+	{ printf '%s\n' "$$SETTINGS"; $(CC) --version; } > "$$tmp"; \
+	cmp -s "$$tmp" $@ || mv -f "$$tmp" $@
+
+$(OBJS) $(GOBJS) $(RTOBJS): $(BOARD_DIR)/compile.flags
+$(BOARD_DIR)/$(TARGET): $(BOARD_DIR)/link.flags
 $(GOBJS) $(RTOBJS): Makefile
 $(RTOBJS): $(RESOURCE_DIR)/resources.h
 
-clean:
-ifeq ($(ESHINE_PROFILE),4c)
-	rm -f $(addprefix $(RESOURCE_DIR)/,resources.h domains.h layout.ld report.json qemu.args rk3588.args)
-	rm -f $(BOARD_DIR)/rtos.bin $(BOARD_DIR)/guest2.bin
-	rm -f $(GUEST_DTBS) $(BOARD_DIR)/vm0-profile.h $(BOARD_DIR)/eshine-rk3588-vm.dtb $(BOARD_DIR)/eshine-rk3588.dtb $(BOARD_DIR)/$(TARGET) $(BOARD_DIR)/guest2.elf $(BOARD_DIR)/rtos.elf $(OBJS) $(TARGET) $(OBJS:.o=.d) $(GOBJS) $(GOBJS:.o=.d) guest2.elf guest2.bin \
-	       $(RTOBJS) $(RTOBJS:.o=.d) rtos.elf rtos.bin rtos/ramfs.cpio tools/ramfs/bin/udpdemo $(RAMFS_TOOLS)
-
-else
-	rm -rf build/qemu_virt/$(ESHINE_PROFILE)
-endif
 
 MUSLDIR ?= $(if $(ESHINE_MUSL_DIR),$(ESHINE_MUSL_DIR),\
             $(if $(MUSL_BUILD_DIR),$(MUSL_BUILD_DIR),$(ESHINE_WORK)/musl-build))
@@ -390,7 +404,7 @@ vpath ramfs-%.c userland/demos userland/benchmarks
 .PHONY: demos
 demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): FORCE
-rtos/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
+$(BOARD_DIR)/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
 
 tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/cJSON-1.7.18
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
@@ -412,7 +426,7 @@ tools/ramfs/bin/udpdemo: userland/demos/ramfs-udpdemo.c userland/linker.lds $(MU
 
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): userland/linker.lds
 
-.PHONY: all run verify verify-fast verify-heavy verify-all ci-smoke clean demos
+.PHONY: all run verify verify-fast verify-heavy verify-all ci-smoke demos
 
 -include $(OBJS:.o=.d) $(GOBJS:.o=.d) $(RTOBJS:.o=.d)
 
@@ -429,4 +443,5 @@ host-test host-cov: resources
 	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda" "$(unit_dir)/stage2.gcda",:)
 	@"$(unit_dir)/unit"
 	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno" "$(unit_dir)/stage2.gcno",:)
+endif # clean
 endif # distclean

@@ -4,6 +4,6 @@
     .section .rodata
     .global rt_ramfs_start
 rt_ramfs_start:
-    .incbin "rtos/ramfs.cpio"
+    .incbin RAMFS_PATH
     .global rt_ramfs_end
 rt_ramfs_end:

@@ -45,11 +45,11 @@ do_compile () {
 inherit deploy nopackages
 
 do_deploy () {
-    install -m 0644 build/qemu_virt/resources/4c/qemu.args ${DEPLOYDIR}/eshine-qemu.args
+    install -m 0644 build/qemu_virt/4c/resources/qemu.args ${DEPLOYDIR}/eshine-qemu.args
     install -m 0644 eshine.elf ${DEPLOYDIR}/eshine.elf
     install -m 0644 rtos.bin    ${DEPLOYDIR}/rtos.bin
     install -m 0644 guest2.bin  ${DEPLOYDIR}/guest2.bin
-    install -m 0644 rtos/ramfs.cpio ${DEPLOYDIR}/eshine-ramfs.cpio
+    install -m 0644 build/qemu_virt/4c/ramfs.cpio ${DEPLOYDIR}/eshine-ramfs.cpio
     install -d ${DEPLOYDIR}/compliance/LICENSES ${DEPLOYDIR}/compliance/3rd/notices ${DEPLOYDIR}/source
     install -m 0644 LICENSE LICENSING.md NOTICE ${DEPLOYDIR}/compliance/
     install -m 0644 tools/ramfs-release.allowlist ${DEPLOYDIR}/compliance/ramfs-release.allowlist
