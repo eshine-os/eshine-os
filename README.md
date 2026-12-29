@@ -67,6 +67,8 @@ scripts/container.sh run
 
 To use the prebuilt toolchain image instead, run `scripts/container.sh pull` inside the checkout and follow the printed command. For Podman, export `ESHINE_CONTAINER_ENGINE=podman`.
 
+Release checkouts select the matching `v<version>` tag. Development checkouts use `latest`. Set `ESHINE_CONTAINER_IMAGE` to an image reference with `@sha256:<digest>` to select an exact build. `scripts/container.sh check` verifies GCC, Binutils, QEMU versions, the private loader and the Arm virt machine against the checkout. The image records installed build packages in `/opt/toolchain/packages.tsv`.
+
 **Native Linux**:
 
 ```bash
@@ -182,6 +184,8 @@ Additional design contracts: [file-service message capacities](docs/rtos-service
 | `make verify` | 72 regular checks | Matches all three CI shards combined (uses `4c` fixture where required) |
 | `make verify-heavy` | Gates 55, 56 | Heavy release checks |
 | `make verify-all` | All 74 checks | Full regular + heavy suite |
+
+Gate 56 requires a local toolchain image. Run `scripts/container.sh build` first or select an existing image with `ESHINE_CONTAINER_IMAGE`.
 
 Optional [three-domain experiments](tests/README.md#three-domain-experiments) cover 8c4g recovery and wake latency, plus a persistent 4c soak fixture. They run separately from CI.
 

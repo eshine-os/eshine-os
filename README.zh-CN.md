@@ -69,6 +69,8 @@ scripts/container.sh run
 
 也可先执行 `scripts/container.sh pull` 按提示使用预构建工具链；Podman 用户设置 `ESHINE_CONTAINER_ENGINE=podman`。
 
+发布版默认拉取对应的 `v<version>` 标签，开发版使用 `latest`。需要固定镜像时，将 `ESHINE_CONTAINER_IMAGE` 设为含 `@sha256:<digest>` 的镜像引用。`scripts/container.sh check` 按当前源码核对 GCC、Binutils、QEMU 版本、私有加载器和 Arm virt 机型。镜像内的 `/opt/toolchain/packages.tsv` 记录构建环境已安装的软件包。
+
 **原生 Linux：**
 
 ```bash
@@ -151,6 +153,8 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 | `scripts/container.sh make -f scripts/checks/qemu-io/minimal.mk` | 运行队列模型并构建回绕和双 Linux 的 EL2 镜像 | 不启动虚拟机 |
 | `bash scripts/checks/qemu-io/wrap.sh` | 独立回绕专项，追加 64 轮 FLR，检查 402 条 SMMU 命令、67 条归属事件和 397 条 ITS 命令 | QEMU 11.2.0，原始 trace 和串口日志保存在 `${ESHINE_LOG_DIR}/io-wrap.*/` |
 | `scripts/checks/qemu-io/{el2,linux,run}.sh` | 可选 NVMe 直通专项 | 位于 74 项门禁之外，依赖 QEMU 11.2.0（SMMUv3/ITS/NVMe/trace） |
+
+56 号门禁需要本地工具链镜像。先运行 `scripts/container.sh build`，或用 `ESHINE_CONTAINER_IMAGE` 选择已有镜像。
 
 双 Linux 专项在停机时按物理 SID 收集翻译故障。故障所属槽在退役时冻结，排空或 FLR 失败同样冻结。EL2 保留 RAM、页表、ITS 路由和设备，拒绝重建及换盘，健康域继续运行。共享队列状态不可信时请求关机。
 

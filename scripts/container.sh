@@ -7,7 +7,9 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/env.sh"
 
 ENGINE="${ESHINE_CONTAINER_ENGINE:-docker}"
-IMAGE="${ESHINE_CONTAINER_IMAGE:-eshine-build:$(cat "$REPO/VERSION")}"
+version=$(cat "$REPO/VERSION")
+IMAGE="${ESHINE_CONTAINER_IMAGE:-eshine-build:$version}"
+checked=false
 cmd="${1:-help}"
 shift || true
 
@@ -17,7 +19,18 @@ build() {
                         --build-arg https_proxy="$ESHINE_PROXY"} "$REPO"
 }
 
+check_image() {
+    "$checked" && return 0
+    "$ENGINE" run --pull=never --rm --network none --read-only --user "$(id -u):$(id -g)" \
+        -v "$REPO:/src:ro" "$IMAGE" sh /src/docker/check-toolchain.sh /src/3rd/manifest.yaml || {
+        echo "Toolchain check failed for $IMAGE; rebuild or select a matching image." >&2
+        return 1
+    }
+    checked=true
+}
+
 run_with_net() {
+    check_image || return 1
     local net="$1"
     shift
     mkdir -p "$ESHINE_WORK/home" "$ESHINE_WORK/tmp"
@@ -53,11 +66,16 @@ bootstrap_in_container() {
 
 case "$cmd" in
     pull)
-        image="${ESHINE_CONTAINER_IMAGE:-ghcr.io/eshine-os/eshine-build:latest}"
-        "$ENGINE" pull "$image"
+        tag="v${version#v}"
+        case "$version" in *-dev) tag=latest ;; esac
+        IMAGE="${ESHINE_CONTAINER_IMAGE:-ghcr.io/eshine-os/eshine-build:$tag}"
+        "$ENGINE" pull "$IMAGE"
+        check_image
         printf 'ESHINE_CONTAINER_ENGINE=%q ESHINE_CONTAINER_IMAGE=%q scripts/container.sh run-lite\n' \
-            "$ENGINE" "$image" ;;
+            "$ENGINE" "$IMAGE" ;;
     build) build ;;
+    check) check_image ;;
+    exec) run "$@" ;;
     make) run make "$@" ;;
     shell) run bash ;;
     bootstrap) bootstrap_in_container ;;
@@ -66,6 +84,7 @@ case "$cmd" in
     run)
         # Check and bootstrap inside the container so hosts without cross-gcc
         # or Linux build tools never fail; keep QEMU execution offline.
+        check_image
         if ! run bash -ec 'scripts/bootstrap.sh --check && test -s /work/linux/linux-6.6-rt15/arch/arm64/boot/Image' >/dev/null 2>&1; then
             echo "== work root incomplete; fetching & building both Linux guests inside container ==" >&2
             bootstrap_in_container || exit 1
@@ -81,12 +100,14 @@ case "$cmd" in
         build
         run_with_net "${ESHINE_BOOTSTRAP_NETWORK:-bridge}" make prepare-smoke
         run make -j"$(nproc)" verify-fast ;;
-    help|*)
+    help|-h|--help)
         cat <<EOF
 usage: scripts/container.sh <command>
   pull                  fetch the prebuilt toolchain image and show how to run it
   build                 build the pinned toolchain image
   bootstrap             build both Linux kernels, musl and both initramfs images inside container
+  check                 validate the selected image against the checkout
+  exec <command> ...    run a command inside the container
   make [args]           run make inside the container
   run-lite              instant QEMU boot (EL2 + VM0 RTOS + VM1, no Linux download)
   run                   full QEMU boot (auto-bootstraps both Linux guests)
@@ -98,4 +119,5 @@ environment: ESHINE_CONTAINER_ENGINE (docker/podman), ESHINE_WORK,
   ESHINE_BOOTSTRAP_NETWORK (default bridge), ESHINE_PROXY, ESHINE_FETCH_MIRROR
 EOF
         ;;
+    *) echo "unknown container command: $cmd" >&2; exit 2 ;;
 esac

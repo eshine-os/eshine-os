@@ -1,13 +1,8 @@
-# Keep the build context to source only; ESHINE_WORK can be multi-GB.
-.git
-.work
-release
-docs/superpowers
-.claude
-__pycache__/
-*.o
-*.d
-*.elf
-*.bin
-/build/
-rtos/ramfs.cpio
+**
+!docker/
+docker/**
+!docker/Dockerfile.build
+!docker/check-toolchain.sh
+!3rd/
+3rd/**
+!3rd/manifest.yaml

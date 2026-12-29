@@ -1,22 +1,25 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
 #
-# Pinned toolchain container: same tree, same binaries, any machine.
+# Check tool versions against the source manifest.
 # The host-side version audit is scripts/build/docker-build.sh (it compares
 # gcc/binutils/qemu against 3rd/manifest.yaml).
 # Keep the emulator and its newer glibc private to the AArch64 process.
-ARG QEMU_BASE=ubuntu:26.04
-FROM ${QEMU_BASE} AS emulator
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS emulator
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm \
+RUN --mount=type=cache,id=resolute-lists,target=/var/lib/apt/lists,sharing=locked \
+    --mount=type=cache,id=resolute-archives,target=/var/cache/eshine-archives,sharing=locked \
+    apt-get update --error-on=any \
+    && apt-get -o Dir::Cache::archives=/var/cache/eshine-archives install -y --no-install-recommends qemu-system-arm=1:10.2.1+ds-1ubuntu3.4 \
     && mkdir -p /opt/qemu/lib \
+    && dpkg-query -W > /opt/qemu/packages.tsv \
     && cp /usr/bin/qemu-system-aarch64 /opt/qemu/ \
     && ldd /opt/qemu/qemu-system-aarch64 > /tmp/libs \
     && awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\/.*ld-linux/ {print $1}' /tmp/libs \
        | xargs cp -L -t /opt/qemu/lib/
 RUN set -eu; \
     test -s /tmp/libs; \
-    ! grep -q 'not found' /tmp/libs; \
+    if grep 'not found' /tmp/libs; then exit 1; fi; \
     ld=$(awk '$1 ~ /^\/.*ld-linux/ {print $1; exit}' /tmp/libs); \
     test -n "$ld"; \
     ln -sf "$(basename "$ld")" /opt/qemu/lib/ld-linux.so; \
@@ -26,14 +29,17 @@ RUN set -eu; \
     done; \
     test -e /opt/qemu/lib/libgcc_s.so.1
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ARG DEBIAN_FRONTEND=noninteractive
 ARG http_proxy=
 ARG https_proxy=
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc-aarch64-linux-gnu \
+RUN --mount=type=cache,id=noble-lists,target=/var/lib/apt/lists,sharing=locked \
+    --mount=type=cache,id=noble-archives,target=/var/cache/eshine-archives,sharing=locked \
+    apt-get update --error-on=any \
+    && apt-get -o Dir::Cache::archives=/var/cache/eshine-archives install -y --no-install-recommends \
+        gcc-aarch64-linux-gnu=4:13.2.0-7ubuntu1 gcc-13-aarch64-linux-gnu=13.3.0-6ubuntu2~24.04.2cross1 \
         libc6-dev-arm64-cross \
-        binutils-aarch64-linux-gnu \
+        binutils-aarch64-linux-gnu=2.42-4ubuntu2.12 \
         gcc \
         libc6-dev \
         device-tree-compiler \
@@ -51,15 +57,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         bc \
         libssl-dev \
         libelf-dev \
-        cpio \
-        wget \
-    && rm -rf /var/lib/apt/lists/*
+        cpio
 COPY --from=emulator /opt/qemu /opt/qemu
 RUN printf '%s\n' '#!/bin/sh' \
     'exec /opt/qemu/lib/ld-linux.so --inhibit-cache --library-path /opt/qemu/lib /opt/qemu/qemu-system-aarch64 "$@"' \
     > /usr/local/bin/qemu-system-aarch64 \
-    && chmod 755 /usr/local/bin/qemu-system-aarch64 \
-    && qemu-system-aarch64 --version | grep -E '^QEMU emulator version 10\.2\.1( |$)'
+    && chmod 755 /usr/local/bin/qemu-system-aarch64
+COPY docker/check-toolchain.sh 3rd/manifest.yaml /opt/toolchain/
+RUN sh /opt/toolchain/check-toolchain.sh /opt/toolchain/manifest.yaml \
+    && dpkg-query -W > /opt/toolchain/packages.tsv
 ENV ESHINE_QEMU=/usr/local/bin/qemu-system-aarch64
 ENV LC_ALL=C
 ENV ESHINE_WORK=/work

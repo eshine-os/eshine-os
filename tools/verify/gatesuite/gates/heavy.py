@@ -103,12 +103,14 @@ def gate_heavy_yocto_image(ctx):
 @gate("56.heavy.release_scripts", "Dockerfile.build pinned toolchain + docker-build/make-release audit hooks",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("docker",), timeout_s=120.0,
-      timeout_note="bash -n subprocess 30s per script; no unified runner cap")
+      timeout_note="syntax and toolchain checks 30s per subprocess; no unified runner cap")
 def gate_heavy_release_scripts(ctx):
     env = ctx.env
     docker_files = ("docker/Dockerfile.build",
                     "scripts/build/docker-build.sh",
-                    "scripts/release/make-release.sh")
+                    "scripts/release/make-release.sh",
+                    "docker/check-toolchain.sh",
+                    "scripts/container.sh")
     for p in docker_files:
         if not os.path.isfile(os.path.join(env.repo, p)):
             raise AssertionError("missing: %s" % p)
@@ -130,6 +132,17 @@ def gate_heavy_release_scripts(ctx):
     with open(os.path.join(env.repo, "scripts/build/docker-build.sh"),
               encoding="utf-8") as f:
         dbsh = f.read()
-    for needle in ("GCC_PIN", "pin_of", "sbom-check.py"):
+    for needle in ("scripts/container.sh", "sbom-check.py"):
         if needle not in dbsh:
             raise AssertionError("docker-build.sh lacks %r" % needle)
+    with open(os.path.join(env.repo, "docker/check-toolchain.sh"),
+              encoding="utf-8") as f:
+        check = f.read()
+    for needle in ("GCC_PIN", "pin_of", "check binutils", "check qemu", "-machine help"):
+        if needle not in check:
+            raise AssertionError("check-toolchain.sh lacks %r" % needle)
+    # Inside the toolchain image, exercise the checkout without nested Docker.
+    command = (["sh", "docker/check-toolchain.sh", "3rd/manifest.yaml"]
+               if os.path.isfile("/opt/toolchain/packages.tsv")
+               else ["scripts/container.sh", "check"])
+    subprocess.run(command, cwd=env.repo, check=True, timeout=30)

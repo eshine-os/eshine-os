@@ -235,7 +235,8 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
                    for name in ("local.conf", "bblayers.conf")):
             out.append("missing yocto build tree (scripts/build/setup-yocto.sh)")
     if tag == "docker":
-        for p in ("docker/Dockerfile.build", "scripts/build/docker-build.sh",
+        for p in ("docker/Dockerfile.build", "docker/check-toolchain.sh",
+                  "3rd/manifest.yaml", "scripts/container.sh", "scripts/build/docker-build.sh",
                   "scripts/release/make-release.sh"):
             if not os.path.exists(os.path.join(env.repo, p)):
                 out.append("missing %s" % p)

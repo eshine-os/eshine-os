@@ -59,7 +59,7 @@ python3 tools/verify/gate_suite.py --timeouts --suite green
 | Gate ID | Suite | Declared | Effective | Start -> End Event | Actual Limit |
 |---|---|---|---|---|---|
 | `55.heavy.yocto_image` | `heavy` | 1800 s | none | `per_phase_internal` -> `no_unified_gate_cap` | build subprocess `1800 s` + independent boot session (`connect 90 s`, `banner 30 s`, step expects `<=60 s`) |
-| `56.heavy.release_scripts` | `heavy` | 120 s | none | `per_phase_internal` -> `no_unified_gate_cap` | `bash -n` subprocess `30 s` per script |
+| `56.heavy.release_scripts` | `heavy` | 120 s | none | `per_phase_internal` -> `no_unified_gate_cap` | Shell syntax and toolchain runtime checks, `30 s` per subprocess |
 | `72.linux.full_userland` | `green` / `8c4g` | 120 s | none | `per_phase_internal` -> `no_unified_gate_cap` | in-process image and manifest inspection |
 
 Gates `64.linux.blk_persist` and `65.linux.ext_net_isolation` explicitly declare `timeout_mode="multi_session"` so their child sessions share the post-prepare 300 s runner cap (`after_session_prepare` -> `session_read_until`).
