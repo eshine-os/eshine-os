@@ -9,7 +9,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[3]
 RECIPES = ROOT / "meta-eshine/recipes-eshine"
@@ -38,6 +40,29 @@ class YoctoTest(unittest.TestCase):
         self.assertNotIn("packagegroup-eshine-dev", (RECIPES / "images/eshine-image.bb").read_text())
         allow = (ROOT / "tools/ramfs-release.allowlist").read_text().splitlines()
         self.assertFalse({Path(x).name for x in allow}.intersection(packages))
+
+    def test_installed_inventory(self):
+        recipe = (RECIPES / "images/eshine-image-dev.bb").read_text()
+        body = recipe.split("python eshine_write_dev_sbom() {", 1)[1].split("\n}", 1)[0]
+        hook = compile(textwrap.dedent(body), "eshine_write_dev_sbom", "exec")
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "license.manifest"
+            manifest.write_text("PACKAGE NAME: gdb\nPACKAGE VERSION: 14\n"
+                                "RECIPE NAME: gdb\nLICENSE: GPL-3.0-only\n\n"
+                                "PACKAGE NAME: libextra\nPACKAGE VERSION: 2\n"
+                                "RECIPE NAME: extra\nLICENSE: MIT\n\n")
+            values = dict(IMAGE_ROOTFS=tmp, PN="eshine-image-dev", ESHINE_DEV_PACKAGES="gdb")
+            d, bb = Mock(), Mock()
+            d.expand.return_value = str(manifest)
+            d.getVar.side_effect = values.get
+            bb.fatal.side_effect = ValueError("missing package")
+            exec(hook, dict(d=d, bb=bb))
+            inventory = json.loads((Path(tmp) / "etc/eshine/dev-sbom.json").read_text())
+            self.assertEqual([p["name"] for p in inventory["packages"]], ["gdb", "libextra"])
+            self.assertEqual(inventory["packages"][1]["version"], "2")
+            values["ESHINE_DEV_PACKAGES"] += " fio"
+            with self.assertRaisesRegex(ValueError, "missing package"):
+                exec(hook, dict(d=d, bb=bb))
 
     def test_archive_and_release(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -78,7 +103,12 @@ class YoctoTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "manifest"):
                         verify(img, ROOT)
                 path.write_text(original)
-                (img / "source" / archive.name).write_bytes(b"wrong")
+                extra_file = img / "source" / archive.name
+                extra_file.write_bytes(b"extra")
+                with self.assertRaisesRegex(ValueError, "source artifact"):
+                    verify(img, ROOT)
+                extra_file.unlink()
+                (img / json.loads(original)["corresponding_source"]["path"]).write_bytes(b"wrong")
                 with self.assertRaisesRegex(ValueError, "manifest"):
                     verify(img, ROOT)
             archive.write_bytes(b"wrong")

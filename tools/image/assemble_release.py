@@ -35,6 +35,8 @@ def manifest(img, version, commit):
     if sorted(members) != sorted(allow) or any("busybox" in x for x in members):
         raise ValueError(f"RAMFS mismatch: {members} expected {allow}")
     src = f"source/eshine-os-{version}-src.tar.gz"
+    if set((img / "source").iterdir()) != {img / src}:
+        raise ValueError("unexpected source artifact set")
     return dict(version=version, commit=commit, machine=MACHINE, ramfs_members=allow,
                 artifacts=[dict(name=n, sha256=sha(boot / n)) for n in LICENSES],
                 payload_licenses=LICENSES,
