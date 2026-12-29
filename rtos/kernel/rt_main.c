@@ -221,11 +221,14 @@ void rt_idle_loop(void)
 void guest_main(void)
 {
     rt_task_t *idle = rt_idle_task(0);
+    int blk_ok;
 
     __asm__ volatile("msr tpidr_el1, %0" :: "r"(0UL));
     rt_mm0_init();
     rt_task_pool_init();
-    uart_pl011_init();
+
+    if (!uart_pl011_init())
+        rt_panic("boot: uart", 0);
     rt_puts("eshine-rtos " ESHINE_VERSION_STR " @EL1 via stage-2 (vuart @trap)\n");
     rt_cur = idle;
     idle->entry = (void (*)(void *))rt_idle_loop;
@@ -235,8 +238,9 @@ void guest_main(void)
     idle->name[3] = 'e'; idle->name[4] = '\0';
     idle->ksp = (u64)__stack_top;
     idle->slice_left = RT_SLICE;
-    gic_dist_init();
-    rt_blk_boot();
+    if (!gic_dist_init())
+        rt_panic("boot: gic", 0);
+    blk_ok = rt_blk_boot();
     fdt_check();
     __asm__ volatile("msr cpacr_el1, %0" :: "r"(3UL << 20));
     __asm__ volatile("isb");
@@ -264,7 +268,7 @@ void guest_main(void)
     rt_vtimer_cpu_init();
 
     rt_puts("uart irq on\n");
-    rt_puts("virtio blk on\n");
+    rt_puts(blk_ok ? "virtio blk on\n" : "virtio blk unavailable\n");
     rt_puts("rtos: up (eshine-rtos " ESHINE_VERSION_STR ") 32-prio bitmap, tick 100Hz\n");
     LOG_INF("log core up, mods=%u\n", rt_log_mod_count());
 

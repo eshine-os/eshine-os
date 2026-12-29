@@ -2,6 +2,9 @@
 /* Copyright (c) 2026 Julian Chu */
 .macro VENTRY target
     .align 7
+    .ifc \target,guest_park
+    mov     x0, #((. - guest_vectors) / 128)
+    .endif
     b       \target
 .endm
 
@@ -19,7 +22,7 @@ guest_vectors:
     VENTRY guest_irq
     VENTRY guest_park
     VENTRY guest_park
-    /* This guest never enters a lower EL. */
+    /* Unexpected lower EL exceptions, including optional fault probes. */
     VENTRY guest_park
     VENTRY guest_park
     VENTRY guest_park
@@ -30,8 +33,12 @@ guest_vectors:
     VENTRY guest_park
 
 guest_park:
-    wfi
-    b       guest_park
+    msr     daifset, #0xf
+    mrs     x1, esr_el1
+    mrs     x2, elr_el1
+    mrs     x3, far_el1
+    mrs     x4, spsr_el1
+    b       guest_exception
 
 guest_irq:
     stp     x29, x30, [sp, #-16]!

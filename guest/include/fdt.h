@@ -5,7 +5,8 @@
 
 #include "miniuart.h"
 
-#define FDT_ADDR       0x40F00000UL
+#define FDT_ADDR       (PLAT_GUEST_RAM_IPA + 0xf00000UL)
+#define FDT_LIMIT      0x10000u
 #define FDT_MAGIC      0xd00dfeedu
 #define FDT_TOK_BEGIN  0x1u
 #define FDT_TOK_END_N  0x2u
@@ -13,7 +14,7 @@
 #define FDT_TOK_NOP    0x4u
 #define FDT_TOK_END    0x9u
 
-static const unsigned char *fdt_blob;
+static const unsigned char *fdt_str_end;
 static const unsigned char *fdt_dt;
 static const unsigned char *fdt_str;
 static const unsigned char *fdt_dt_end;
@@ -24,11 +25,12 @@ static unsigned int fdt_be32(const unsigned char *p)
            ((unsigned int)p[2] << 8) | (unsigned int)p[3];
 }
 
-static unsigned int fdt_strlen(const char *s)
+static int fdt_terminated(const unsigned char *p, const unsigned char *end)
 {
-    unsigned int n = 0;
-    while (s[n]) n++;
-    return n;
+    while (p < end)
+        if (!*p++)
+            return 1;
+    return 0;
 }
 
 static int fdt_streq(const char *a, const char *b)
@@ -46,18 +48,45 @@ static int fdt_name_eq(const char *nm, const char *comp, unsigned int clen)
     return nm[clen] == '\0';
 }
 
-static int fdt_init(const void *blob)
+static int fdt_init(const void *blob, unsigned int capacity)
 {
-    const unsigned char *b = (const unsigned char *)blob;
-    if (fdt_be32(b) != FDT_MAGIC)
+    const unsigned char *b = blob;
+    unsigned int total, dt, strings, size, names;
+
+    if (capacity < 40 || fdt_be32(b) != FDT_MAGIC || fdt_be32(b + 20) != 17)
         return 0;
-    if (fdt_be32(b + 20) < 16u)
+    total = fdt_be32(b + 4);
+    dt = fdt_be32(b + 8);
+    strings = fdt_be32(b + 12);
+    names = fdt_be32(b + 32);
+    size = fdt_be32(b + 36);
+    if (total > capacity || dt < 40 || (dt & 3) || (size & 3) ||
+        dt > strings || strings > total || size > strings - dt ||
+        names > total - strings)
         return 0;
-    fdt_blob   = b;
-    fdt_dt     = b + fdt_be32(b + 8);
-    fdt_str    = b + fdt_be32(b + 12);
-    fdt_dt_end = fdt_dt + fdt_be32(b + 36);
+    fdt_dt = b + dt;
+    fdt_dt_end = fdt_dt + size;
+    fdt_str = b + strings;
+    fdt_str_end = fdt_str + names;
     return 1;
+}
+
+/* Aligned cursor and block size leave a full token whenever p < end. */
+static const unsigned char *fdt_property(const unsigned char *p,
+                                         const char **name, unsigned int *len)
+{
+    unsigned int off;
+
+    if (fdt_dt_end - p < 8)
+        return 0;
+    *len = fdt_be32(p);
+    off = fdt_be32(p + 4);
+    p += 8;
+    if (*len > fdt_dt_end - p || off >= fdt_str_end - fdt_str ||
+        !fdt_terminated(fdt_str + off, fdt_str_end))
+        return 0;
+    *name = (const char *)fdt_str + off;
+    return p + ((*len + 3UL) & ~3UL);
 }
 
 /* Match each path component only at its own depth. */
@@ -86,7 +115,12 @@ static const unsigned char *fdt_find(const char *path)
             continue;
         if (tok == FDT_TOK_BEGIN) {
             const char *nm = (const char *)p;
-            p += (fdt_strlen(nm) + 4) & ~3u;
+            const unsigned char *end = p;
+            while (end < fdt_dt_end && *end)
+                end++;
+            if (end == fdt_dt_end)
+                return 0;
+            p += (end - p + 4UL) & ~3UL;
             if (matched == open && open >= 1 && open <= ncomp &&
                 fdt_name_eq(nm, comp[open - 1], clen[open - 1])) {
                 matched++;
@@ -100,8 +134,11 @@ static const unsigned char *fdt_find(const char *path)
             if (open > 0)
                 open--;
         } else if (tok == FDT_TOK_PROP) {
-            unsigned int len = fdt_be32(p);
-            p += 8 + ((len + 3) & ~3u);
+            unsigned int len;
+            const char *name;
+            p = fdt_property(p, &name, &len);
+            if (!p)
+                return 0;
         } else {
             return 0;
         }
@@ -121,12 +158,14 @@ static const char *fdt_prop_str(const unsigned char *node, const char *pname)
         if (tok != FDT_TOK_PROP)
             return 0;
         {
-            unsigned int len = fdt_be32(p);
-            const char *nm = (const char *)fdt_str + fdt_be32(p + 4);
-            const char *data = (const char *)(p + 8);
-            p += 8 + ((len + 3) & ~3u);
-            if (len > 0 && fdt_streq(nm, pname))
-                return data;
+            unsigned int len;
+            const char *nm;
+            const unsigned char *next = fdt_property(p, &nm, &len);
+            if (!next)
+                return 0;
+            if (fdt_streq(nm, pname))
+                return fdt_terminated(p + 8, p + 8 + len) ? (const char *)p + 8 : 0;
+            p = next;
         }
     }
     return 0;
@@ -141,7 +180,7 @@ static void fdt_check(void)
     };
     unsigned int i;
 
-    if (!fdt_init((const void *)FDT_ADDR)) {
+    if (!fdt_init((const void *)FDT_ADDR, FDT_LIMIT)) {
         puts_uart("fdt FAIL: bad blob\n");
         return;
     }

@@ -140,7 +140,7 @@ for variant in io-test io-wrap io-linux; do
     test ! -e "build/qemu_virt/$variant"
     cmp dual.elf build/qemu_virt/8c4g/eshine.elf
 done
-echo 'invalid dependency' > build/rk3588/4c/guest/vm1/main1.d
+echo 'invalid dependency' > build/rk3588/4c/guest/vm1/main.d
 build BOARD=rk3588 clean
 test ! -e build/rk3588/4c
 test -s "$ramfs"

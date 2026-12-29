@@ -174,23 +174,26 @@ static void srv_blkdev(void *arg)
     }
 }
 
-/*
- * Keep the block queue in one translation unit. The guest driver stores its
- * state in the header.
- */
-int rt_blk_rw(u32 type, u64 sector, void *buf512, u32 ticks)
+int guest_blk_wait(const volatile unsigned int *done, u64 ticks)
 {
-    u64 deadline = ticks ? rt_ticks + ticks : 0;
-    u32 st;
+    u64 start = rt_ticks;
 
-    (void)deadline;
-    st = virtio_blk_do2(type, sector, buf512);
-    return st == 0 ? 0 : -5;
+    while (!*done) {
+        if (rt_ticks - start >= ticks)
+            return 0;
+        rt_sleep_ticks(1);
+    }
+    return 1;
 }
 
-void rt_blk_boot(void)
+int rt_blk_rw(u32 type, u64 sector, void *buf512, u32 ticks)
 {
-    virtio_blk_init();
+    return virtio_blk_rw(type, sector, buf512, ticks) == 0 ? 0 : -5;
+}
+
+int rt_blk_boot(void)
+{
+    return virtio_blk_init();
 }
 
 void rt_blk_srv_boot(void)

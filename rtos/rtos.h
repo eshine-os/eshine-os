@@ -407,7 +407,7 @@ rt_task_t *rt_pool_base(void);
 _Static_assert(RT_FD_RDATA <= RT_MSG_BYTES, "fd reply fits IPC");
 long rt_pipe_create(struct rt_proc *p);
 void rt_pipe_boot(void);
-void rt_blk_boot(void);
+int rt_blk_boot(void);
 void rt_blk_srv_boot(void);
 int  rt_blk_rw(u32 type, u64 sector, void *buf512, u32 ticks);
 enum rt_rng_quality { RT_RNG_DEGRADED, RT_RNG_HARDWARE };

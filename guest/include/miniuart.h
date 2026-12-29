@@ -50,11 +50,13 @@ static inline void puts_uart(const char *s)
         uart_putc(*s++);
 }
 
-#define GRX_SIZE 32u
-static char grx[GRX_SIZE];
-static volatile unsigned int grx_h, grx_t;
+static inline void uart_putn(const char *s, unsigned int n)
+{
+    while (n-- && *s)
+        uart_putc(*s++);
+}
 
-static inline void uart_pl011_init(void)
+static inline int uart_pl011_init(void)
 {
     unsigned int id, amba_ok, cell_ok;
 
@@ -78,32 +80,7 @@ static inline void uart_pl011_init(void)
         puts_uart("pl011 on: amba 00141011\n");
     else
         puts_uart("pl011 FAIL: id\n");
-}
-
-static inline void uart_rx_isr(void)
-{
-    while (!(uart_read(UART_FR) & FR_RXFE)) {
-        unsigned int n = (grx_h + 1) % GRX_SIZE;
-        char c = (char)uart_read(UART_DR);
-
-        if (n != grx_t) {
-            grx[grx_h] = c;
-            grx_h = n;
-        }
-    }
-}
-
-static inline char uart_getc(void)
-{
-    for (;;) {
-        unsigned int t = grx_t;
-
-        if (t != grx_h) {
-            grx_t = (t + 1) % GRX_SIZE;
-            return grx[t];
-        }
-        __asm__ volatile("wfi");
-    }
+    return amba_ok && cell_ok;
 }
 
 #endif /* GUEST_MINIUART_H */

@@ -119,7 +119,7 @@ OBJS := $(addprefix $(BOARD_DIR)/,$(CSRCS:.c=.o) $(ASRCS:.S=.o) common/elog_core
 
 TARGET := eshine.elf
 
-GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main1.o)
+GOBJS := $(addprefix $(BOARD_DIR)/guest/vm1/,start.o vec.o main.o vgic_test.o) $(BOARD_DIR)/guest/drivers/virtio_blk.o
 
 GUEST_DTBS := $(addprefix $(BOARD_DIR)/,eshine-vm.dtb eshine-vm1.dtb eshine-linux.dtb)
 
@@ -293,9 +293,13 @@ container-build:
 container-verify:
 	scripts/container.sh verify --suite smoke
 
-$(BOARD_DIR)/guest/vm1/main1.o: guest/vm1/main.c
+$(BOARD_DIR)/guest/drivers/virtio_blk_rt.o: guest/drivers/virtio_blk.c
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DGUEST_ID=1 -c -o $@ $<
+	$(CC) $(RT_CFLAGS) -c -o $@ $<
+
+$(BOARD_DIR)/guest/%.o: guest/%.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BOARD_DIR)/guest2.elf: $(GOBJS) guest/vm1/linker.ld $(RESOURCE_DIR)/layout.ld
 	$(CC) $(CFLAGS) -nostdlib -Wl,--build-id=none -T $(RESOURCE_DIR)/layout.ld -T guest/vm1/linker.ld -o $@ $(GOBJS)
@@ -304,7 +308,7 @@ $(BOARD_DIR)/guest2.bin: $(BOARD_DIR)/guest2.elf | guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
 RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
-RT_INPUTS := rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
+RT_INPUTS := guest/drivers/virtio_blk_rt.o rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
 	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_admin.o rtos/syscall/sys_mm.o \
 	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
           rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/rt_admin.o rtos/user/rt_rescue.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \

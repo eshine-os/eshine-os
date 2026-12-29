@@ -21,6 +21,7 @@ static void xvm_srv(void *arg)
             if (w->ack == w->seq)
                 rt_puts_u64("xvm: round-trip seq=", w->seq, " ok\n");
         } else {
+            __asm__ volatile("dmb ishld" ::: "memory");
             for (i = 0; i < sizeof(w->text); i++)
                 w->text[i] = (i < sizeof(msg) - 1) ? msg[i] : '\0';
             __asm__ volatile("dmb ishst" ::: "memory");

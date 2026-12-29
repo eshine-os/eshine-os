@@ -5,7 +5,8 @@
 
 #include <stddef.h>
 
-/* The writer may reuse text once ack catches up with seq. */
+/* Producer publishes text before seq. Consumer reads at most sizeof(text)
+ * after acquiring seq and releases that same seq in ack before reuse. */
 struct xvm_win {
     volatile unsigned long long seq;
     volatile unsigned long long ack;

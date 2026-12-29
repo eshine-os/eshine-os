@@ -53,14 +53,22 @@ static inline void gic_eoir(u64 intid)
 #define GICR_ISENABLER0 0x100u
 
 /* Each vCPU has its own redistributor frame. */
-static inline void gic_secondary_frame_init(unsigned int cpu)
+#define GUEST_PPI_MASK ((1u << GUEST_INTID_VTIMER) | (1u << GUEST_INTID_IPI))
+#define GUEST_SPI_MASK ((1u << (GUEST_INTID_UART - 32)) | (1u << (GUEST_INTID_VIRTIO - 32)))
+
+static inline void gic_frame_init(unsigned int cpu)
 {
     unsigned long base = VGICR_BASE + 0x20000UL * cpu;
 
-    __asm__ volatile("msr daifset, #2");
     mmio_write32(base + GICR_RD_WAKER, 0u);
     mmio_write32(base + GICR_SGI + GICR_IGROUPR0, 0xFFFFFFFFu);
-    mmio_write32(base + GICR_SGI + GICR_ISENABLER0, (1u << 27) | 1u);
+    mmio_write32(base + GICR_SGI + GICR_ISENABLER0, GUEST_PPI_MASK);
+}
+
+static inline void gic_secondary_frame_init(unsigned int cpu)
+{
+    __asm__ volatile("msr daifset, #2");
+    gic_frame_init(cpu);
     __asm__ volatile("msr daifclr, #2");
 }
 
@@ -84,49 +92,46 @@ static inline void vgicr_write(unsigned long off, unsigned int v)
     mmio_write32(VGICR_BASE + off, v);
 }
 
-static inline void gic_dist_init(void)
+static inline int gic_dist_init(void)
 {
     if ((vgicd_read(GICD_PIDR2) & 0xF0u) != 0x30u) {
         puts_uart("gic FAIL: not v3\n");
-        return;
+        return 0;
     }
     if ((vgicd_read(GICD_TYPER) & 0x1Fu) == 0u) {
         puts_uart("gic FAIL: no spi\n");
-        return;
+        return 0;
     }
     if ((vgicr_read(GICR_RD_TYPER) & 0x10u) == 0u) {
         if (vgicr_read(0x20000u + 0xFFE8u) != 0x30u ||
             (vgicr_read(0x20000u + GICR_RD_TYPER) & 0x10u) == 0u) {
             puts_uart("gic FAIL: frame1\n");
-            return;
+            return 0;
         }
     }
     puts_uart("gicd v3 ok\n");
 
     vgicd_write(GICD_CTLR, 1u);
     vgicr_write(GICR_RD_CTLR, 1u);
-    vgicr_write(GICR_RD_WAKER, 0u);
-    (void)vgicr_read(GICR_RD_WAKER);
-
-    vgicr_write(GICR_SGI + GICR_IGROUPR0, 0xFFFFFFFFu);
-    vgicr_write(GICR_SGI + GICR_ISENABLER0, (1u << 27) | 1u);
+    gic_frame_init(0);
     vgicd_write(GICD_IGROUPR1, 0xFFFFFFFFu);
-    vgicd_write(GICD_ISENABLER1, (1u << 1) | (1u << 3));
+    vgicd_write(GICD_ISENABLER1, GUEST_SPI_MASK);
 
     if ((vgicr_read(GICR_SGI + GICR_ISENABLER0) &
-         ((1u << 27) | 1u)) != ((1u << 27) | 1u)) {
+         (GUEST_PPI_MASK)) != (GUEST_PPI_MASK)) {
         puts_uart("gic FAIL: ppi27\n");
-        return;
+        return 0;
     }
-    if (vgicd_read(GICD_ISENABLER1) != ((1u << 1) | (1u << 3))) {
+    if (vgicd_read(GICD_ISENABLER1) != (GUEST_SPI_MASK)) {
         puts_uart("gic FAIL: spi\n");
-        return;
+        return 0;
     }
     if (vgicr_read(GICR_RD_WAKER) != 0u) {
         puts_uart("gic FAIL: waker\n");
-        return;
+        return 0;
     }
     puts_uart("gic on: 27 33 35\n");
+    return 1;
 }
 
 #endif /* GUEST_GIC_H */
