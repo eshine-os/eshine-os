@@ -142,6 +142,12 @@ def _missing_artifacts(gate: Gate, env: artifacts.Env) -> list[str]:
         sc = registry.SCENARIOS.get(gate.scenario)
         fix_key = sc.fixture if sc else None
     tags.update(fixtures.fixture_artifacts(fix_key))
+    # Mixed suites start with a 4c environment. Check the BusyBox payload
+    # of the actual dual-Linux image, even if the 4c build is absent.
+    if fix_key == "8c4g" and env.profile != "8c4g":
+        build = os.path.join(env.repo, "build/qemu_virt/8c4g")
+        env = dataclasses.replace(env, ramfs=os.path.join(build, "ramfs.cpio"),
+                                  rtos_bin=os.path.join(build, "rtos.bin"))
     problems: list[str] = []
     for tag in sorted(tags):
         problems.extend(artifacts.artifact_problems(tag, env))

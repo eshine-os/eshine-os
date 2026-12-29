@@ -82,6 +82,21 @@ def _make_env(tmp: Path, *, busybox: bytes | None = b"bb-v1",
 
 
 class A5PreflightTests(unittest.TestCase):
+    def test_mixed_suite_checks_dual_ramfs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            env = _make_env(tmp)
+            dual = tmp / "build/qemu_virt/8c4g"
+            dual.mkdir(parents=True)
+            gate = registry.collect()["73.linux.dual_boot"]
+            for bb in (b"bb-v1", b"old"):
+                payload = _make_cpio([("bin/busybox", bb)])
+                (dual / "ramfs.cpio").write_bytes(payload)
+                (dual / "rtos.bin").write_bytes(b"hdr" + payload)
+                problems = runner._missing_artifacts(gate, env)
+                self.assertFalse(any("missing packed ramfs" in m for m in problems))
+                self.assertEqual(any("stale ramfs" in m for m in problems), bb == b"old")
+
     def test_preflight_busybox_and_ramfs(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

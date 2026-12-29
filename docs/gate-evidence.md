@@ -13,7 +13,7 @@ This document records the verification harness contracts and tool baselines for 
     2. `build/<board>/<profile>/ramfs.cpio` exists, is valid `newc` CPIO, and contains a non-empty `bin/busybox`.
     3. Embedded `bin/busybox` bytes match `tools/ramfs/bin/busybox` on disk.
     4. When `rtos.bin` exists, it embeds the current `build/<board>/<profile>/ramfs.cpio` bytes.
-  - The `8c4g` artifact check additionally verifies that `build/qemu_virt/8c4g/rtos.bin` embeds the current `build/<board>/<profile>/ramfs.cpio` when both files exist.
+  - The `8c4g` artifact check additionally verifies that `build/qemu_virt/8c4g/rtos.bin` embeds its own required `build/qemu_virt/8c4g/ramfs.cpio`. Mixed suites use that same profile for the dual-Linux BusyBox check.
 - **Fixture declarations** (`tools/verify/gatesuite/fixtures.py`):
   - `FullLinuxFixture` (`8c4g`), `VM0Fixture` (`vm0`), `VM0BootFixture` (`vm0boot`), `DualFixture` (`dual`), and `MultiFixture` (`multi`) declare `busybox` so missing or stale BusyBox/ramfs fails preflight as `BLOCKED` (under `--strict-artifacts`) or `SKIP` (otherwise), with exit code `1`.
   - `VM0ReadyFixture` (`vm0ready`) keeps `("elf",)` because it uses `attach=False`.
