@@ -166,7 +166,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 主线采用分层许可：`hypervisor/`、`rtos/`、`linker.ld` 与 `tools/dtb/*` 为 `GPL-2.0-only`；共享 ABI（`common/`、`guest/include/*.h`）为 `GPL-2.0-only OR BSD-2-Clause`；`userland/`、工具、脚本与文档为 `BSD-2-Clause`。详见 [LICENSE](LICENSE)、[LICENSING.md](LICENSING.md)、[NOTICE](NOTICE) 与 [3rd/LEDGER.md](3rd/LEDGER.md)。历史 `v26.10` 与 `26.11-*` 标签中的原自研代码保留 Apache-2.0。
 
-[第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档和声明。归档变化后运行 `scripts/bootstrap.sh --fetch` 刷新依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
+[第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档、声明和许可证正文摘要。归档变化后运行 `scripts/bootstrap.sh --fetch` 刷新依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
 
 [主线版本](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee 镜像](https://gitee.com/eshine-os/eshine-os)
 

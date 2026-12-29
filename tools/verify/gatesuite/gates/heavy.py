@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 from ..registry import gate
 from ..session import QemuSession
@@ -67,6 +68,18 @@ def _boot_product(ctx, argv: list[str], sock: str) -> None:
         session.close()
 
 
+def _check_image_licenses(repo, imgdir):
+    for rel in ("LICENSE", "LICENSES/GPL-2.0-only.txt", "LICENSES/BSD-2-Clause.txt",
+                "LICENSES/MIT.txt", "LICENSES/Zlib.txt",
+                "3rd/notices/musl-COPYRIGHT.txt", "3rd/notices/arm-musl-aarch64-MIT.txt",
+                "3rd/notices/cjson-LICENSE.txt", "3rd/notices/zlib-LICENSE.txt"):
+        installed = Path(imgdir) / rel
+        if not installed.is_file():
+            raise AssertionError("image missing %s" % rel)
+        if installed.read_bytes() != (Path(repo) / rel).read_bytes():
+            raise AssertionError("image differs from repository: %s" % rel)
+
+
 @gate("55.heavy.yocto_image", "yocto image aggregate (sha256 manifest) + recovery shell boots musl hello",
       fixture=None, suites=("heavy",), status="heavy",
       artifacts=("yocto",), timeout_s=1800.0,
@@ -78,12 +91,10 @@ def gate_heavy_yocto_image(ctx):
         raise AssertionError("yocto build output missing IMAGE=")
     for f in ("boot/eshine.elf", "boot/rtos.bin", "boot/guest2.bin",
               "boot/eshine-ramfs.cpio", "run.sh", "manifest.json",
-              "LICENSE", "LICENSING.md", "NOTICE", "ramfs-release.allowlist",
-              "LICENSES/GPL-2.0-only.txt", "LICENSES/BSD-2-Clause.txt",
-              "3rd/notices/musl-COPYRIGHT.txt",
-              "3rd/notices/arm-musl-aarch64-MIT.txt"):
+              "LICENSING.md", "NOTICE", "ramfs-release.allowlist"):
         if not os.path.isfile(os.path.join(imgdir, f)):
             raise AssertionError("image missing %s" % f)
+    _check_image_licenses(env.repo, imgdir)
     with open(os.path.join(imgdir, "manifest.json"), encoding="utf-8") as mf:
         man = json.load(mf)
     if man.get("machine") != "eshine-qemu-a57-type1":

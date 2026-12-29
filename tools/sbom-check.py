@@ -4,6 +4,7 @@
 """Check component metadata, archive hashes and license notices."""
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,13 @@ from pathlib import Path
 from deps.bundled import inspect_archive, ledger, load_manifest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+LICENSE_SHA256 = {
+    "LICENSES/BSD-2-Clause.txt": "017b5ee48f680e82cba79141c7895a1f02b856df2512225f5c427fe36765ef0b",
+    "LICENSES/GPL-2.0-only.txt": "aaf135472f81c5b4a0dca9367e5bb5e9750032b5bebe5442b36e4c0a47430df3",
+    "LICENSES/MIT.txt": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+    "LICENSES/Zlib.txt": "bfb1112d49db5b1daecdfef24bd7e2f3ea0bafb33aa67aa0ab51e2bf8407c03d",
+}
 
 REQUIRED_FIELDS = ("name", "version", "license", "source", "in-repo", "purpose")
 FORBIDDEN_INREPO_RE = re.compile(r"^(?:A?L?GPL|BSL)(?:-|$)", re.IGNORECASE)
@@ -150,10 +158,7 @@ def main():
     reuse_required = (
         "LICENSING.md",
         "REUSE.toml",
-        "LICENSES/GPL-2.0-only.txt",
-        "LICENSES/BSD-2-Clause.txt",
-        "LICENSES/MIT.txt",
-        "LICENSES/Zlib.txt",
+        *LICENSE_SHA256,
         "3rd/notices/musl-COPYRIGHT.txt",
         "3rd/notices/arm-musl-aarch64-MIT.txt",
         "3rd/notices/cjson-LICENSE.txt",
@@ -166,12 +171,14 @@ def main():
             print("FAIL: missing or empty compliance file: %s" % rel)
             return 1
 
-    lic_path = os.path.join(REPO, "LICENSE")
-    gpl_ref_path = os.path.join(REPO, "LICENSES/GPL-2.0-only.txt")
-    with open(lic_path, "rb") as f1, open(gpl_ref_path, "rb") as f2:
-        lic_bytes = f1.read()
-        gpl_ref_bytes = f2.read()
-    if len(lic_bytes) < 15000 or lic_bytes != gpl_ref_bytes:
+    root = Path(REPO)
+    for rel, expected in LICENSE_SHA256.items():
+        if hashlib.sha256((root / rel).read_bytes()).hexdigest() != expected:
+            print("FAIL: license SHA-256 mismatch: %s" % rel)
+            return 1
+
+    license_path = root / "LICENSE"
+    if not license_path.is_file() or license_path.read_bytes() != (root / "LICENSES/GPL-2.0-only.txt").read_bytes():
         print("FAIL: LICENSE does not match full LICENSES/GPL-2.0-only.txt")
         return 1
 
