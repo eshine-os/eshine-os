@@ -4,15 +4,10 @@
 
 #define RT_CRASH_MAX    2u
 
-#define CR_U_LO 0x40200000ULL
-#define CR_U_HI 0x40400000ULL
-#define CR_M_LO 0x40C00000ULL
-#define CR_M_HI 0x40E00000ULL
-
 static int cr_in_user_window(u64 va)
 {
-    return (va >= CR_U_LO && va < CR_U_HI) ||
-           (va >= CR_M_LO && va < CR_M_HI);
+    return (va >= RT_USER_BASE && va < RT_USER_END) ||
+           (va >= RT_EXEC_BASE && va < RT_EXEC_END);
 }
 
 struct rt_crash {
@@ -106,9 +101,9 @@ void rt_crash_record(struct rt_proc *p, u64 *frame,
     c->far = far;
     c->code = code;
     /* The padding after x0 shifts all subsequent registers. */
-    c->x[0] = frame[2];
+    c->x[0] = frame[RT_FRAME_X(0)];
     for (i = 1; i < 6; i++)
-        c->x[i] = frame[3 + i];
+        c->x[i] = frame[RT_FRAME_X(i)];
     c->x[6] = frame[3 + 29];
     for (i = 0; i + 1 < sizeof(c->name) && rt_cur->name[i]; i++)
         c->name[i] = rt_cur->name[i];
@@ -241,7 +236,7 @@ static void fill_status(struct ce_prstatus *pr, rt_task_t *t, const u64 *f)
     pr->pgrp = t->proc->pgid;
     pr->sid = t->proc->sid;
     for (u32 i = 0; i < 31; i++)
-        pr->g.regs[i] = i ? f[3 + i] : f[2];
+        pr->g.regs[i] = f[RT_FRAME_X(i)];
     pr->g.sp = t->usp;
     pr->g.pc = f[0];
     pr->g.pstate = f[1];

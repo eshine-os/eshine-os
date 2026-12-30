@@ -72,7 +72,7 @@ u64 rt_el0_tramp[RT_NCPU][4] __attribute__((aligned(16)));
 static u64 rt_kstacks[RT_POOL_MAX][512] __attribute__((aligned(16)));
 static u8 task_stacks[RT_POOL_MAX][4368] __attribute__((aligned(16)));
 #define STK_MAGIC_OFF 264u
-#define STK_USABLE    272u
+#define STK_USABLE    (STK_MAGIC_OFF + sizeof(u64))
 #define RT_STACK_MAGIC 0x544B434753544B52ULL
 static rt_task_t idle_tasks[RT_NCPU];
 
@@ -468,7 +468,7 @@ void rt_bookkeep_violation(rt_task_t *old, u64 poison_sp, u64 ksp, u64 site,
             u64 fx29 = *(volatile u64 *)(unsigned long)(poison_sp + 256);
             u64 up = 0, upret = 0;
 
-            if (fx29 >= 0x40000000ULL && fx29 < 0x40200000ULL) {
+            if (fx29 >= 0x40000000ULL && fx29 < RT_USER_BASE) {
                 up = *(volatile u64 *)(unsigned long)fx29;
                 upret = *(volatile u64 *)(unsigned long)(fx29 + 8);
             }
@@ -565,7 +565,7 @@ void rt_calltrace(void)
         u64 ret = *(u64 *)(void *)(fp + 8);
         u64 nxt = *(u64 *)(void *)fp;
 
-        if (ret < 0x40000000ULL || ret >= 0x40200000ULL)
+        if (ret < 0x40000000ULL || ret >= RT_USER_BASE)
             break;
         rt_puts_hex("  #", n, " pc=0x");
         rt_puts_hex("", ret, "\n");

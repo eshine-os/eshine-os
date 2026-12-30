@@ -155,7 +155,7 @@ long sys_brk(u64 *frame)
         return 0;
     if (!addr)
         return (long)p->brk;
-    if (addr < 0x40200000UL || addr >= 0x40E00000UL)
+    if (addr < RT_USER_BASE || addr >= RT_EXEC_END)
         return (long)p->brk;
     if (addr > p->brk) {
         if (!rt_as_mmap(p, p->brk, addr - p->brk))

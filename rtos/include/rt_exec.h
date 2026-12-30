@@ -4,10 +4,7 @@
 #define RT_EXEC_H
 
 #include "rt_elf.h"
-#include "rt_mmu_defs.h"
-
-#define RT_EXEC_BASE (RT_RAM_BASE + 0x00C00000UL)
-#define RT_EXEC_END  (RT_EXEC_BASE + AS_BLOCK)
+#include "rt_va.h"
 
 /* Keep the static userland linker window in sync. */
 _Static_assert(RT_EXEC_BASE == 0x40C00000UL && RT_EXEC_END == 0x40E00000UL,

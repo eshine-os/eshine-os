@@ -254,15 +254,7 @@ long rt_sig_timedwait(u32 sig, u64 ticks)
 /* Restored SP must name a 16-aligned top inside a user data window. */
 static int sig_sp_ok(u64 sp)
 {
-    static const u64 starts[] = {0x40200000UL, 0x40C00000UL, 0x41000000UL};
-    u32 i;
-
-    if (sp & 15)
-        return 0;
-    for (i = 0; i < sizeof(starts) / sizeof(starts[0]); i++)
-        if (sp >= starts[i] + 16 && sp <= starts[i] + 0x200000UL)
-            return 1;
-    return 0;
+    return !(sp & 15) && sp >= 16 && rt_user_range(sp - 16, 16);
 }
 
 int rt_sig_deliver(u64 *frame)
@@ -320,7 +312,7 @@ int rt_sig_deliver(u64 *frame)
     {
         u32 i;
 
-        for (i = 0; i < 34; i++)
+        for (i = 0; i < RT_FRAME_WORDS; i++)
             p->sig_saved[i] = frame[i];
     }
     /*
@@ -350,35 +342,35 @@ int rt_sig_deliver(u64 *frame)
         *(u32 *)(buf + RT_SI_PID_OFF) = sender;
         *(u64 *)(buf + RT_SI_VALUE_OFF) = val;
         *(u64 *)(uc + RT_UC_STACK_OFF) = usp;
-        *(u64 *)(uc + RT_MC_REGS_OFF) = p->sig_saved[2];
+        *(u64 *)(uc + RT_MC_REGS_OFF) = p->sig_saved[RT_FRAME_X(0)];
         for (i = 1; i < 31; i++)
-            *(u64 *)(uc + RT_MC_REGS_OFF + 8 * i) = p->sig_saved[i + 3];
+            *(u64 *)(uc + RT_MC_REGS_OFF + 8 * i) = p->sig_saved[RT_FRAME_X(i)];
         *(u64 *)(uc + RT_MC_SP_OFF) = usp;
-        *(u64 *)(uc + RT_MC_PC_OFF) = p->sig_saved[0];
-        *(u64 *)(uc + RT_MC_PSTATE_OFF) = p->sig_saved[1];
+        *(u64 *)(uc + RT_MC_PC_OFF) = p->sig_saved[RT_FRAME_ELR];
+        *(u64 *)(uc + RT_MC_PSTATE_OFF) = p->sig_saved[RT_FRAME_SPSR];
         *(u32 *)(uc + RT_MC_RESERVED_OFF) = RT_ARM64_CTX_MAGIC;
         *(u32 *)(uc + RT_MC_RESERVED_OFF + 4) = 4096;
         *(u64 *)(uc + RT_UC_SIGMASK_OFF) = p->sig_blocked;
         if (sys_copy_to_user_checked((void *)base, buf, RT_SIGFRAME_BYTES))
             return 139;
-        frame[0] = p->sig_hand[sig];
-        frame[2] = sig;
-        frame[4] = base;                     /* x1 = siginfo_t * */
-        frame[5] = base + RT_SIGINFO_BYTES;  /* x2 = ucontext_t * */
+        frame[RT_FRAME_ELR] = p->sig_hand[sig];
+        frame[RT_FRAME_X(0)] = sig;
+        frame[RT_FRAME_X(1)] = base;                     /* x1 = siginfo_t * */
+        frame[RT_FRAME_X(2)] = base + RT_SIGINFO_BYTES;  /* x2 = ucontext_t * */
         rest = p->sig_rest[sig];
         if (rest)
-            frame[33] = rest;
+            frame[RT_FRAME_X(30)] = rest;
         p->sig_uc_va = base + RT_SIGINFO_BYTES;
         rt_cur->usp = base;
         p->sig_active = 1;
         return 0;
     }
-    frame[0] = p->sig_hand[sig];
-    frame[2] = sig;
-    frame[4] = val;
+    frame[RT_FRAME_ELR] = p->sig_hand[sig];
+    frame[RT_FRAME_X(0)] = sig;
+    frame[RT_FRAME_X(1)] = val;
     rest = p->sig_rest[sig];
     if (rest)
-        frame[33] = rest;
+        frame[RT_FRAME_X(30)] = rest;
     p->sig_uc_va = 0;
     p->sig_active = 1;
     return 0;
@@ -417,19 +409,19 @@ long rt_sig_return(u64 *frame, int *fault)
             *fault = 1;
             return 0;
         }
-        frame[0] = mc.pc;
-        frame[1] = mc.pstate & RT_PSTATE_USER_MASK;
-        frame[2] = mc.regs[0];
+        frame[RT_FRAME_ELR] = mc.pc;
+        frame[RT_FRAME_SPSR] = mc.pstate & RT_PSTATE_USER_MASK;
+        frame[RT_FRAME_X(0)] = mc.regs[0];
         for (i = 1; i < 31; i++)
-            frame[i + 3] = mc.regs[i];
+            frame[RT_FRAME_X(i)] = mc.regs[i];
         rt_cur->usp = mc.sp;
         x0 = (long)mc.regs[0];
     } else {
-        for (i = 0; i < 34; i++)
+        for (i = 0; i < RT_FRAME_WORDS; i++)
             frame[i] = p->sig_saved[i];
-        frame[1] &= RT_PSTATE_USER_MASK;
+        frame[RT_FRAME_SPSR] &= RT_PSTATE_USER_MASK;
         rt_cur->usp = p->sig_saved_usp;
-        x0 = (long)frame[2];
+        x0 = (long)frame[RT_FRAME_X(0)];
     }
     p->sig_active = 0;
     p->sig_uc_va = 0;

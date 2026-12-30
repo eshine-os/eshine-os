@@ -4,12 +4,9 @@
 
 #include "include/rt_exec.h"
 
-#define AS_BLK_USER      1UL
 #define AS_BLK_POOL_LO   2UL
 #define AS_BLK_POOL_HI   5UL
-#define AS_BLK_MMAP      6UL
 #define AS_BLK_DTB       7UL
-#define AS_BLK_XSPACE    8UL
 #define AS_POOL_BASE     (RT_RAM_BASE + 0x00400000UL)
 #define AS_POOL_PAGES    2048UL
 #define AS_MMAP_BASE     RT_EXEC_BASE
@@ -1199,14 +1196,14 @@ bool rt_as_exec_valid(struct rt_proc *p, u64 entry, u64 sp)
 long sys_exec_setup_impl(u64 *frame, u64 entry, u64 sp,
                          u64 a0, u64 a1, u64 a2, u64 a3)
 {
-    frame[0] = entry;
-    frame[1] = 0;
-    frame[2] = a0;
+    frame[RT_FRAME_ELR] = entry;
+    frame[RT_FRAME_SPSR] = 0;
+    frame[RT_FRAME_X(0)] = a0;
     frame[3] = 0;
-    frame[4] = a1;
-    frame[5] = a2;
-    frame[6] = a3;
-    for (u32 i = 7; i < 34; i++)
+    frame[RT_FRAME_X(1)] = a1;
+    frame[RT_FRAME_X(2)] = a2;
+    frame[RT_FRAME_X(3)] = a3;
+    for (u32 i = 7; i < RT_FRAME_WORDS; i++)
         frame[i] = 0;
     rt_cur->usp = sp;
     return (long)a0;

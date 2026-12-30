@@ -325,9 +325,9 @@ static int name_len_ok(const char *p)
 {
     u32 n = 0;
 
-    while (p[n] && n < RT_NAME_PATH)
+    while (n < RT_NAME_PATH && p[n])
         n++;
-    return p[n] == '\0' && n > 0 && p[0] == '/';
+    return n < RT_NAME_PATH && n > 0 && p[0] == '/';
 }
 
 int rt_msg_name_attach(const char *path, int chid)

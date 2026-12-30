@@ -147,8 +147,8 @@ void ux_exec(const char *path, int argc, char *const *argv, long probe)
             continue;
         if (!ph->memsz && !ph->filesz)
             continue;
-        if (ph->vaddr < 0x40C00000UL || ph->vaddr >= 0x40E00000UL ||
-            ph->memsz > 0x40E00000UL - ph->vaddr || ph->filesz > ph->memsz ||
+        if (ph->vaddr < RT_EXEC_BASE || ph->vaddr >= RT_EXEC_END ||
+            ph->memsz > RT_EXEC_END - ph->vaddr || ph->filesz > ph->memsz ||
             ph->offset > 0xffffffffUL - ph->filesz)
             goto fail;
         base = ph->vaddr & ~4095UL;

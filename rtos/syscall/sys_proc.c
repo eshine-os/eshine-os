@@ -240,15 +240,8 @@ long sys_fork(u64 *frame)
     rt_mq_fork(pp, cp);
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
-    {
-        u64 *dst = (u64 *)(void *)ct->sp;
-        u32 i;
-
-        for (i = 0; i < 272 / 8; i++)
-            dst[i] = frame[i];
-        /* Only the native fork ABI uses a child sentinel. */
-        dst[2] = cp->clone_child ? 0 : RT_FORK_MAGIC;
-    }
+    /* Only the native fork ABI uses a child sentinel. */
+    rt_child_frame((u64 *)ct->sp, frame, cp->clone_child ? 0 : RT_FORK_MAGIC);
     rt_fp_fork_copy(ct, rt_cur);
     ct->usp = rt_cur->usp;
     /* EL0 may have installed TLS since the last scheduler save. */
@@ -375,7 +368,7 @@ long sys_clone(u64 *frame)
         !sys_access_ok((void *)ctid, sizeof(u32)))
         return -ES_EFAULT;
     if ((flags & RT_CLONE_SETTLS) && tls &&
-        tls < 0x40200000UL)
+        tls < RT_USER_BASE)
         return -ES_EINVAL;
     /* AArch64 musl implements fork with clone(SIGCHLD, 0). */
     if (!(flags & RT_CLONE_THREAD) &&

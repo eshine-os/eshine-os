@@ -12,6 +12,8 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
+#include "include/rt_frame.h"
+
 #ifndef NULL
 #define NULL ((void *)0)
 #endif
@@ -69,7 +71,7 @@ _Static_assert(RT_POOL_MAX == RT_CORE_THREADS, "core must cover the task pool");
 #define ES_NR_shm_destroy  563
 #define RT_SHM_MAX         8
 #define RT_SHM_SEG_PAGES   16
-#define RT_XSPACE_BASE     (RT_RAM_BASE + 0x01000000UL)
+#include "include/rt_va.h"
 #define RT_XSPACE_SPAN     (RT_SHM_SEG_PAGES * 4096UL)
 
 #define RT_FDOP_OPEN    1u

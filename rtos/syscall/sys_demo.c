@@ -7,7 +7,7 @@
 static int syscall_fault_probe(void)
 {
     extern char __user_start[];
-    u64 args[34] = {0};
+    u64 args[RT_FRAME_WORDS] = {0};
     u64 *frame = args;
     u64 rx = (u64)__user_start;
 

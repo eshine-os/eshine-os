@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
+#include "include/rt_byte_ring.h"
 
 #define PIPE_MAX      4u
 #define PIPE_RING     256u
@@ -9,7 +10,7 @@
 struct rt_pipe {
     u32 used;
     u32 readers, writers;
-    u32 r, w, count;
+    struct rt_byte_ring q;
     char ring[PIPE_RING];
 };
 
@@ -45,9 +46,9 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -ES_EBADF;
         else if (end)
             r = !pp->readers ? RT_POLLERR :
-                (pp->count < PIPE_RING ? RT_POLLOUT : 0);
+                (pp->q.count < PIPE_RING ? RT_POLLOUT : 0);
         else
-            r = (pp->count ? RT_POLLIN : 0) | (!pp->writers ? RT_POLLHUP : 0);
+            r = (pp->q.count ? RT_POLLIN : 0) | (!pp->writers ? RT_POLLHUP : 0);
         break;
     case RT_FDOP_READ: {
         u32 n;
@@ -56,18 +57,12 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -9;
             break;
         }
-        if (!pp->count) {
+        if (!pp->q.count) {
             r = pp->writers ? -110 : 0;
             break;
         }
-        n = req.io.count > pp->count ? pp->count : req.io.count;
-        if (n > sizeof(rbuf))
-            n = sizeof(rbuf);
-        for (u32 i = 0; i < n; i++) {
-            rbuf[i] = pp->ring[pp->r];
-            pp->r = (pp->r + 1) % PIPE_RING;
-        }
-        pp->count -= n;
+        n = req.io.count > sizeof(rbuf) ? sizeof(rbuf) : req.io.count;
+        n = rt_ring_read(&pp->q, pp->ring, PIPE_RING, rbuf, n);
         r = (long)n;
         break;
     }
@@ -82,20 +77,10 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -ES_EPIPE;
             break;
         }
-        if (pp->count + n > PIPE_RING) {
+        if (!rt_ring_write(&pp->q, pp->ring, PIPE_RING, req.io.bytes, n))
             r = -110;
-            break;
-        }
-        {
-            u32 i;
-
-            for (i = 0; i < n; i++) {
-                pp->ring[pp->w] = req.io.bytes[i];
-                pp->w = (pp->w + 1) % PIPE_RING;
-            }
-            pp->count += n;
-        }
-        r = (long)n;
+        else
+            r = (long)n;
         break;
     }
     case RT_FDOP_FSTAT:
@@ -181,7 +166,7 @@ long rt_pipe_create(struct rt_proc *p)
     pipes[i].used = 1;
     pipes[i].readers = 1;
     pipes[i].writers = 1;
-    pipes[i].r = pipes[i].w = pipes[i].count = 0;
+    pipes[i].q = (struct rt_byte_ring){0};
     files[0]->ocb = (i + 1) << 1;
     files[1]->ocb = files[0]->ocb | 1u;
     files[0]->opened = files[1]->opened = true;

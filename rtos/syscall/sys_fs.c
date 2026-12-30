@@ -80,20 +80,6 @@ long sys_write(u64 *frame)
     return status;
 }
 
-int sys_copy_in_str(char *dst, u64 uptr, u32 max)
-{
-    u32 i;
-
-    for (i = 0; i + 1 < max; i++) {
-        if (sys_copy_from_user_checked(&dst[i], (const void *)(uptr + i), 1))
-            return -ES_EFAULT;
-        if (!dst[i])
-            return 0;
-    }
-    dst[i] = '\0';
-    return 0;
-}
-
 void sys_kpath_norm(char *p)
 {
     char tmp[48];
@@ -128,9 +114,14 @@ void sys_kpath_norm(char *p)
         p[i] = tmp[i];
 }
 
-int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
+static int copy_in_string(char *dst, u64 uptr, u32 max, bool strict)
 {
     u32 i;
+
+    if (!max)
+        return -ES_ENAMETOOLONG;
+    if (!strict)
+        max--;
 
     for (i = 0; i < max; i++) {
         if (sys_copy_from_user_checked(&dst[i], (const void *)(uptr + i), 1))
@@ -138,7 +129,20 @@ int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
         if (!dst[i])
             return 0;
     }
-    return -ES_ENAMETOOLONG;
+    if (strict)
+        return -ES_ENAMETOOLONG;
+    dst[i] = '\0';
+    return 0;
+}
+
+int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
+{
+    return copy_in_string(dst, uptr, max, true);
+}
+
+int sys_copy_in_str(char *dst, u64 uptr, u32 max)
+{
+    return copy_in_string(dst, uptr, max, false);
 }
 
 int sys_resolve_path(struct rt_proc *p, int dirfd, u64 upath, char *out,

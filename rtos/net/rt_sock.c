@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2026 Julian Chu */
 #include "rtos.h"
+#include "include/rt_byte_ring.h"
 
 #define SOCK_MAX 6u
 #define SOCK_RX 128u
@@ -11,7 +12,7 @@ struct rt_sock {
     u32 state;                    /* 0 idle, 1 listening, 2 connected */
     u32 peer;
     char path[RT_SOCK_PATH];
-    u32 r, w, count;
+    struct rt_byte_ring q;
     char rx[SOCK_RX];
     u32 pending, backlog;
     u32 pend[2];
@@ -37,7 +38,7 @@ static struct rt_sock *sock_alloc(void)
             socks[i].state = 0;
             socks[i].peer = 0;
             socks[i].path[0] = '\0';
-            socks[i].r = socks[i].w = socks[i].count = 0;
+            socks[i].q = (struct rt_byte_ring){0};
             socks[i].pending = 0;
             return &socks[i];
         }
@@ -212,22 +213,12 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = sk ? -22 : -9;
             break;
         }
-        if (sk->count == 0) {
+        if (sk->q.count == 0) {
             r = sk->peer ? -110 : 0;
             break;
         }
-        n = req.a > sk->count ? sk->count : req.a;
-        if (n > sizeof(out))
-            n = sizeof(out);
-        {
-            u32 i;
-
-            for (i = 0; i < n; i++) {
-                out[i] = sk->rx[sk->r];
-                sk->r = (sk->r + 1) % SOCK_RX;
-            }
-            sk->count -= n;
-        }
+        n = req.a > sizeof(out) ? sizeof(out) : req.a;
+        n = rt_ring_read(&sk->q, sk->rx, SOCK_RX, out, n);
         rt_msg_reply(chid, ri.rcvid, out, n, (long)n);
         return;
     }
@@ -245,20 +236,10 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -ES_EPIPE;
             break;
         }
-        if (pe->count + n > SOCK_RX) {
+        if (!rt_ring_write(&pe->q, pe->rx, SOCK_RX, req.data, n))
             r = -110;
-            break;
-        }
-        {
-            u32 i;
-
-            for (i = 0; i < n; i++) {
-                pe->rx[pe->w] = req.data[i];
-                pe->w = (pe->w + 1) % SOCK_RX;
-            }
-            pe->count += n;
-        }
-        r = (long)n;
+        else
+            r = (long)n;
         break;
     }
     case RT_FDOP_POLL: {
@@ -271,10 +252,10 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         else if (sk->state == 2) {
             struct rt_sock *peer = sock_ocb(sk->peer);
 
-            r = sk->count ? RT_POLLIN : 0;
+            r = sk->q.count ? RT_POLLIN : 0;
             if (!peer)
                 r |= RT_POLLIN | RT_POLLHUP;
-            else if (peer->count < SOCK_RX)
+            else if (peer->q.count < SOCK_RX)
                 r |= RT_POLLOUT;
         } else
             r = 0;

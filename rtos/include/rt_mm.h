@@ -103,7 +103,7 @@ struct rt_proc {
     u32 sig_blocked;
     u32 sig_active;
     u32 leader_exited; /* exit_code holds the original leader status. */
-    u64 sig_saved[34];
+    u64 sig_saved[RT_FRAME_WORDS];
     u64 sig_saved_usp;
     /* Kernel-side build buffer for the SA_SIGINFO user-stack frame. */
     u64 sig_frame_buf[RT_SIGFRAME_BYTES / 8];

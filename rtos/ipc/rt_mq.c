@@ -10,7 +10,7 @@ struct rt_mq {
     u32 count;
     u32 reserved; /* one-based index while a receiver copies to EL0 */
     u64 msg[RT_MQ_DEPTH];
-    u8 prio[RT_MQ_DEPTH];
+    u32 prio[RT_MQ_DEPTH];
     rt_task_t *rx_h, *rx_t;
     rt_task_t *tx_h, *tx_t;
 };
@@ -186,7 +186,7 @@ static void mq_insert(struct rt_mq *q, u64 val, u32 prio)
     if (pos < q->reserved)
         q->reserved++;
     q->msg[pos] = val;
-    q->prio[pos] = (u8)prio;
+    q->prio[pos] = prio;
     q->count++;
 }
 

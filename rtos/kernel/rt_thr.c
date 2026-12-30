@@ -27,7 +27,6 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
     rt_task_t *ct;
     u64 tid, daif, d;
     long error;
-    u32 i;
 
     if (!p)
         return -22;
@@ -47,13 +46,7 @@ long sys_clone_impl(u64 *frame, u32 flags, u64 stack, u64 ptid,
         rt_daif_load(daif);
         return -11;                 /* EAGAIN: task pool is full */
     }
-    {
-        u64 *dst = (u64 *)(void *)ct->sp;
-
-        for (i = 0; i < 272 / 8; i++)
-            dst[i] = frame[i];
-        dst[2] = 0;
-    }
+    rt_child_frame((u64 *)ct->sp, frame, 0);
     ct->usp = stack;
     ct->tpidr_el0 = (flags & RT_CLONE_SETTLS) ? tls : 0;
     ct->ctid = (flags & RT_CLONE_CHILD_CLEARTID) ? ctid : 0;

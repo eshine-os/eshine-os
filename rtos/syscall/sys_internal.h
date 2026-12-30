@@ -27,7 +27,7 @@ static inline int sys_ts_to_ticks_ceil(const u64 ts[2], u64 *ticks)
 }
 
 /* The saved x0 occupies a padded slot. See the frame layout in vec.S. */
-#define FR(i) (*(u64 *)((char *)frame + ((i) == 0 ? 16 : 24 + 8 * (i))))
+#define FR(i) (frame[RT_FRAME_X(i)])
 
 #define ES_PROT_READ  1u
 #define ES_PROT_WRITE 2u

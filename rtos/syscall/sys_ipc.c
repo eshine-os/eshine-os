@@ -22,28 +22,31 @@ long sys_ch_destroy(u64 *frame)
 
 long sys_name_attach(u64 *frame)
 {
-    char kpath[48];
+    char kpath[RT_NAME_PATH];
+    int err = sys_copy_in_str_strict(kpath, FR(0), sizeof(kpath));
 
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
-        return -ES_EFAULT;
+    if (err)
+        return err;
     return rt_msg_name_attach(kpath, user_channel(FR(1)));
 }
 
 long sys_name_detach(u64 *frame)
 {
-    char kpath[48];
+    char kpath[RT_NAME_PATH];
+    int err = sys_copy_in_str_strict(kpath, FR(0), sizeof(kpath));
 
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
-        return -ES_EFAULT;
+    if (err)
+        return err;
     return rt_msg_user_unlink(kpath);
 }
 
 long sys_name_open(u64 *frame)
 {
-    char kpath[48];
+    char kpath[RT_NAME_PATH];
+    int err = sys_copy_in_str_strict(kpath, FR(0), sizeof(kpath));
 
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
-        return -ES_EFAULT;
+    if (err)
+        return err;
     return rt_msg_user_open(kpath);
 }
 

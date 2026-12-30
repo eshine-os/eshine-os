@@ -22,6 +22,8 @@ Fork delegates one connection reference per held handle. Detach and process exit
 
 Gate 30 exercises fork, independent detach, owner-only operations, reserved pulses and restart. Gate 29 covers the public IPC demos, timeout and long reads. These checks do not establish cross-core thread-group exit safety.
 
+Channel attach, open and detach reject names longer than 47 bytes with ENAMETOOLONG. Message queues deliver higher unsigned 32-bit priorities first and preserve insertion order among equal priorities.
+
 Each process can hold eight message queue handles. Fork copies them and exit releases them. Unlink removes the name immediately. Existing handles and calls in progress retain the old queue, even if another process opens a new queue under the same name.
 
 For local stream sockets, listen queues one or two connections according to the requested backlog. Closing the last listener reference disconnects unaccepted peers. Accepted streams remain independent. Pipe and stream writes to a closed peer return EPIPE. The ppoll syscall ignores negative descriptors and reports errors, hangups and invalid descriptors regardless of the requested events. Listening sockets become readable when accept can return a connection.

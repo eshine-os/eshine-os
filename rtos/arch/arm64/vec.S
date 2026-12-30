@@ -4,6 +4,8 @@
  * All switch paths use a 272-byte frame. ELR and SPSR precede x0, an
  * eight-byte pad and x1 through x30. ELR selects the resume point.
  */
+#include "../../include/rt_frame.h"
+
 .macro VENTRY target
     .align 7
     b       \target
@@ -513,13 +515,13 @@ guest_el0_irq:
 .global rt_frame_init_el0
 /* x0 to x4 hold task, kernel SP, user SP, entry and argument. */
 rt_frame_init_el0:
-    sub     x1, x1, #272
+    sub     x1, x1, #RT_FRAME_BYTES
     str     x3, [x1, #0]
     str     xzr, [x1, #8]
     str     x4, [x1, #16]
     str     x1, [x0]
     str     x2, [x0, #RT_USTK_OFF]
-    add     x1, x1, #272
+    add     x1, x1, #RT_FRAME_BYTES
     str     x1, [x0, #RT_KSTK_OFF]
     ret
 
@@ -565,7 +567,7 @@ rt_switch_to:
 .global rt_frame_init
 /* x0 to x3 hold task, stack top, entry and argument. */
 rt_frame_init:
-    sub     x1, x1, #272
+    sub     x1, x1, #RT_FRAME_BYTES
     adr     x4, rt_trampoline
     str     x4, [x1, #0]
     mov     x4, #5
@@ -573,7 +575,7 @@ rt_frame_init:
     str     x3, [x1, #16]
     str     x2, [x1, #32]
     str     x1, [x0]
-    add     x1, x1, #272
+    add     x1, x1, #RT_FRAME_BYTES
     str     x1, [x0, #RT_KSTK_OFF]
     ret
 

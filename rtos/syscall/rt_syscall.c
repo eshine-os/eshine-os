@@ -5,16 +5,7 @@
 
 int sys_access_ok(const void *p, u64 len)
 {
-    static const u64 starts[] = {0x40200000UL, 0x40C00000UL, 0x41000000UL};
-    u64 a = (u64)p;
-
-    for (u32 i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
-        u64 end = starts[i] + 0x200000UL;
-
-        if (a >= starts[i] && a < end && len <= end - a)
-            return 1;
-    }
-    return 0;
+    return rt_user_range((u64)p, len);
 }
 
 int sys_copy_from_user_checked(void *dst, const void *src, u64 len)
@@ -224,7 +215,7 @@ void rt_syscall_dispatch(u64 *frame)
          * the interrupted call fails with -EINTR instead.
          */
         if (rt_sig_restartable())
-            frame[0] -= 4;
+            frame[RT_FRAME_ELR] -= 4;
         else
             FR(0) = -(long)ES_EINTR;
     } else {
@@ -238,7 +229,7 @@ void rt_el0_return(u64 *frame)
 {
     int term;
 
-    if (!rt_cur->proc || (frame[1] & 0x1f))
+    if (!rt_cur->proc || (frame[RT_FRAME_SPSR] & 0x1f))
         rt_panic_fault("invalid EL0 return mode or task");
     do {
         if (__atomic_load_n(&rt_cur->stop, __ATOMIC_ACQUIRE))
@@ -247,14 +238,14 @@ void rt_el0_return(u64 *frame)
     } while (__atomic_load_n(&rt_cur->target_cpu, __ATOMIC_ACQUIRE) != rt_cpu_id() ||
              __atomic_load_n(&rt_cur->stop, __ATOMIC_ACQUIRE));
     term = rt_sig_deliver(frame);
-    if (!term && (frame[0] < 0x40000000UL || frame[0] >= 0x80000000UL ||
-                  (frame[0] & 3) || rt_cur->usp < 0x40200000UL ||
+    if (!term && (frame[RT_FRAME_ELR] < 0x40000000UL || frame[RT_FRAME_ELR] >= 0x80000000UL ||
+                  (frame[RT_FRAME_ELR] & 3) || rt_cur->usp < RT_USER_BASE ||
                   rt_cur->usp >= 0x80000000UL))
         term = 139;
     if (term) {
         sys_mark_console_fault();
-        rt_crash_record(rt_cur->proc, frame, 0, frame[0], 0, (u32)term);
-        frame[2] = (u64)term;
+        rt_crash_record(rt_cur->proc, frame, 0, frame[RT_FRAME_ELR], 0, (u32)term);
+        frame[RT_FRAME_X(0)] = (u64)term;
         sys_exit_group(frame);
         __builtin_unreachable();
     }
@@ -284,11 +275,11 @@ void rt_el0_fault(u64 *frame)
     if (rt_cur->proc)
         rt_puts_u64("EL0 fault: pid=", (u64)rt_cur->proc->pid, "\n");
     rt_puts_hex("EL0 fault: esr=0x", esr, "\n");
-    rt_puts_hex("EL0 fault: elr=0x", frame[0], "\n");
+    rt_puts_hex("EL0 fault: elr=0x", frame[RT_FRAME_ELR], "\n");
     rt_puts_hex("EL0 fault: far=0x", far, "\n");
-    rt_crash_record(rt_cur->proc, frame, esr, frame[0], far, 139u);
+    rt_crash_record(rt_cur->proc, frame, esr, frame[RT_FRAME_ELR], far, 139u);
     sys_mark_console_fault();
-    frame[2] = 139;
+    frame[RT_FRAME_X(0)] = 139;
     sys_exit_group(frame);
     __builtin_unreachable();
 }
