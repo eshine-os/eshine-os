@@ -51,7 +51,7 @@ void rt_srv_tty(void *arg)
             r = ((long)0x2190u) << 32;
             break;
         case RT_FDOP_POLL:
-            r = rt_rx_pending() ? 1 : 0;
+            r = RT_POLLOUT | (rt_rx_pending() ? RT_POLLIN : 0);
             break;
         default:
             r = -22;

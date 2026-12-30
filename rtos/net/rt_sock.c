@@ -13,7 +13,7 @@ struct rt_sock {
     char path[RT_SOCK_PATH];
     u32 r, w, count;
     char rx[SOCK_RX];
-    u32 pend_head, pend_tail;
+    u32 pending, backlog;
     u32 pend[2];
 };
 
@@ -38,9 +38,48 @@ static struct rt_sock *sock_alloc(void)
             socks[i].peer = 0;
             socks[i].path[0] = '\0';
             socks[i].r = socks[i].w = socks[i].count = 0;
-            socks[i].pend_head = socks[i].pend_tail = 0;
+            socks[i].pending = 0;
             return &socks[i];
         }
+    return NULL;
+}
+
+/* The socket server serializes endpoint and pending queue ownership. */
+static void sock_disconnect(struct rt_sock *sk)
+{
+    struct rt_sock *peer = sock_ocb(sk->peer);
+
+    if (peer && peer->peer == (u32)(sk - socks) + 1)
+        peer->peer = 0;
+    sk->peer = 0;
+}
+
+static void sock_close(struct rt_sock *sk)
+{
+    if (--sk->refs)
+        return;
+    while (sk->pending) {
+        struct rt_sock *child = sock_ocb(sk->pend[--sk->pending]);
+
+        /* Before accept the listener owns the only server reference. */
+        sock_disconnect(child);
+        child->used = 0;
+    }
+    sock_disconnect(sk);
+    sk->used = 0;
+}
+
+static struct rt_sock *sock_bound(const char *path)
+{
+    for (u32 i = 0; i < SOCK_MAX; i++) {
+        struct rt_sock *sk = &socks[i];
+
+        if (!sk->used || !sk->path[0])
+            continue;
+        for (u32 j = 0; j < RT_SOCK_PATH && sk->path[j] == path[j]; j++)
+            if (!path[j])
+                return sk;
+    }
     return NULL;
 }
 
@@ -48,11 +87,15 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
 {
     long r;
 
+    if (ri.from_user) {
+        rt_msg_reply(chid, ri.rcvid, NULL, 0, -ES_EPERM);
+        return;
+    }
     if (req.op == RT_FDOP_UDP_OPEN || req.ocb >= RT_UDP_OCB) {
         struct rt_udp_packet packet;
 
         /* UDP handles come from the process fd table, never raw IPC. */
-        r = ri.from_user ? -ES_EPERM : rt_udp_request(&req, &packet);
+        r = rt_udp_request(&req, &packet);
         if (req.op == RT_FDOP_UDP_RECV && r >= 0)
             rt_msg_reply(chid, ri.rcvid, &packet, sizeof(packet), r);
         else
@@ -75,9 +118,20 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -9;
             break;
         }
+        if (sk->state || sk->path[0] || !req.data[0])
+            break;
+        if (sock_bound(req.data)) {
+            r = -98;
+            break;
+        }
         for (i = 0; i + 1 < RT_SOCK_PATH && i + 1 < RT_FD_DATA &&
                     req.data[i]; i++)
             sk->path[i] = req.data[i];
+        if (req.data[i]) {
+            sk->path[0] = 0;
+            r = -ES_ENAMETOOLONG;
+            break;
+        }
         sk->path[i] = '\0';
         r = 0;
         break;
@@ -89,34 +143,32 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -9;
             break;
         }
+        if (!sk->path[0] || sk->state == 2)
+            break;
+        sk->backlog = req.a > 1 ? 2 : 1;
         sk->state = 1;
         r = 0;
         break;
     }
     case RT_FDOP_CONNECT: {
         struct rt_sock *sk = sock_ocb(req.ocb);
-        struct rt_sock *ls = NULL;
-        u32 i;
+        struct rt_sock *ls;
 
         if (!sk) {
-            r = -9;
+            r = -ES_EBADF;
             break;
         }
-        for (i = 0; i < SOCK_MAX; i++)
-            if (socks[i].used && socks[i].state == 1) {
-                u32 j = 0;
-
-                while (j + 1 < RT_SOCK_PATH && j + 1 < RT_FD_DATA &&
-                       socks[i].path[j] && req.data[j] &&
-                       socks[i].path[j] == req.data[j])
-                    j++;
-                if (req.data[j] == '\0' && socks[i].path[j] == '\0') {
-                    ls = &socks[i];
-                    break;
-                }
-            }
-        if (!ls) {
+        if (sk->state) {
+            r = sk->state == 2 ? -106 : -ES_EINVAL;
+            break;
+        }
+        ls = sock_bound(req.data);
+        if (!ls || ls->state != 1) {
             r = -2;
+            break;
+        }
+        if (ls->pending >= ls->backlog) {
+            r = -ES_EAGAIN;
             break;
         }
         {
@@ -126,17 +178,11 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
                 r = -12;
                 break;
             }
-            if (((ls->pend_tail + 1) & 1u) == ls->pend_head) {
-                as->used = 0;
-                r = -12;
-                break;
-            }
             as->state = 2;
             as->peer = req.ocb;
             sk->state = 2;
             sk->peer = (u32)(as - socks) + 1;
-            ls->pend[ls->pend_tail] = (u32)(as - socks) + 1;
-            ls->pend_tail = (ls->pend_tail + 1) & 1u;
+            ls->pend[ls->pending++] = sk->peer;
         }
         r = 0;
         break;
@@ -148,12 +194,13 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = sk ? -22 : -9;
             break;
         }
-        if (sk->pend_head == sk->pend_tail) {
+        if (!sk->pending) {
             r = -110;
             break;
         }
-        r = (long)sk->pend[sk->pend_head];
-        sk->pend_head = (sk->pend_head + 1) & 1u;
+        r = sk->pend[0];
+        if (--sk->pending)
+            sk->pend[0] = sk->pend[1];
         break;
     }
     case RT_FDOP_READ: {
@@ -189,13 +236,13 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
         struct rt_sock *pe;
         u32 n = req.a > RT_FD_DATA ? RT_FD_DATA : req.a;
 
-        if (!sk || sk->state != 2 || !sk->peer) {
+        if (!sk || sk->state != 2) {
             r = -9;
             break;
         }
         pe = sock_ocb(sk->peer);
         if (!pe) {
-            r = -32;
+            r = -ES_EPIPE;
             break;
         }
         if (pe->count + n > SOCK_RX) {
@@ -219,8 +266,18 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
 
         if (!sk)
             r = -9;
-        else
-            r = (long)(sk->count != 0 ? 1 : 0);
+        else if (sk->state == 1)
+            r = sk->pending ? RT_POLLIN : 0;
+        else if (sk->state == 2) {
+            struct rt_sock *peer = sock_ocb(sk->peer);
+
+            r = sk->count ? RT_POLLIN : 0;
+            if (!peer)
+                r |= RT_POLLIN | RT_POLLHUP;
+            else if (peer->count < SOCK_RX)
+                r |= RT_POLLOUT;
+        } else
+            r = 0;
         break;
     }
     case RT_FDOP_SHUTDOWN: {
@@ -230,13 +287,9 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -9;
             break;
         }
-        if (sk->peer) {
-            struct rt_sock *pe = sock_ocb(sk->peer);
-
-            if (pe && pe->peer == (u32)(sk - socks) + 1)
-                pe->peer = 0;
-            sk->peer = 0;
-        }
+        if (sk->state != 2)
+            break;
+        sock_disconnect(sk);
         r = 0;
         break;
     }
@@ -259,18 +312,7 @@ static void handle_sock(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -9;
             break;
         }
-        if (sk->refs > 1) {
-            sk->refs--;
-            r = 0;
-            break;
-        }
-        if (sk->peer) {
-            struct rt_sock *pe = sock_ocb(sk->peer);
-
-            if (pe && pe->peer == (u32)(sk - socks) + 1)
-                pe->peer = 0;
-        }
-        sk->used = 0;
+        sock_close(sk);
         r = 0;
         break;
     }

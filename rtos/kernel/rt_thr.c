@@ -185,6 +185,7 @@ bool rt_thr_begin_exit(struct rt_proc *p, bool group, int *code, u32 *members)
         rt_msg_abandon_task(t);
         if (t->pend_qh)
             rt_timeout_unpend(t);
+        rt_mq_abandon(t);
         rt_fd_abandon_task(t);
         rt_futex_pi_owner_exit(p, t, false);
         rt_fp_drop_task(t);

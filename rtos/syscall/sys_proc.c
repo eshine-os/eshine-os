@@ -88,6 +88,7 @@ static long do_exit(u64 *frame, bool group)
         rt_robust_exit_walk(p, rt_cur);
         rt_fp_drop_task(rt_cur);
         sys_ptimer_exit_all(p);
+        rt_mq_exit(p);
         rt_msg_exit(p);
         rt_fd_close_all(p);
         rt_proc_exit(p, code);
@@ -236,6 +237,7 @@ long sys_fork(u64 *frame)
     }
     cp->clone_child = FR(8) == ES_NR_clone;
     rt_msg_fork(pp, cp);
+    rt_mq_fork(pp, cp);
     rt_fd_fork(pp, cp);
     rt_sig_fork(pp, cp);
     {

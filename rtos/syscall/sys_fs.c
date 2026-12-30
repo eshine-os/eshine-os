@@ -128,7 +128,7 @@ void sys_kpath_norm(char *p)
         p[i] = tmp[i];
 }
 
-static int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
+int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max)
 {
     u32 i;
 
@@ -990,16 +990,12 @@ long sys_ppoll(u64 *frame)
             u16 rev = 0;
             long r;
 
-            if (fd < 0)
-                rev = 0x20;
-            else {
+            if (fd >= 0) {
                 r = rt_fd_poll(p, fd);
-                if (r == 1 && (ev & 1u))
-                    rev |= 1u;
-                if (r >= 0 && (ev & 4u))
-                    rev |= 4u;
                 if (r < 0)
-                    rev = 0x20;
+                    rev = r == -ES_EBADF ? RT_POLLNVAL : RT_POLLERR;
+                else
+                    rev = r & (ev | RT_POLLERR | RT_POLLHUP | RT_POLLNVAL);
             }
             kfds[i].revents = rev;
             if (rev)

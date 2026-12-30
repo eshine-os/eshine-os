@@ -82,6 +82,10 @@ struct rt_proc {
     struct rt_vma vma[RT_AS_VMA_MAX];
     u32 nvma;
     u64 mmap_next;
+    struct {
+        long id;
+        struct rt_mq *queue;
+    } mq[RT_MQ_MAX];
     unsigned long fd_lock;
     struct rt_fd fds[RT_FD_MAX];
     u64 sig_hand[RT_SIG_MAX];

@@ -46,6 +46,7 @@ extern int rt_as_secprobe(struct rt_proc *p, u64 va, u32 prot);
 int sys_access_ok(const void *p, u64 len);
 int sys_copy_from_user_checked(void *dst, const void *src, u64 len);
 int sys_copy_to_user_checked(void *dst, const void *src, u64 len);
+int sys_copy_in_str_strict(char *dst, u64 uptr, u32 max);
 int sys_copy_in_str(char *dst, u64 uptr, u32 max);
 void sys_kpath_norm(char *p);
 int  sys_resolve_path(struct rt_proc *p, int dirfd, u64 upath, char *out,

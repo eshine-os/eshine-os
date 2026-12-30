@@ -83,6 +83,12 @@ _Static_assert(RT_POOL_MAX == RT_CORE_THREADS, "core must cover the task pool");
 #define RT_FDOP_READDIR 9u
 #define RT_FDOP_STAT   10u
 #define RT_FDOP_POLL   11u
+/* RT_FDOP_POLL returns the current pollfd event mask. */
+#define RT_POLLIN   0x01
+#define RT_POLLOUT  0x04
+#define RT_POLLERR  0x08
+#define RT_POLLHUP  0x10
+#define RT_POLLNVAL 0x20
 #define RT_FDOP_SOCKET 12u
 #define RT_FDOP_BIND   13u
 #define RT_FDOP_LISTEN 14u

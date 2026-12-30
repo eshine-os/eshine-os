@@ -41,7 +41,13 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
     pp = pipe_ocb(req.ocb, &end);
     switch (req.op) {
     case RT_FDOP_POLL:
-        r = (!pp || end != 0) ? -9 : (long)(pp->count != 0);
+        if (!pp)
+            r = -ES_EBADF;
+        else if (end)
+            r = !pp->readers ? RT_POLLERR :
+                (pp->count < PIPE_RING ? RT_POLLOUT : 0);
+        else
+            r = (pp->count ? RT_POLLIN : 0) | (!pp->writers ? RT_POLLHUP : 0);
         break;
     case RT_FDOP_READ: {
         u32 n;
@@ -70,6 +76,10 @@ static void handle_pipe(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
 
         if (!pp || end != 1) {
             r = -9;
+            break;
+        }
+        if (n && !pp->readers) {
+            r = -ES_EPIPE;
             break;
         }
         if (pp->count + n > PIPE_RING) {

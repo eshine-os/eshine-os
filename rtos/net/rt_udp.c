@@ -399,7 +399,7 @@ long rt_udp_request(const struct rt_fdreq *req, struct rt_udp_packet *reply)
     }
     case RT_FDOP_POLL:
         net_poll();
-        return socket->rx_count ? 1 : 0;
+        return RT_POLLOUT | (socket->rx_count ? RT_POLLIN : 0);
     case RT_FDOP_DUP:
         socket->refs++;
         return 0;

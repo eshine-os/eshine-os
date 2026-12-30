@@ -118,17 +118,24 @@ long sys_msg_pulse(u64 *frame)
     return rt_msg_pulse((int)FR(0), (s64)FR(1), FR(2));
 }
 
+static long mq_by_name(u64 addr, bool unlink)
+{
+    char name[RT_MQ_NAME];
+    int err;
+
+    if (!rt_cur->proc || !(rt_cur->proc->caps & CAP_MM))
+        return -ES_EPERM;
+    err = sys_copy_in_str_strict(name, addr, sizeof(name));
+    if (err)
+        return err;
+    if (!name[0])
+        return -ES_EINVAL;
+    return unlink ? rt_mq_unlink(name) : rt_mq_open(name);
+}
+
 long sys_mq_open(u64 *frame)
 {
-    char kpath[32];
-
-    if (!rt_cur->proc)
-        return -ES_EINVAL;
-    if (!(rt_cur->proc->caps & CAP_MM))
-        return -1;
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
-        return -ES_EFAULT;
-    return rt_mq_open(kpath);
+    return mq_by_name(FR(0), false);
 }
 
 long sys_mq_send(u64 *frame)
@@ -152,11 +159,7 @@ long sys_mq_close(u64 *frame)
 
 long sys_mq_unlink(u64 *frame)
 {
-    char kpath[32];
-
-    if (sys_copy_in_str(kpath, FR(0), sizeof(kpath)) < 0)
-        return -ES_EFAULT;
-    return rt_mq_unlink(kpath);
+    return mq_by_name(FR(0), true);
 }
 
 long sys_msg_read(u64 *frame)

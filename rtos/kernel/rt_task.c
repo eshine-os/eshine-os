@@ -139,6 +139,7 @@ static rt_task_t *task_alloc_kernel(const char *name, void (*entry)(void *),
     t->pend_deadline = 0;
     t->pend_qh = NULL;
     t->pend_qt = NULL;
+    t->mq_active = NULL;
     __atomic_store_n(&t->pend_owner, NULL, __ATOMIC_RELEASE);
     t->pend_mutex = NULL;
     t->pend_lock = NULL;

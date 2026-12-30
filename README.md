@@ -167,7 +167,7 @@ Also available: [docs/code-walkthrough.md](docs/code-walkthrough.md) *(in Chines
 
 In the 4c test fixture, VM1 runs the bare-metal test guest. Use `help` for diagnostics. Gate 20 checks input rejection and the terminal `el1fault` probe. Gate 66 checks nested priority, pause and resume inside an IRQ, and delivery plus drop accounting for 72 SPIs. A block timeout disables the queue until guest restart.
 
-VM0 user IPC uses opaque handles. Fork inherits client connections. Channel administration stays with the creator process, and only the receiving task can reply. Use file descriptors for device services. See the [IPC authorization matrix](docs/rtos-ipc.md).
+VM0 user IPC uses opaque handles. Fork inherits client connections and message queue handles. Removing a queue name leaves existing handles usable. Channel administration stays with the creator process, and only the receiving task can reply. Use file descriptors for device services. See the [IPC authorization matrix](docs/rtos-ipc.md).
 
 VM0 applies CPU affinity at the next return to user mode. Raw `exit` (93) ends only the calling thread, even for the leader. Use `exit_group` (94) from any member to terminate the process. See [task lifetime and Gate 26](docs/rtos-lifetime.md).
 

@@ -100,6 +100,10 @@ long rt_msg_recv(int chid, void *buf, u32 buflen, u64 ticks,
                 struct rt_recvinfo *info);
 long rt_msg_read(int chid, u64 rcvid, u64 off,
                  void *buf, u32 len);
+#define RT_MQ_NAME 16
+void rt_mq_fork(struct rt_proc *parent, struct rt_proc *child);
+void rt_mq_exit(struct rt_proc *p);
+void rt_mq_abandon(rt_task_t *task);
 long rt_mq_open(const char *path);
 long rt_mq_send(long mqd, u64 val, u32 prio);
 long rt_mq_receive_user(long mqd, void *uval, u64 ticks);

@@ -628,14 +628,14 @@ void rt_srv_ramfs(void *arg)
         case RT_FDOP_POLL: {
             struct srv_ocb *o = req.ocb >= RT_RAMFS_DIR_TAG ? NULL :
                 rt_srv_ocb_get((int)req.ocb);
-            struct rf_node *nd;
 
-            if (!o || o->node >= RF_TOTAL_MAX) {
-                r = req.ocb >= RT_RAMFS_DIR_TAG ? 1 : -ES_EBADF;
-                break;
-            }
-            nd = &rf_nodes[o->node];
-            r = o->off < nd->size ? 1 : 0;
+            /* A regular file read also completes immediately at EOF. */
+            if (req.ocb >= RT_RAMFS_DIR_TAG)
+                r = RT_POLLIN;
+            else if (!o || o->node >= RF_TOTAL_MAX)
+                r = -ES_EBADF;
+            else
+                r = RT_POLLIN | RT_POLLOUT;
             break;
         }
         case RT_FDOP_DUP:

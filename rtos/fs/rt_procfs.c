@@ -125,6 +125,10 @@ static void handle_procfs(int chid, struct rt_recvinfo ri, struct rt_fdreq req)
             r = -12;
         break;
     }
+    case RT_FDOP_POLL:
+        r = req.ocb && req.ocb <= PF_OCB_MAX && pf_ocbs[req.ocb - 1].used
+            ? RT_POLLIN : -ES_EBADF;
+        break;
     case RT_FDOP_READ: {
         struct pf_ocb *o = req.ocb && req.ocb <= PF_OCB_MAX &&
             pf_ocbs[req.ocb - 1].used ? &pf_ocbs[req.ocb - 1] : NULL;

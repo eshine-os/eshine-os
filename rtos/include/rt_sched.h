@@ -69,6 +69,7 @@ struct rt_task {
     } retirement;
     struct rt_hrtimer *sleep_timer;
     unsigned long *pend_lock; /* semaphore or queue owning the linked wait */
+    struct rt_mq *mq_active;
 };
 typedef struct rt_task rt_task_t;
 
