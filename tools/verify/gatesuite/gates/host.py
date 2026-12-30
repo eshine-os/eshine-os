@@ -8,17 +8,8 @@ import os
 import re
 
 from .. import artifacts, serial
+from ..recipes import console_line as _line
 from ..registry import gate
-
-
-def _line(s, text: str) -> int:
-    data = text if text.endswith("\n") else text + "\n"
-    p = len(s.buf)
-    if len(data) > 16:
-        s.send_guest(data)
-    else:
-        s.send(data)
-    return p
 
 
 @gate("01.host.boot", "banner, shell prompt, help/keys, line editing, Ctrl-C dump interrupt, echo, tick, and vmstat",

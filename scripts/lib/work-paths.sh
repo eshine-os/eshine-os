@@ -20,6 +20,7 @@ ESHINE_DOWNLOAD_DIR=${ESHINE_DOWNLOAD_DIR:-$ESHINE_WORK/cache/downloads}
 ESHINE_LINUX_IMAGE=${ESHINE_LINUX_IMAGE:-$ESHINE_LINUX_DIR/linux-6.6/arch/arm64/boot/Image}
 ESHINE_INITRAMFS=${ESHINE_INITRAMFS:-$ESHINE_LINUX_DIR/initramfs.cpio}
 ESHINE_BUSYBOX=${ESHINE_BUSYBOX:-$REPO/tools/ramfs/bin/busybox}
+case "$ESHINE_BUSYBOX" in /*) ;; *) ESHINE_BUSYBOX="$PWD/$ESHINE_BUSYBOX" ;; esac
 
 CROSS=${CROSS:-aarch64-linux-gnu-}
 if [ -z "${ESHINE_QEMU:-}" ] && ! command -v qemu-system-aarch64 >/dev/null 2>&1 &&

@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tarfile
 
+from allowlist import load_allowlist
+
 MACHINE = "eshine-qemu-a57-type1"
 LICENSES = {
     "eshine.elf": "GPL-2.0-only",
@@ -26,8 +28,7 @@ def manifest(img, version, commit):
     boot = img / "boot"
     if {p.name for p in boot.iterdir()} != set(LICENSES):
         raise ValueError("unexpected boot artifact set")
-    allow = [s.strip() for s in (img / "ramfs-release.allowlist").read_text().splitlines()
-             if s.strip() and not s.strip().startswith("#")]
+    allow = load_allowlist(img / "ramfs-release.allowlist")
     data = (boot / "eshine-ramfs.cpio").read_bytes()
     if not data or data not in (boot / "rtos.bin").read_bytes():
         raise ValueError("RAMFS missing from rtos.bin")

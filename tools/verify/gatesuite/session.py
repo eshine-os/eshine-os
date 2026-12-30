@@ -7,6 +7,7 @@ from __future__ import annotations
 import atexit
 from contextlib import ExitStack, suppress
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -155,14 +156,19 @@ class QemuSession:
             self.log.flush()
         return chunk
 
-    def read_until(self, needle: bytes | str, timeout_s: float, *,
+    def read_until(self, needle: bytes | str | re.Pattern[bytes], timeout_s: float, *,
                    start: int | None = 0, drain: bool = True) -> int:
         needle = needle.encode() if isinstance(needle, str) else needle
         start = 0 if start is None else start
         deadline = time.monotonic() + timeout_s
         if self.gate_deadline is not None:
             deadline = min(deadline, self.gate_deadline)
-        while self.buf.find(needle, start) < 0:
+        while True:
+            if isinstance(needle, re.Pattern):
+                if needle.search(self.buf, start):
+                    break
+            elif self.buf.find(needle, start) >= 0:
+                break
             if time.monotonic() > deadline:
                 if (self.gate_deadline is not None
                         and time.monotonic() > self.gate_deadline):
@@ -189,6 +195,15 @@ class QemuSession:
         return start
 
     expect = read_until
+
+    def expect_regex(self, pattern: bytes, timeout_s: float, *, start: int):
+        regex = re.compile(pattern)
+        self.read_until(regex, timeout_s, start=start, drain=False)
+        return regex.search(self.buf, start)
+
+    def expect_line(self, prefix: bytes, timeout_s: float, *, start: int):
+        return self.expect_regex(re.escape(prefix) + rb"([^\r\n]*)\r*\n",
+                                 timeout_s, start=start).group(1)
 
     def mark(self) -> int:
         return len(self.buf)

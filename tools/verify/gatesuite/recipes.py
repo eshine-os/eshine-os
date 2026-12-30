@@ -290,3 +290,22 @@ def hotkey(s, key: str, *, expect_vm: bool = True,
     s.send(b"\x1e" + key.encode())
     s.expect("console -> vm" if expect_vm else "console -> host",
              timeout_s, start=p)
+
+
+def console_line(s, text: str) -> int:
+    data = text if text.endswith("\n") else text + "\n"
+    p = len(s.buf)
+    if len(data) > 16:
+        s.send_guest(data)
+    else:
+        s.send(data)
+    return p
+
+
+def linux_check(s, command: str, expected: str, timeout_s: float = 30.0) -> str:
+    p = console_line(s, command)
+    s.expect("~ # ", timeout_s, start=p)
+    output = s.buf[p:].replace(b"\r", b"").decode(errors="replace")
+    if expected not in output.splitlines():
+        raise AssertionError(f"missing {expected!r} in {output[-800:]!r}")
+    return output

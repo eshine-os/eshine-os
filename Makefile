@@ -270,7 +270,7 @@ endif
 
 .PHONY: prepare-smoke
 prepare-smoke:
-	@test -s tools/ramfs/bin/busybox || tools/deps/build-busybox.sh
+	@test -s "$(or $(ESHINE_BUSYBOX),tools/ramfs/bin/busybox)" || tools/deps/build-busybox.sh
 
 verify-fast: $(TARGET) rtos.bin guest2.bin
 	python3 tools/verify/gate_suite.py --strict-artifacts --suite smoke
@@ -407,6 +407,10 @@ vpath ramfs-%.c userland/demos userland/benchmarks
 
 .PHONY: demos
 demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
+	@mkdir -p "$(ESHINE_WORK)/logs"
+	@sha256sum $(foreach bin,$^,$(wildcard userland/demos/ramfs-$(notdir $(bin)).c userland/benchmarks/ramfs-$(notdir $(bin)).c) $(bin)) \
+		userland/linker.lds common/rt_tool_abi.h common/rt_core_abi.h userland/include/ramfs-common.h \
+		> "$(ESHINE_WORK)/logs/ramfs-demos.sha256"
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): FORCE
 $(BOARD_DIR)/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
 

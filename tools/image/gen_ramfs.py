@@ -5,28 +5,15 @@
 import argparse
 import os
 import sys
+from pathlib import Path
+
+from allowlist import load_allowlist
 
 from cpio_newc import pack_entry, trailer
 
 
 def entry(name, data, ino):
     return pack_entry(name, data, mode=0o100644, ino=ino)
-
-
-def load_allowlist(path):
-    items = []
-    with open(path, encoding="utf-8") as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            rel = os.path.normpath(line).replace(os.sep, "/")
-            if rel.startswith("../") or os.path.isabs(rel):
-                raise ValueError("invalid allowlist path: %s" % line)
-            items.append(rel)
-    if not items:
-        raise ValueError("empty allowlist: %s" % path)
-    return sorted(set(items))
 
 
 def main(src, dst, allowlist=None):
@@ -36,7 +23,7 @@ def main(src, dst, allowlist=None):
         rels = load_allowlist(allowlist)
         for rel in rels:
             full = os.path.join(src, rel)
-            if not os.path.isfile(full):
+            if not Path(full).resolve().is_relative_to(Path(src).resolve()) or not os.path.isfile(full):
                 sys.stderr.write(
                     "gen_ramfs: allowlist entry missing: %s\n" % rel
                 )
@@ -47,14 +34,25 @@ def main(src, dst, allowlist=None):
             ino += 1
     else:
         # Keep a bootable recovery path when a development image lacks ash.
-        if not os.path.exists(os.path.join(src, "bin", "busybox")):
+        busybox = os.environ.get("ESHINE_BUSYBOX")
+        default = Path(src) / "bin/busybox"
+        if busybox and Path(busybox).resolve() == default.resolve():
+            busybox = None
+        if busybox and not os.path.isfile(busybox):
+            sys.exit("gen_ramfs: missing ESHINE_BUSYBOX: " + busybox)
+        if not busybox and not default.exists():
             print("gen_ramfs: WARN /bin/busybox missing — VM0 will enter recovery; "
                   "run tools/deps/build-busybox.sh first")
         for root, dirs, files in os.walk(src):
             dirs.sort()
+            override = busybox and os.path.relpath(root, src) == "bin"
+            if override and "busybox" not in files:
+                files.append("busybox")
             for fn in sorted(files):
                 full = os.path.join(root, fn)
                 rel = os.path.relpath(full, src).replace(os.sep, "/")
+                if override and fn == "busybox":
+                    full = busybox
                 with open(full, "rb") as f:
                     data = f.read()
                 blob += entry(rel, data, ino)

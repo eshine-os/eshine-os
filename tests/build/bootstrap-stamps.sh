@@ -22,7 +22,7 @@ reject() {
     fi
     cat result
 }
-printf 'fetch_artifact() { :; }\nartifact_verify_sha() { :; }\n' > scripts/lib/fetch-artifact.sh
+printf 'artifact_field() { echo fixture; }\nfetch_artifact() { :; }\nartifact_verify_sha() { :; }\n' > scripts/lib/fetch-artifact.sh
 printf 'udp-demo: ; @:\n' > Makefile
 touch tools/deps/bundled.py 3rd/{musl,cjson,zlib}-fixture.tar.gz
 touch tools/artifacts.json 3rd/manifest.yaml tools/image/check_initramfs.py

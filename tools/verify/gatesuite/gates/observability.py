@@ -305,19 +305,19 @@ def gate_obs_third_party(ctx):
     s.expect("dbg: probe mdscr=", 120.0, start=p)
 
 
-@gate("51.obs.cyclictest", "vm0 cyclictest: wake-latency histogram (1-tick dominant, max <= 30ms)",
+@gate("51.obs.cyclictest", "vm0 cyclictest: wake-latency histogram (9-10ms bucket nonempty, max <= 30ms)",
       fixture="vm0", weight=3, timeout_s=400.0)
 def gate_obs_cyclictest(ctx):
     s = ctx.s
     p = recipes.shell_line(s, "/bin/cyclictest")
     s.expect("cyclictest: 200 loops period=10ms", 120.0, start=p)
-    s.expect("cyclictest: 9-10ms: ", 300.0, start=p)
-    m = re.search(rb"cyclictest: 9-10ms: (\d+)", s.buf[p:])
-    if not m or int(m.group(1)) == 0:
-        raise AssertionError("wake histogram one-tick bucket empty: %r"
-                             % s.buf[p:][-300:])
-    s.expect("cyclictest: max=", 300.0, start=p)
-    m = re.search(rb"cyclictest: max=(\d+)us", s.buf[p:])
+    maximum = s.expect_line(b"cyclictest: max=", 300.0, start=p)
+    rows = re.findall(rb"cyclictest: (\d+-\d+|>=\d+)ms: (\d+)\r*\n", s.buf[p:])
+    labels = [f"{i}-{i+1}".encode() for i in range(10)] + [b">=10"]
+    if [key for key, _ in rows] != labels or sum(int(n) for _, n in rows) != 200:
+        raise AssertionError(f"incomplete wake histogram: {rows!r}")
+    if not int(dict(rows)[b"9-10"]):
+        raise AssertionError("wake histogram one-tick bucket empty")
+    m = re.match(rb"(\d+)us", maximum)
     if not m or int(m.group(1)) > 30000:
-        raise AssertionError("wake max beyond 3-tick sanity bound: %r"
-                             % s.buf[p:][-200:])
+        raise AssertionError(f"invalid wake maximum: {maximum!r}")

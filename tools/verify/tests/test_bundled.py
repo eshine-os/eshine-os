@@ -81,7 +81,7 @@ class InventoryTests(unittest.TestCase):
             for directory in ("3rd", "LICENSES"):
                 shutil.copytree(bundled.ROOT / directory, root / directory)
             for name in ("NOTICE", "REUSE.toml", "LICENSING.md", "LICENSE",
-                         "tools/artifacts.json", "tools/sbom-check.py",
+                         "tools/artifacts.json", "tools/sbom-check.py", "tools/image/allowlist.py",
                          "tools/ramfs-release.allowlist", "tools/deps/bundled.py"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(bundled.ROOT / name, root / name)

@@ -103,7 +103,7 @@ adopt() {
         exit 2
     fi
     if [ -n "$LEGACY" ] && [ -d "$LEGACY/eshine-linux" ]; then
-        for f in linux-6.6.tar.xz busybox-1.36.1.tar.bz2; do
+        for f in linux-6.6.tar.xz "$(artifact_field busybox archive)"; do
             [ -f "$LEGACY/eshine-linux/$f" ] && \
                 cp_n "$LEGACY/eshine-linux/$f" "$ESHINE_DOWNLOAD_DIR/$f"
         done
@@ -163,8 +163,10 @@ fetch() {
     echo "== fetch: pinned sources -> $ESHINE_WORK =="
     download linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
     check_sha linux "$ESHINE_DOWNLOAD_DIR/linux-6.6.tar.xz"
-    download busybox "$ESHINE_DOWNLOAD_DIR/busybox-1.36.1.tar.bz2"
-    check_sha busybox "$ESHINE_DOWNLOAD_DIR/busybox-1.36.1.tar.bz2"
+    local bb_archive
+    bb_archive=$(artifact_field busybox archive)
+    download busybox "$ESHINE_DOWNLOAD_DIR/$bb_archive"
+    check_sha busybox "$ESHINE_DOWNLOAD_DIR/$bb_archive"
     if stamp_fresh linux "$ESHINE_LINUX_IMAGE" "${linux_inputs[@]}"; then
         echo "skip (fresh): linux"
     else

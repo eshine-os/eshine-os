@@ -9,10 +9,10 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 WORK="$ESHINE_BUSYBOX_DIR"
 MUSL="$ESHINE_MUSL_DIR"
 CROSS=${CROSS:-aarch64-linux-gnu-}
-VER=1.36.1
-TARBALLS=("$ESHINE_DOWNLOAD_DIR/busybox-${VER}.tar.bz2" \
-          "$ESHINE_LINUX_DIR/busybox-${VER}.tar.bz2")
-BB_URL="https://busybox.net/downloads/busybox-${VER}.tar.bz2"
+VER=$(artifact_field busybox version)
+archive=$(artifact_field busybox archive)
+TARBALLS=("$ESHINE_DOWNLOAD_DIR/$archive" \
+          "$ESHINE_LINUX_DIR/$archive")
 
 if [ ! -x "$MUSL/inst/bin/musl-gcc" ] || [ ! -f "$MUSL/inst/lib/musl-gcc.specs" ]; then
     echo "== musl 安装缺失,先跑 tools/deps/build-musl.sh =="
@@ -32,9 +32,9 @@ LDFLAGS_WIN="-Wl,-z,noseparate-code -Wl,-Ttext-segment=0x40C00000"
 
 mkdir -p "$WORK"
 cd "$WORK"
-fetch_artifact busybox "$WORK/busybox-${VER}.tar.bz2" "${TARBALLS[@]}"
+fetch_artifact busybox "$WORK/$archive" "${TARBALLS[@]}"
 rm -rf "busybox-${VER}"
-tar xf "busybox-${VER}.tar.bz2"
+tar xf "$archive"
 cd "busybox-${VER}"
 
 # VM0 has no terminal process groups. Wait for the foreground job by
@@ -133,6 +133,6 @@ echo "size: $sz bytes"
 if [ "$sz" -gt 1500000 ]; then
     echo "WARN: 图像 >1.5MB,窗内账吃紧(0x40C00000+1.5MB=0x40D68000,栈 0x40D80000)"
 fi
-mkdir -p "$REPO/tools/ramfs/bin"
-cp busybox "$REPO/tools/ramfs/bin/busybox"
-echo "== 产物: tools/ramfs/bin/busybox(GPL:勿入 git;vm0 ramfs+vm2 initramfs 共用字节)=="
+mkdir -p "$(dirname "$ESHINE_BUSYBOX")"
+cp busybox "$ESHINE_BUSYBOX"
+echo "== 产物: $ESHINE_BUSYBOX(GPL:勿入 git;vm0 ramfs+vm2 initramfs 共用字节)=="

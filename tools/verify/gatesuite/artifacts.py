@@ -14,6 +14,8 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.join(REPO, "tools"))
+from image.cpio_newc import unpack  # noqa: E402
 
 
 @dataclasses.dataclass(frozen=True)
@@ -112,41 +114,6 @@ def load_env(overrides: Mapping[str, str] | None = None) -> Env:
     return env
 
 
-def _read_cpio_newc_member(path: str, member: str) -> bytes | None:
-    """Return raw bytes for `member` in a SVR4 newc CPIO archive, or None."""
-    with open(path, "rb") as fh:
-        raw = fh.read()
-    off = 0
-    total = len(raw)
-    while off < total:
-        if off + 110 > total or raw[off:off + 6] != b"070701":
-            raise ValueError("invalid newc header at offset %d" % off)
-        hdr = raw[off:off + 110]
-        try:
-            filesize = int(hdr[54:62], 16)
-            namesize = int(hdr[94:102], 16)
-        except ValueError as exc:
-            raise ValueError("bad newc hex field at offset %d" % off) from exc
-        if namesize < 1:
-            raise ValueError("empty newc name at offset %d" % off)
-        name_start = off + 110
-        name_end = name_start + namesize
-        data_start = (name_end + 3) & ~3
-        data_end = data_start + filesize
-        next_off = (data_end + 3) & ~3
-        if data_end > total or next_off > total:
-            raise ValueError("truncated newc entry at offset %d" % off)
-        name = raw[name_start:name_end].rstrip(b"\x00").decode("utf-8", errors="replace")
-        if name == "TRAILER!!!":
-            return None
-        if name.startswith("./"):
-            name = name[2:]
-        if name == member:
-            return raw[data_start:data_end]
-        off = next_off
-    raise ValueError("missing newc TRAILER!!! in %s" % path)
-
-
 def artifact_problems(tag: str, env: Env) -> list[str]:
     """Return human-readable reasons why artifact group `tag` is unusable."""
     out: list[str] = []
@@ -206,7 +173,8 @@ def artifact_problems(tag: str, env: Env) -> list[str]:
                 with open(ramfs, "rb") as rf:
                     ramfs_bytes = rf.read()
                 try:
-                    embedded_bb = _read_cpio_newc_member(ramfs, "bin/busybox")
+                    entry = unpack(ramfs_bytes).get("bin/busybox")
+                    embedded_bb = entry[1] if entry else None
                 except ValueError:
                     out.append("invalid ramfs cpio %s (run make)" % ramfs)
                 else:

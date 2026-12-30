@@ -8,3 +8,6 @@ a shared-boot batch, or a static host check), with explicitly named scenario
 fixtures for inherently stateful families. Gates use stable numbered
 subsystem-prefixed identifiers (<NN>.<subsystem>.<name>).
 """
+
+if not __debug__:
+    raise SystemExit("gate suite requires Python assertions enabled")

@@ -26,10 +26,10 @@ mkdir -p "$dir"
 dir=$(realpath "$dir")
 work=$(mktemp -d "$dir/full.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-archive=busybox-1.36.1.tar.bz2
+archive=$(artifact_field busybox archive)
 fetch_artifact busybox "$work/$archive" "$ESHINE_DOWNLOAD_DIR/$archive" "$dir/$archive"
 tar xf "$work/$archive" -C "$work"
-cd "$work/busybox-1.36.1"
+cd "$work/busybox-$(artifact_field busybox version)"
 root="$work/root"
 build() { make ARCH=arm64 CROSS_COMPILE="$CROSS" "$@"; }
 build defconfig

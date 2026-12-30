@@ -8,16 +8,6 @@ import re
 
 from .. import recipes
 from ..registry import gate
-from .linux import _line
-
-
-def _linux_check(s, command: str, expected: str, timeout_s: float = 30.0) -> str:
-    p = _line(s, command)
-    s.expect("~ # ", timeout_s, start=p)
-    output = s.buf[p:].replace(b"\r", b"").decode(errors="replace")
-    if expected not in output.splitlines():
-        raise AssertionError(f"missing {expected!r} in {output[-800:]!r}")
-    return output
 
 
 @gate("70.host.virtio_rng_console",
@@ -47,9 +37,9 @@ def gate_virtio_rng_console(ctx):
 
     # 3. VM2 Linux 6.6 consumes virtio-rng (/dev/hwrng) and multi-port virtio-console.
     recipes.vm2_ready(s, ctx.env)
-    _linux_check(s, "mount -t devtmpfs devtmpfs /dev && echo dev-ok", "dev-ok")
-    _linux_check(s, "cat /sys/class/misc/hw_random/rng_current", "virtio_rng.0")
-    _linux_check(
+    recipes.linux_check(s, "mount -t devtmpfs devtmpfs /dev && echo dev-ok", "dev-ok")
+    recipes.linux_check(s, "cat /sys/class/misc/hw_random/rng_current", "virtio_rng.0")
+    recipes.linux_check(
         s,
         "a=$(hexdump -n 16 /dev/hwrng); "
         "b=$(hexdump -n 16 /dev/hwrng); "
@@ -58,13 +48,13 @@ def gate_virtio_rng_console(ctx):
         "hwrng-ok",
     )
 
-    _linux_check(
+    recipes.linux_check(
         s,
         "p1=$(ls /dev/vport*p1); "
         "test -c /dev/hvc0 -a -c \"$p1\" && echo vports-ok",
         "vports-ok",
     )
-    _linux_check(
+    recipes.linux_check(
         s,
         "echo P0_ISOLATED >/dev/hvc0 && echo P1_ISOLATED >\"$p1\" && echo tx-ok",
         "tx-ok",
@@ -105,7 +95,7 @@ def gate_virtio_rng_console(ctx):
 
     # 5. Re-attach to VM2 and verify host->guest RX arrives on port 1.
     recipes.attach_vm(s, 2, "~ # ", pre_sleep_s=0.0, wake_retries=6, timeout_s=60.0)
-    _linux_check(s, "read line <\"$p1\" && echo \"rx:$line\"", "rx:HOST_RX_PORT1")
+    recipes.linux_check(s, "read line <\"$p1\" && echo \"rx:$line\"", "rx:HOST_RX_PORT1")
 
     for err in (b"Oops:", b"Kernel panic"):
         if err in s.buf:

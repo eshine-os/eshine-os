@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Julian Chu
-"""Shared deterministic SVR4 newc CPIO entry encoder."""
+"""Shared deterministic SVR4 newc CPIO codec."""
 
 
 def pad4(n):
@@ -33,3 +33,33 @@ def pack_entry(name, data, *, mode=0o100644, ino=0, rmaj=0, rmin=0):
 
 def trailer(*, mode=0, ino=0):
     return pack_entry("TRAILER!!!", b"", mode=mode, ino=ino)
+
+
+def unpack(raw):
+    """Return canonical name -> (mode, data, major, minor) for one newc slot."""
+    entries = {}
+    off = 0
+    while True:
+        header = raw[off:off + 110]
+        if len(header) != 110 or not header.startswith(b"070701"):
+            raise ValueError(f"invalid or missing newc header at {off}")
+        fields = header[6:]
+        if fields.strip(b"0123456789abcdefABCDEF"):
+            raise ValueError(f"invalid newc field at {off}")
+        values = [int(fields[i:i + 8], 16) for i in range(0, 104, 8)]
+        mode, size, namesize = values[1], values[6], values[11]
+        start = off + 110
+        end = start + namesize
+        data = end + pad4(end)
+        off = data + size + pad4(size)
+        if namesize < 2 or off > len(raw) or raw[end - 1] or b"\0" in raw[start:end - 1]:
+            raise ValueError("truncated or malformed newc entry")
+        name = raw[start:end - 1].decode()
+        if name == "TRAILER!!!":
+            if size or raw[off:].strip(b"\0"):
+                raise ValueError("invalid newc trailer or slot padding")
+            return entries
+        name = name.removeprefix("./").removesuffix("/")
+        if any(part in ("", ".", "..") for part in name.split("/")) or name in entries:
+            raise ValueError(f"invalid or duplicate newc member {name}")
+        entries[name] = (mode, raw[data:data + size], values[9], values[10])

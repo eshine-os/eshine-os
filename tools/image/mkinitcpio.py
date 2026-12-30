@@ -9,10 +9,6 @@ import sys
 from cpio_newc import pack_entry, trailer
 
 
-def _entry(name, mode, size, rmaj, rmin, data):
-    del size
-    return pack_entry(name, data, mode=mode, ino=0, rmaj=rmaj, rmin=rmin)
-
 
 def _walk(root):
     """Emit parents before children in stable name order."""
@@ -27,7 +23,7 @@ def _walk(root):
             ents.append(("f", os.path.join(rel, f)))
         for d in dirs:
             if os.path.islink(os.path.join(base, d)):
-                ents.append(("l", os.path.join(rel, d + "/")))
+                ents.append(("l", os.path.join(rel, d)))
     return ents
 
 
@@ -45,18 +41,18 @@ def main():
         path = os.path.join(args.root, rel)
         name = rel.rstrip("/").replace(os.sep, "/")
         if kind == "d":
-            blob += _entry(name, 0o040755, 0, 0, 0, b"")
+            blob += pack_entry(name, b"", mode=0o040755)
         elif kind == "l" or os.path.islink(path):
             target = os.readlink(path).encode()
-            blob += _entry(name, 0o120777, len(target), 0, 0, target)
+            blob += pack_entry(name, target, mode=0o120777)
         else:
             with open(path, "rb") as fh:
                 data = fh.read()
-            blob += _entry(name, 0o0100755, len(data), 0, 0, data)
+            blob += pack_entry(name, data, mode=0o100755)
 
     for spec in args.dev:
         name, major, minor = spec.split(":")
-        blob += _entry(name, 0o020600, 0, int(major), int(minor), b"")
+        blob += pack_entry(name, b"", mode=0o020600, rmaj=int(major), rmin=int(minor))
 
     blob += trailer(mode=0, ino=0)
 

@@ -59,6 +59,13 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(self.logs[0].closed)
         self.kill.assert_not_called()
 
+    def test_split_serial_fields(self):
+        self.s.sock = Mock()
+        self.s.sock.recv.side_effect = [b"preempts: 1", b"23  ticks: 4", b"56\r", b"\n"]
+        match = self.s.expect_regex(rb"preempts: (\d+)\s", 1, start=0)
+        self.assertEqual(match.group(1), b"123")
+        self.assertEqual(self.s.expect_line(b"ticks: ", 1, start=0), b"456")
+
     def test_deadline_and_buffer(self):
         self.s.sock = Mock()
         self.s.sock.recv.return_value = b"ready"

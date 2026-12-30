@@ -193,6 +193,7 @@ def gate_user_vfs_fd(ctx):
     s.expect("fddemo: via fd tty", 60.0, start=p)
     s.expect("fd=channel triple live", 30.0, start=p)
     s.expect("fddemo: motd 67 bytes", 30.0, start=p)
+    # /etc/version is a fixed five-byte I/O fixture, independent of VERSION.
     s.expect("fddemo: version 5 bytes", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo cloexec", approve=True)

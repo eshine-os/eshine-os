@@ -19,7 +19,7 @@ inherit deploy nopackages
 INHIBIT_DEFAULT_DEPS = "1"
 PACKAGES = ""
 FILESEXTRAPATHS:prepend := "${ESHINE_REPO}/tools/image:"
-SRC_URI = "file://assemble_release.py"
+SRC_URI = "file://assemble_release.py file://allowlist.py"
 S = "${WORKDIR}"
 do_compile[noexec] = "1"
 do_deploy[depends] += "eshine-rtos:do_deploy"

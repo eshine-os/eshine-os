@@ -65,12 +65,9 @@ def gate_dual_basic(ctx):
     s.send("vmstat\n")
     s.expect("[0] VM_RUNNING", 30.0, start=p)
     s.expect("[1] VM_RUNNING", 30.0, start=p)
-    s.expect("preempts: ", 30.0, start=p)
+    serial.vmstat_preempts(s, p, 30.0)
     s.expect("vm-preempts: vm0=", 30.0, start=p)
     s.expect("quanta: vm0=", 30.0, start=p)
-    if not re.search(rb"preempts: (\d+)", s.buf[p:]):
-        raise AssertionError("vmstat preempts line missing: %r"
-                             % s.buf[p:][-120:])
 
     _attach(ctx, 0, "\r\nash> ", pre_sleep=0.0)
     p2 = ctx.mark()

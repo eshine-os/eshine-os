@@ -35,20 +35,17 @@ def tick_pair(s, label: str, timeout_s: float = 30.0) -> tuple[int, int]:
     """Two `tick` reads with a 2.5s gap; the count must strictly grow."""
     p = s.mark()
     s.send("tick\n")
-    s.expect("ticks: ", timeout_s, start=p)
-    m = re.search(rb"ticks: (\d+)", s.buf[p:])
-    if not m:
-        raise AssertionError("%s: tick output missing" % label)
-    before = int(m.group(1))
+    before = int(s.expect_regex(rb"ticks: (\d+)\s", timeout_s, start=p).group(1))
     time.sleep(2.5)
     p2 = s.mark()
     s.send("tick\n")
-    s.expect("ticks: ", timeout_s, start=p2)
-    m2 = re.search(rb"ticks: (\d+)", s.buf[p2:])
-    if not m2:
-        raise AssertionError("%s: second tick output missing" % label)
-    after = int(m2.group(1))
+    after = int(s.expect_regex(rb"ticks: (\d+)\s", timeout_s, start=p2).group(1))
     if after <= before:
         raise AssertionError("%s: tick did not grow (%d -> %d)"
                              % (label, before, after))
     return before, after
+
+
+def vmstat_preempts(s, start, timeout_s):
+    match = s.expect_regex(rb"preempts: (\d+)\s", timeout_s, start=start)
+    return int(match.group(1))

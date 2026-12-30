@@ -8,7 +8,7 @@ import re
 import socket
 import time
 
-from .. import recipes
+from .. import recipes, serial
 from ..registry import gate
 
 
@@ -175,9 +175,7 @@ def gate_rtos_yield_resume(ctx):
     p = recipes.shell_line(ctx.s, "rtctl host", approve=True)
     s.expect("console -> host", 30.0, start=p)
     p = recipes.shell_line(ctx.s, "vmstat")
-    s.expect("preempts: ", 45.0, start=p)
-    if not re.search(rb"preempts: (\d+)", s.buf[p:]):
-        raise AssertionError("vmstat unparseable: %r" % s.buf[p:][-200:])
+    serial.vmstat_preempts(s, p, 45.0)
 
 
 @gate("09.rtos.sync_sem_queue", "semdemo 8/8, eventdemo AND/OR, queuedemo 16/16 blocking handoff",

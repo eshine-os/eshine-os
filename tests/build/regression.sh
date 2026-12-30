@@ -93,7 +93,7 @@ test -f build/qemu_virt/12c8g/eshine.elf
 cmp original.elf eshine.elf
 reject '12c8g requires BOARD=qemu_virt' build BOARD=rk3588 ESHINE_PROFILE=12c8g
 make -s host-test
-for tree in eshine-vm eshine-linux; do
+for tree in eshine-vm eshine-vm1 eshine-linux; do
     cmp "build/qemu_virt/4c/$tree.dtb" "tools/dtb/$tree.dtb"
 done
 sha256sum -c tools/dtb/dtb.sha256
@@ -124,7 +124,10 @@ sed -i '$d' tools/image/cpio_newc.py
 reject 'missing bin/udpdemo' bash scripts/build/build-initramfs.sh
 mkdir -p fixture/bin fixture/etc
 for f in init bin/busybox bin/hello etc/motd; do echo test > "fixture/$f"; done
-python3 tools/image/mkinitcpio.py fixture --size 8388608 > slot.cpio
+python3 tools/image/check_initramfs.py --emit-init > fixture/init
+ln -s busybox fixture/bin/sh
+ln -s busybox fixture/bin/mount
+python3 tools/image/mkinitcpio.py fixture --size 8388608 --dev console:5:1 --dev dev/null:1:3 --dev dev/mem:1:1 > slot.cpio
 python3 tools/image/check_initramfs.py slot.cpio
 reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
 # Each clean must preserve sibling builds, root copies and shared tools.

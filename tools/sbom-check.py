@@ -12,6 +12,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from image.allowlist import load_allowlist
 from deps.bundled import inspect_archive, ledger, load_manifest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,6 +81,10 @@ def main():
         print("FAIL: manifest.yaml parsed empty")
         return 1
 
+    for field in ("name", "external", "artifact"):
+        values = [c[field] for c in comps if field in c]
+        if len(values) != len(set(values)):
+            raise ValueError("duplicate component " + field)
     inrepo_artifacts = set()
     for c in comps:
         for f in REQUIRED_FIELDS:
@@ -136,6 +141,8 @@ def main():
     if set(external) != set(pins):
         raise ValueError("external artifact coverage mismatch")
     for key, pin in pins.items():
+        if not re.fullmatch(r"[0-9a-f]{64}", pin.get("sha256", "")):
+            raise ValueError("invalid external SHA256: " + key)
         c = external[key]
         if (c["in-repo"] != "false" or c["version"] != pin["version"]
                 or c["source"] != pin["url"]):
@@ -182,12 +189,9 @@ def main():
         print("FAIL: LICENSE does not match full LICENSES/GPL-2.0-only.txt")
         return 1
 
-    allowlist_bins = []
-    with open(os.path.join(REPO, "tools/ramfs-release.allowlist"), encoding="utf-8") as f:
-        for ln in f:
-            s = ln.strip()
-            if s.startswith("bin/"):
-                allowlist_bins.append("tools/ramfs/" + s)
+    allowlist_bins = ["tools/ramfs/" + name for name in
+                      load_allowlist(root / "tools/ramfs-release.allowlist")
+                      if name.startswith("bin/")]
 
     toml_targets = sorted(inrepo_artifacts) + [
         "3rd/notices/musl-COPYRIGHT.txt",

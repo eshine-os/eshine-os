@@ -287,7 +287,7 @@ class A5MultiSessionTests(unittest.TestCase):
              patch.object(vm2_io.recipes, "boot_host"), \
              patch.object(vm2_io.recipes, "vm0_ready"), \
              patch.object(vm2_io.recipes, "vm2_ready"), \
-             patch.object(vm2_io, "_line", side_effect=lambda s, cmd: (s.send(cmd + "\n"), s.mark())[1]), \
+             patch.object(vm2_io.recipes, "console_line", side_effect=lambda s, cmd: (s.send(cmd + "\n"), s.mark())[1]), \
              redirect_stdout(io.StringIO()):
             return runner.run(Selection("green", (g,)), env, opts)
 
