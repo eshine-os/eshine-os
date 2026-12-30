@@ -17,7 +17,9 @@ typedef unsigned char u8;
 #endif
 
 #define RT_NPRIO     32u
+#include "rt_core_abi.h"
 #define RT_POOL_MAX  20u
+_Static_assert(RT_POOL_MAX == RT_CORE_THREADS, "core must cover the task pool");
 #define RT_NCPU      2u
 #define RT_SLICE     4u
 #define RT_HZ        100u
@@ -58,9 +60,7 @@ typedef unsigned char u8;
 #define RT_CHF_UNBLOCK     1u
 #define RT_PULSE_UNBLOCK   (-1)
 
-#define ES_NR_fdwrite     553
 
-#define ES_NR_fdcreate    554
 #define ES_NR_fdunlink    555
 #define ES_NR_fddir       556
 #define ES_NR_shm_create  560
@@ -276,7 +276,6 @@ struct rt_fdrename {
 #define ES_NR_cap_drop   580
 #define ES_NR_cap_get    581
 #define ES_NR_uuid_get   582
-#define ES_NR_rlimit_self 583
 #define ES_NR_console_fork 584
 /* Private wait-any metadata for init's console child. Low 16 bits keep
  * the normal wait status, including an explicit exit(126) or exit(127). */
@@ -539,7 +538,6 @@ void rt_crash_record(struct rt_proc *p, u64 *frame,
                      u64 esr, u64 elr, u64 far, u32 code);
 void rt_crash_show(void);
 
-#define RT_CORE_BYTES (512u + RT_POOL_MAX * 412u)
 void rt_crash_snapshot(rt_task_t *t, const u64 *frame);
 u32 rt_core_take(u32 pid, u8 *dst);
 void rt_panic_eoi(void);

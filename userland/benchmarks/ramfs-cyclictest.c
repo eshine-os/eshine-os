@@ -19,16 +19,20 @@ int main(void)
         long lat_us, over_us;
         int b;
 
-        clock_gettime(CLOCK_MONOTONIC, &t0);
         ts.tv_sec = 0;
         ts.tv_nsec = PERIOD_NS;
-        nanosleep(&ts, 0);
-        clock_gettime(CLOCK_MONOTONIC, &t1);
+        if (clock_gettime(CLOCK_MONOTONIC, &t0) || nanosleep(&ts, NULL) ||
+            clock_gettime(CLOCK_MONOTONIC, &t1)) {
+            perror("cyclictest: measurement failed");
+            return 1;
+        }
         lat_us = (t1.tv_sec - t0.tv_sec) * 1000000L +
                  (t1.tv_nsec - t0.tv_nsec) / 1000L;
         over_us = lat_us - PERIOD_NS / 1000L;
-        if (over_us < 0)
-            over_us = 0;
+        if (over_us < 0) {
+            puts("cyclictest: early wakeup");
+            return 1;
+        }
         if (over_us > max_us)
             max_us = over_us;
         total += over_us;
@@ -43,7 +47,7 @@ int main(void)
         if (i < NB - 1)
             printf("cyclictest: %d-%dms: %ld\n", i, i + 1, buckets[i]);
         else
-            printf("cyclictest: >%dms: %ld\n", NB - 1, buckets[i]);
+            printf("cyclictest: >=%dms: %ld\n", NB - 1, buckets[i]);
     }
     printf("cyclictest: max=%ldus avg=%ldus\n", max_us, total / n);
     return 0;

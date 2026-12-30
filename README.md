@@ -99,7 +99,7 @@ If a host CPU fails to come online, `vmrun` reports its number and refuses to st
 <summary>Console shortcuts & interactive shells</summary>
 
 - At `hypervisor>`, run `vmstat 0` for CPU bindings, budget, and exit counters, or `cpustat` for per-pCPU and per-vCPU runtime, ready-wait, exit, TLBI, and wakeup counters.
-- At VM0 `ash>`, run `rtctl` (e.g. `rtctl ps`, `rtctl rescue`) and `rttest` for built-in tests; privileged requests require **Ctrl+G** confirmation (**Ctrl+C** denies).
+- At VM0 `ash>`, run `rtctl` (e.g. `rtctl ps`, `rtctl rescue`) and `rttest` for built-in tests. `rttest demo log [N]` accepts 1–64 repetitions (default 1). Privileged requests require **Ctrl+G** confirmation (**Ctrl+C** denies).
 - `hypervisor>` and `rescue>` support `help` and `help keys` for history, Tab completion, cursor movement, and **Ctrl+C** safe-point interrupts.
 - Press **Ctrl-^**, then **0**, **1**, **2**, or **h** to switch consoles directly.
 

@@ -40,7 +40,7 @@ static const char *operation(const struct rt_admin_request *r)
 {
     unsigned n = 0;
 
-    if (r->version != 1)
+    if (r->version != RT_ADMIN_VERSION)
         return NULL;
     while (n < sizeof(r->name) && r->name[n]) {
         char c = r->name[n++];

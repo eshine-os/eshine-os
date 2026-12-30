@@ -32,14 +32,9 @@ static void hamprobe(void)
 }
 
 static const struct test_entry tests[] = {
-    { "utest", cmd_utest, 0 },
-    { "secprobe", cmd_secprobe, 0 },
-    { "atrandom", cmd_atrandom, 0 },
-    { "hamprobe", hamprobe, 0 },
-    { "initrespawn", cmd_initrespawn, 0 },
-    { "overflow", NULL, RT_U_OVERFLOW },
-    { "pscioff", NULL, RT_U_PSCIOFF },
-    { "pscireset", NULL, RT_U_PSCIRESET },
+#define MANAGED_TEST(name, fn, op) { #name, fn, op },
+#include "managed_tests.def"
+#undef MANAGED_TEST
 };
 
 static long run_test(const struct test_entry *table, unsigned count, const char *name)

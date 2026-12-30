@@ -6,8 +6,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 
-#define NT_PRSTATUS 1u
-#define NT_ESHINE   0x50000064u
+#include "rt_core_abi.h"
 
 /* Linux AArch64 register order. */
 struct gregset {
@@ -30,7 +29,7 @@ struct eshine_ext {
     unsigned int code, tick;
     unsigned long long esr, elr, far;
     unsigned int nframes, pad2;
-    unsigned long long frame_pc[4];
+    unsigned long long frame_pc[RT_CRASH_UWALK];
 };
 
 static unsigned int rd16(const unsigned char *p)
@@ -51,7 +50,7 @@ static unsigned long long rd64(const unsigned char *p)
 
 int main(int argc, char **argv)
 {
-    static unsigned char buf[9216];
+    static unsigned char buf[RT_CORE_BYTES + 1];
     unsigned long long total = 0;
     unsigned int i;
     int fd;
@@ -97,7 +96,7 @@ int main(int argc, char **argv)
     unsigned int count = rd16(buf + 56);
     const unsigned char *ph = buf + 64;
     unsigned int pos = 176;
-    unsigned int threads = 0, aux = 0, ext = 0, ids[20];
+    unsigned int threads = 0, aux = 0, ext = 0, ids[RT_CORE_THREADS];
     struct eshine_ext ex = {0};
     unsigned long long sp = 0;
 
@@ -120,7 +119,7 @@ int main(int argc, char **argv)
         pos += 20;
         if (size > end - pos)
             goto bad;
-        if (type == NT_PRSTATUS && size == sizeof(pr) && threads < 20) {
+        if (type == CE_NT_PRSTATUS && size == sizeof(pr) && threads < RT_CORE_THREADS) {
             memcpy(&pr, buf + pos, sizeof(pr));
             for (i = 0; i < threads; i++)
                 if (ids[i] == pr.pid)
@@ -136,7 +135,7 @@ int main(int argc, char **argv)
                    rd64(buf + pos) == 6 && rd64(buf + pos + 8) == 4096 &&
                    !rd64(buf + pos + 16) && !rd64(buf + pos + 24)) {
             aux = 1;
-        } else if (type == NT_ESHINE && size == sizeof(ex) && !ext) {
+        } else if (type == CE_NT_ESHINE && size == sizeof(ex) && !ext) {
             memcpy(&ex, buf + pos, sizeof(ex));
             ext = 1;
         } else {
@@ -144,14 +143,15 @@ int main(int argc, char **argv)
         }
         pos += size;
     }
-    if (!threads || !aux || !ext || ex.nframes > 4)
+    if (!threads || !aux || !ext || ex.nframes > RT_CRASH_UWALK)
         goto bad;
     if (count == 2) {
         ph += 56;
         if (rd32(ph) != 1 || rd32(ph + 4) != 4 || rd64(ph + 8) != end ||
             rd64(ph + 16) != sp || rd64(ph + 24) || total == end ||
             rd64(ph + 32) != total - end || rd64(ph + 40) != total - end ||
-            rd64(ph + 48) != 1 || total - end > 4096 - (sp & 4095))
+            rd64(ph + 48) != 1 || total - end > RT_CORE_STACK ||
+            total - end > 4096 - (sp & 4095))
             goto bad;
     } else if (total != end) {
         goto bad;

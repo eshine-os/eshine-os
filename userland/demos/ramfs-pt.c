@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 Julian Chu */
 #include <errno.h>
+#include "rt_tool_abi.h"
 #include <pthread.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -13,10 +14,10 @@ static volatile int counter;
 
 static void *work(void *arg)
 {
-    pthread_mutex_lock(&mu);
+    if (pthread_mutex_lock(&mu))
+        return arg;
     counter += (int)(long)arg;
-    pthread_mutex_unlock(&mu);
-    return 0;
+    return pthread_mutex_unlock(&mu) ? arg : NULL;
 }
 
 static int check_nice(void)
@@ -53,10 +54,16 @@ static long fork_once(void)
     return pid < 0 ? -errno : pid;
 }
 
+static int start_fork(void)
+{
+    int rc = pthread_barrier_wait(&fork_start);
+
+    return rc == 0 || rc == PTHREAD_BARRIER_SERIAL_THREAD;
+}
+
 static void *fork_worker(void *result)
 {
-    pthread_barrier_wait(&fork_start);
-    *(long *)result = fork_once();
+    *(long *)result = start_fork() ? fork_once() : -EINVAL;
     return NULL;
 }
 
@@ -70,17 +77,19 @@ static int reap(long pid)
 static int check_fork_quota(void)
 {
     pthread_t worker;
-    long a, b;
-    const int es_nr_rlimit_self = 583;
+    long a, b = -EINVAL;
 
-    if (syscall(es_nr_rlimit_self, 0, 1) ||
-        pthread_barrier_init(&fork_start, NULL, 2) ||
-        pthread_create(&worker, NULL, fork_worker, &b))
+    if (syscall(ES_NR_rlimit_self, 0, 1) ||
+        pthread_barrier_init(&fork_start, NULL, 2))
         return 1;
-    pthread_barrier_wait(&fork_start);
-    a = fork_once();
-    pthread_join(worker, NULL);
-    pthread_barrier_destroy(&fork_start);
+    if (pthread_create(&worker, NULL, fork_worker, &b)) {
+        pthread_barrier_destroy(&fork_start);
+        return 1;
+    }
+    a = start_fork() ? fork_once() : -EINVAL;
+    if (pthread_join(worker, NULL))
+        return 1;
+    int barrier_error = pthread_barrier_destroy(&fork_start);
 
     /* Keep both results outstanding: even a zombie still owns its slot. */
     int ok = (a > 0 && b == -EAGAIN) || (b > 0 && a == -EAGAIN);
@@ -88,7 +97,7 @@ static int check_fork_quota(void)
         ok = 0;
     if (b > 0 && !reap(b))
         ok = 0;
-    if (!ok || !reap(fork_once())) {
+    if (barrier_error || !ok || !reap(fork_once())) {
         printf("fork quota: failed results=%ld,%ld\n", a, b);
         return 1;
     }
@@ -106,11 +115,16 @@ int main(void)
         if (r) {
             printf("pthread: create failed at %d errno=%d\n", i, r);
             bad = 1;
+            break;
         }
     }
+    while (i > 0) {
+        void *result;
+
+        if (pthread_join(th[--i], &result) || result)
+            bad = 1;
+    }
     if (!bad) {
-        for (i = 0; i < 4; i++)
-            pthread_join(th[i], 0);
         printf("pthread: 4 threads joined, counter=%d (want 10)\n",
                counter);
         printf("pthread: self=%p\n", (void *)pthread_self());

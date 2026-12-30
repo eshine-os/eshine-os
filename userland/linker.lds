@@ -13,6 +13,7 @@ PHDRS
 
 SECTIONS
 {
+  /* RT_EXEC_BASE through RT_EXEC_END (one 2 MiB block). */
   . = 0x40C00000 + SIZEOF_HEADERS;
   .text   : { *(.text .text.*) } :text
   .init   : { KEEP(*(.init)) } :text
@@ -30,5 +31,6 @@ SECTIONS
   .got.plt : { *(.got.plt) } :data
   .fini_array : { KEEP(*(.fini_array .fini_array.*)) } :data
   .bss : { *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :data
+  ASSERT(. <= 0x40E00000, "EL0 image exceeds RT_EXEC_END")
   /DISCARD/ : { *(.comment) *(.note*) }
 }

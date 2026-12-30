@@ -330,14 +330,14 @@ RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
                       tools/ramfs/bin/sockdemo
 # Management tools use the base compiler only. Release images have an explicit allowlist.
 RAMFS_TOOLS := tools/ramfs/bin/rtctl tools/ramfs/bin/rttest
-$(RAMFS_TOOLS): tools/ramfs/bin/%: userland/%/main.c userland/rtctl/start.S \
+$(RAMFS_TOOLS): tools/ramfs/bin/%: userland/%/main.c userland/start.S \
                               userland/include/rt-tool.h userland/include/rt-admin.h \
                               common/rt_admin.h common/rt_tool_abi.h userland/linker.lds Makefile
 	$(CC) $(filter-out -MMD -MP -g -Ihypervisor -Iguest/include,$(CFLAGS)) -Iuserland/include -nostdlib -static \
 		-Wl,--build-id=none,-z,max-page-size=0x1000 -T userland/linker.lds \
 		-o $@ $(filter %.c %.S,$^)
 
-tools/ramfs/bin/rttest: common/shell_demos.def
+tools/ramfs/bin/rttest: common/shell_demos.def common/managed_tests.def
 
 # Compare deterministic output to cover removals and allowlist switches.
 # Only explicitly requested demo builds may update the shipped binaries.
@@ -398,7 +398,7 @@ MAPFLAG = -Wl,-Map=$(ESHINE_WORK)/logs/$(notdir $@).map
 else
 MAPFLAG =
 endif
-EL0FLAGS := -Iuserland/include -static -O2 -fno-asynchronous-unwind-tables \
+EL0FLAGS := -Iuserland/include -Icommon -static -O2 -fno-asynchronous-unwind-tables \
 	-isystem $(MUSLDIR)/inst/include \
 	-specs $(MUSLDIR)/inst/lib/musl-gcc.specs \
 	-T userland/linker.lds -Wl,-z,max-page-size=0x1000
@@ -410,6 +410,8 @@ demos: $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS)
 $(RAMFS_DEMO_BINS) $(RAMFS_SHIPPED_BINS): FORCE
 $(BOARD_DIR)/ramfs.cpio: $(filter demos udp-demo,$(MAKECMDGOALS))
 
+tools/ramfs/bin/initmark tools/ramfs/bin/pt: common/rt_tool_abi.h
+tools/ramfs/bin/coreparse: common/rt_core_abi.h
 tools/ramfs/bin/jsontest: private DEMO_INC := -I$(CJSONDIR)/include
 tools/ramfs/bin/jsontest: private DEMO_LIB := $(CJSONDIR)/libcjson.a
 tools/ramfs/bin/jsontest: $(CJSONDIR)/libcjson.a userland/include/ramfs-common.h

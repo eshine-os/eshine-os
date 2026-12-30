@@ -9,52 +9,48 @@
 static char *ramfs_slurp(const char *path, long *out_len, const char **err_step)
 {
     FILE *f = fopen(path, "rb");
+    const char *step = "fopen";
+    char *buf = NULL;
     long n;
-    char *buf;
 
-    if (!f) {
-        if (err_step)
-            *err_step = "fopen";
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        if (err_step)
-            *err_step = "seek-end";
-        fclose(f);
-        return NULL;
-    }
+    if (!f)
+        goto fail;
+    step = "seek-end";
+    if (fseek(f, 0, SEEK_END))
+        goto fail;
+    step = "ftell";
     n = ftell(f);
-    if (n < 0) {
-        if (err_step)
-            *err_step = "ftell";
-        fclose(f);
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        if (err_step)
-            *err_step = "seek-set";
-        fclose(f);
-        return NULL;
-    }
+    if (n < 0)
+        goto fail;
+    step = "seek-set";
+    if (fseek(f, 0, SEEK_SET))
+        goto fail;
+    step = "malloc";
     buf = malloc((size_t)n + 1);
-    if (!buf) {
-        if (err_step)
-            *err_step = "malloc";
-        fclose(f);
-        return NULL;
-    }
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
-        if (err_step)
-            *err_step = "fread";
-        fclose(f);
-        free(buf);
-        return NULL;
-    }
+    if (!buf)
+        goto fail;
+    step = "fread";
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n)
+        goto fail;
     buf[n] = '\0';
-    fclose(f);
+    if (fclose(f)) {
+        f = NULL;
+        step = "fclose";
+        goto fail;
+    }
     if (out_len)
         *out_len = n;
+    if (err_step)
+        *err_step = NULL;
     return buf;
+
+fail:
+    if (f)
+        fclose(f);
+    free(buf);
+    if (err_step)
+        *err_step = step;
+    return NULL;
 }
 
 #endif /* TOOLS_RAMFS_COMMON_H */

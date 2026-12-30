@@ -3,7 +3,6 @@
 #include "syscall/sys_internal.h"
 
 #define RT_CRASH_MAX    2u
-#define RT_CRASH_UWALK  4u
 
 #define CR_U_LO 0x40200000ULL
 #define CR_U_HI 0x40400000ULL
@@ -170,8 +169,6 @@ u32 rt_crash_count(void)
     return __atomic_load_n(&crash_next, __ATOMIC_ACQUIRE);
 }
 
-#define CE_NT_PRSTATUS  1u
-#define CE_NT_ESHINE    0x50000064u
 
 /* Match the Linux AArch64 user_pt_regs layout. */
 struct ce_gregset {
@@ -233,7 +230,7 @@ static struct ce_prstatus snapshots[RT_POOL_MAX];
 static unsigned long snapshot_lock;
 
 _Static_assert(sizeof(struct ce_header) + RT_POOL_MAX * (20 + sizeof(struct ce_prstatus)) +
-               20 + 32 + 20 + sizeof(struct ce_ext) + 128 <= RT_CORE_BYTES,
+               20 + 32 + 20 + sizeof(struct ce_ext) + RT_CORE_STACK <= RT_CORE_BYTES,
                "core slot too small");
 
 static void fill_status(struct ce_prstatus *pr, rt_task_t *t, const u64 *f)
@@ -329,8 +326,8 @@ static int crash_core_dump(const struct rt_crash *c, const u64 *frame)
     u64 sp = pr.g.sp;
     u32 n = 4096 - (sp & 4095);
 
-    if (n > 128)
-        n = 128;
+    if (n > RT_CORE_STACK)
+        n = RT_CORE_STACK;
     if (cr_in_user_window(sp) && rt_as_user_mapped(rt_cur->proc, sp) &&
         !sys_copy_from_user_checked(buf + pos, (void *)sp, n)) {
         h->phnum++;

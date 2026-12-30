@@ -18,14 +18,15 @@ static const struct test demos[] = {
 };
 
 static const char *const managed[] = {
-    "utest", "secprobe", "atrandom", "hamprobe", "initrespawn",
-    "overflow", "pscioff", "pscireset",
+#define MANAGED_TEST(name, fn, op) #name,
+#include "managed_tests.def"
+#undef MANAGED_TEST
 };
 
 static int usage(int status)
 {
     tool_puts("usage: rttest list | selftest | fp | fpdual | fpsmp | demo <name>\n"
-              "       rttest demo log [N]\n"
+              "       rttest demo log [1-64]\n"
               "managed tests:");
     for (unsigned i = 0; i < sizeof(managed) / sizeof(managed[0]); i++) {
         tool_puts(" ");
@@ -98,13 +99,7 @@ int main(int argc, char **argv)
         if (!tool_streq(argv[index], grouped ? test->name : test->alias))
             continue;
         if (argc == index + 2) {
-            if (test->op != RT_U_LOGDEMO)
-                return usage(2);
-            const char *p = argv[index + 1];
-
-            while (*p >= '0' && *p <= '9' && count < 64)
-                count = count * 10 + (*p++ - '0');
-            if (!count || *p)
+            if (test->op != RT_U_LOGDEMO || tool_positive(argv[index + 1], 64, &count))
                 return usage(2);
         }
         /* Never execute a layout-dependent or privileged test in this ELF. */

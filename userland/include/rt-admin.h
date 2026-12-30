@@ -7,11 +7,13 @@
 
 static inline int tool_admin(unsigned op, const char *name, unsigned value)
 {
-    struct rt_admin_request request = { 1, op, value, {0} };
+    struct rt_admin_request request = { RT_ADMIN_VERSION, op, value, {0} };
 
     for (unsigned i = 0; name && name[i]; i++) {
-        if (i >= sizeof(request.name) - 1)
+        if (i >= sizeof(request.name) - 1) {
+            tool_puts("admin: name too long\n");
             return 2;
+        }
         request.name[i] = name[i];
     }
     long rc = tool_syscall(ES_NR_admin_request, RT_ADMIN_SUBMIT, (long)&request, 0);

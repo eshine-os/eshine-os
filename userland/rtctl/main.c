@@ -3,6 +3,8 @@
 #include "rt-tool.h"
 #include "rt-admin.h"
 
+enum { NAME_MAX_LEN = 11, LOG_WORD_MAX = 15, FD_PATH_MAX = 47 };
+
 static const struct {
     const char *name;
     unsigned op;
@@ -32,7 +34,10 @@ static int result(long rc)
 {
     if (rc >= 0)
         return 0;
-    tool_puts(rc == -ES_EPERM ? "rtctl: permission denied\n" : "rtctl: request failed\n");
+    tool_puts(rc == -ES_EPERM ? "rtctl: permission denied\n" :
+              rc == -ES_EINVAL ? "rtctl: invalid argument\n" :
+              rc == -ES_ENOENT ? "rtctl: not found\n" :
+              rc == -ES_ENOMEM ? "rtctl: out of memory\n" : "rtctl: request failed\n");
     return 1;
 }
 
@@ -59,7 +64,7 @@ static int gcore(const char *path)
     unsigned offset = 0;
     /* sys_fdopen uses a 48-byte path buffer and truncates overlong names. */
     for (unsigned i = 0; path[i]; i++)
-        if (i >= 47)
+        if (i >= FD_PATH_MAX)
             return usage(2);
     long fd = tool_syscall(ES_NR_fdopen, (long)path, 0, 0);
 
@@ -125,21 +130,16 @@ static int valid_level(const char *s)
 
 static int ham(int argc, char **argv)
 {
-    char name[12];
+    char name[NAME_MAX_LEN + 1];
     unsigned period = 0;
 
     if (argc == 3 && tool_streq(argv[2], "ls"))
         return tool_admin(RT_U_HAM_LS, NULL, 0);
-    if (argc != 5 || !tool_streq(argv[2], "add") || pack(name, 1, argv + 3, 11))
+    if (argc != 5 || !tool_streq(argv[2], "add") || pack(name, 1, argv + 3, NAME_MAX_LEN))
         return usage(2);
-    for (const char *p = argv[4]; *p; p++) {
-        unsigned digit = *p - '0';
-
-        if (digit > 9 || period > (0x7fffffffU - digit) / 10)
-            return usage(2);
-        period = period * 10 + digit;
-    }
-    return period ? tool_admin(RT_U_HAM_ADD, name, period) : usage(2);
+    if (tool_positive(argv[4], 0x7fffffffU, &period))
+        return usage(2);
+    return tool_admin(RT_U_HAM_ADD, name, period);
 }
 
 static int sleep_seconds(int argc, char **argv)
@@ -164,7 +164,7 @@ static int sleep_seconds(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    char args[32]; /* Two words of at most 15 bytes plus separator and NUL. */
+    char args[2 * LOG_WORD_MAX + 2]; /* Two words of at most 15 bytes plus separator and NUL. */
     unsigned op;
 
     if (argc < 2)
@@ -172,7 +172,7 @@ int main(int argc, char **argv)
     const char *name = argv[1];
     if (tool_streq(name, "ham"))
         return ham(argc, argv);
-    if (tool_streq(name, "hambeat") && argc == 3 && !pack(args, 1, argv + 2, 11))
+    if (tool_streq(name, "hambeat") && argc == 3 && !pack(args, 1, argv + 2, NAME_MAX_LEN))
         return tool_admin(RT_U_HAM_BEAT, args, 0);
     if (argc > 4)
         return usage(2);
@@ -211,7 +211,7 @@ int main(int argc, char **argv)
     else
         return usage(2);
 
-    if (pack(args, argc - 2, argv + 2, op == RT_U_SPAWN ? 11 : 15))
+    if (pack(args, argc - 2, argv + 2, op == RT_U_SPAWN ? NAME_MAX_LEN : LOG_WORD_MAX))
         return usage(2);
     if (op == RT_U_LOGCTRL && *args && !tool_streq(args, "stat") &&
         !tool_streq(args, "flush") && !tool_streq(args, "echo on") && !tool_streq(args, "echo off"))

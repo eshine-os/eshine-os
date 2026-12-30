@@ -65,7 +65,8 @@ static int receive(int fd, const struct sockaddr_in *peer, const char *expected)
             return -1;
         if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
             return -1;
-        if (now.tv_sec - start.tv_sec >= 20) {
+        if (now.tv_sec > start.tv_sec + 20 ||
+            (now.tv_sec == start.tv_sec + 20 && now.tv_nsec >= start.tv_nsec)) {
             errno = ETIMEDOUT;
             return -1;
         }
@@ -105,7 +106,7 @@ int main(int argc, char **argv)
     struct sockaddr_in local, peer;
     int server, fd = -1;
 
-    if (argc != 3 || strlen(argv[2]) > 20 ||
+    if (argc != 3 || !*argv[2] || strlen(argv[2]) > 20 ||
         (strcmp(argv[1], "server") && strcmp(argv[1], "client"))) {
         fprintf(stderr, "usage: udpdemo {server|client} token\n");
         return 2;

@@ -7,16 +7,13 @@
 #define ES_ENOEXEC           8
 #define ES_ENOSYS            38
 #define ES_ERESTARTSYS       (-512)
-#define ES_EINVAL            22
 #define ES_EAFNOSUPPORT      97
 #define ES_EPIPE             32
 #define ES_EPFNOSUPPORT      96
 #define ES_EPROTONOSUPPORT   93
-#define ES_ENOENT            2
 #define ES_EAGAIN            11
 #define ES_ETIMEDOUT         110
 #define ES_EBADF             9
-#define ES_ENOMEM            12
 #define ES_ENOTSOCK          88
 #define ES_EWOULDBLOCK       ES_EAGAIN
 #define ES_ENOTCONN          107

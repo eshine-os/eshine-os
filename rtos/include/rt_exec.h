@@ -9,6 +9,10 @@
 #define RT_EXEC_BASE (RT_RAM_BASE + 0x00C00000UL)
 #define RT_EXEC_END  (RT_EXEC_BASE + AS_BLOCK)
 
+/* Keep the static userland linker window in sync. */
+_Static_assert(RT_EXEC_BASE == 0x40C00000UL && RT_EXEC_END == 0x40E00000UL,
+               "update userland/linker.lds for the new exec window");
+
 /* Until commit, only EL1 can reach these pages through the pool alias. */
 struct rt_exec_image {
     u64 *pages;

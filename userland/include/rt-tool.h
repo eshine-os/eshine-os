@@ -17,6 +17,23 @@ static inline long tool_syscall(long nr, long a, long b, long c)
     return x0;
 }
 
+static inline int tool_positive(const char *s, unsigned limit, unsigned *out)
+{
+    unsigned value = 0;
+
+    for (; *s; s++) {
+        unsigned digit = *s - '0';
+
+        if (digit > 9 || digit > limit || value > (limit - digit) / 10)
+            return -1;
+        value = value * 10 + digit;
+    }
+    if (!value)
+        return -1;
+    *out = value;
+    return 0;
+}
+
 static inline int tool_streq(const char *a, const char *b)
 {
     while (*a && *a == *b) {

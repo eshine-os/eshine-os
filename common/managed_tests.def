@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
+/* Copyright (c) 2026 Julian Chu */
+MANAGED_TEST(utest, cmd_utest, 0)
+MANAGED_TEST(secprobe, cmd_secprobe, 0)
+MANAGED_TEST(atrandom, cmd_atrandom, 0)
+MANAGED_TEST(hamprobe, hamprobe, 0)
+MANAGED_TEST(initrespawn, cmd_initrespawn, 0)
+MANAGED_TEST(overflow, NULL, RT_U_OVERFLOW)
+MANAGED_TEST(pscioff, NULL, RT_U_PSCIOFF)
+MANAGED_TEST(pscireset, NULL, RT_U_PSCIRESET)

@@ -9,6 +9,12 @@
 #define ES_NR_fdopen      550
 #define ES_NR_fdclose     551
 #define ES_NR_fdread      552
+#define ES_NR_fdwrite     553
+#define ES_NR_fdcreate    554
+#define ES_NR_rlimit_self 583
+#define ES_EINVAL            22
+#define ES_ENOMEM            12
+#define ES_ENOENT            2
 #define ES_NR_admin_request 585
 #define ES_EINTR             4
 #define ES_EPERM             1

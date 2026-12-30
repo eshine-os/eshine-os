@@ -4,6 +4,8 @@
 #define RT_ADMIN_H
 
 /* Private VM0 rendezvous. No client-supplied identity or pointers. */
+#define RT_ADMIN_VERSION 1u
+
 enum rt_admin_action { RT_ADMIN_SUBMIT, RT_ADMIN_TAKE, RT_ADMIN_REPLY };
 enum {
     RT_ADMIN_HOST = 0x1000, RT_ADMIN_EXIT, RT_ADMIN_RESCUE,
