@@ -1,11 +1,19 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 Julian Chu -->
-# Opt-in test drivers
+# Tests and optional experiments
 
 Run from the repository root. Keep results under the worktree's ignored
 `.work/`. Guest launchers are external fixture adapters. These drivers do
 not install binaries or alter release images. Use exit zero only for verified
 success. Send diagnostics to stderr.
+
+| Entry point | Scope | Execution |
+| --- | --- | --- |
+| `bash tests/build/regression.sh` | Local HTTP downloads, stamps, archived HEAD builds, host units, cleanup | CI |
+| `python3 -m unittest discover -s tests/python -v` | Driver parsing and failure handling with simulated inputs | CI |
+| `make host-test` | C units and a separate guest MMIO harness | Included in build regression |
+| `make host-cov` | Same host binaries with coverage | Manual |
+| Benchmark, POSIX, soak and three-domain drivers | Guest measurements | Manual |
 
 ## Host
 
@@ -21,13 +29,14 @@ runs the sample launcher with one argument, either `ipcbench`, `context-switch`
 or `irq-latency`. Emit one integer microsecond duration per line for IPC round
 trip, thread handoff or interrupt delivery respectively. Measure in the guest.
 Output is a single JSON object following the wake-latency baseline with station,
-UTC date, environment, demo, loops, max_us, avg_us and nonempty half-open
+UTC date, environment, demo, loops, min_us, max_us, avg_us, nearest-rank p50_us, p95_us, p99_us and nonempty half-open
 millisecond buckets. Aperiodic probes omit period_ms.
 
 On a Python-equipped VM2 use the same command with `fio ./existing-file`
 (existing readable 64 MiB or larger fixture) or `iperf3 SERVER` (dedicated
 test peer) in place of the demo and launcher. Throughput replaces the latency
-fields with bytes_per_second or bits_per_second respectively.
+fields with bytes_per_second or bits_per_second respectively. Rates must be
+finite and positive. The single read-only fio job must read exactly 64 MiB.
 
 ## POSIX
 
@@ -37,8 +46,16 @@ open_posix_testsuite cases for VM0 and stage in a separate test image.
 ID to a launcher that resolves the staged executable and returns its PTS code.
 Reserve 126/127 for launch/missing errors. Omit --case for closeout. Archive
 JSONL stdout and update ltp/deviations.md. Any non-pass fails the run.
+Each row includes the inventory SHA-256 and optional `--ltp-revision`,
+`--vm-commit`, `--environment` and `--build-id` values. Unknown values
+are null. Status counts go to stderr. Listing validates only the inventory.
 
 ## Nightly
+
+Once sampling starts, the final JSON row reports PASS or FAIL, completed
+rounds, valid samples, elapsed seconds, first and last pool counts, peaks
+and net deltas. At least five samples are required. Allow time for four
+complete rounds after warmup. Use the process exit code for setup failures.
 
 Run `bash .agents/bin/run-bounded.sh --qemu python3 tests/soak.py ./fixture`
 with the outer command timeout disabled for the overnight job. The fixture
@@ -63,7 +80,8 @@ The script checks the version before acquiring the shared QEMU lock.
 Run from the repository root in the Linux build environment. These optional
 experiments emit JSON lines to stdout and retain the UART stream under
 `ESHINE_WORK`. Keep stdout alongside the serial log. Missing prerequisites
-stop the run. Gates 59 and 72–74 are unchanged.
+stop the run. The built-in fixtures and versioned smoke script use the same
+QEMU lock across linked worktrees.
 
 After the normal Linux bootstrap, run `make prepare-smoke && make prepare-8c4g`.
 
@@ -87,8 +105,9 @@ and the Linux Image and UDP initramfs required by Gate 54. Run
 `python3 tests/soak.py --qemu --seconds 28800 --interval 60`. The duration is
 a requested runtime, not a measured stability result. The 4c VM1 demo
 provides the shared-window fault probe absent from the full Linux guest.
-One QEMU session warms up once, then runs VM0 background jobs and a VM2
-server while the host drives VM1 revocation and recovery. Each round has
+One QEMU session warms up once, then runs hello and the UDP client in a
+VM0 foreground pipeline alongside a VM2 server. The host drives VM1
+revocation and recovery and checks both VM0 exit statuses. Each round has
 a 120-second deadline. Only VM1 may change generation, once per round.
 Samples after job completion track current Stage-2 allocations globally
 and by VM. Guest heap and socket usage are outside this adapter's scope.

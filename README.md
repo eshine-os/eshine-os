@@ -187,7 +187,7 @@ Additional design contracts: [file-service message capacities](docs/rtos-service
 
 Gate 56 requires a local toolchain image. Run `scripts/container.sh build` first or select an existing image with `ESHINE_CONTAINER_IMAGE`.
 
-Optional [three-domain experiments](tests/README.md#three-domain-experiments) cover 8c4g recovery and wake latency, plus a persistent 4c soak fixture. They run separately from CI.
+The [test matrix](tests/README.md) lists offline checks and guest prerequisites. Optional [three-domain experiments](tests/README.md#three-domain-experiments) cover 8c4g recovery and wake latency, plus a persistent 4c soak fixture. They run separately from CI.
 
 Key individual gates:
 
