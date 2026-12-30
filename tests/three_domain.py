@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import platform
 import re
-import secrets
+from qemu_lock import qemu_lock
+from percentiles import rank
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools/verify"))
 from gatesuite import recipes
 from gatesuite.artifacts import artifact_problems, load_env
 from gatesuite.fixtures import FullLinuxFixture, HostFixture
-from gatesuite.gates.full_linux import boot, host, running, shell, ticks
+from gatesuite.gates.full_linux import boot, host, running, shell, start_workers, ticks
 from gatesuite.session import QemuSession
 
 
@@ -38,7 +39,7 @@ def world(profile):
         raise SystemExit("BLOCKED\n" + "\n".join(missing))
     out = Path(tempfile.mkdtemp(dir=env.work, prefix="domains-"))
     fixture = FullLinuxFixture() if full else HostFixture()
-    with tempfile.TemporaryDirectory() as tmp:
+    with qemu_lock(env.run_dir), tempfile.TemporaryDirectory() as tmp:
         sock = str(Path(tmp) / "uart")
         cmd = fixture.qemu_args(env, sock)
         emit(profile=profile, host=platform.platform(), version=env.version,
@@ -139,7 +140,7 @@ def latency(data, count):
     series = [int(ns) for _, ns in rows]
     period = 10_000_000
     return dict(period_ns=period, samples=count, lateness_ns=series, max_ns=max(series),
-                p99_ns=sorted(series)[(99 * count - 1) // 100],
+                p99_ns=rank(sorted(series), 99),
                 late_periods=sum(n >= period for n in series),
                 missed=sum(n // period for n in series))
 
@@ -150,7 +151,7 @@ def realtime(s):
         recipes.attach_vm(s, 2, "# ")
         shell(s, "test $(uname -r) = 6.6.0")
         if loaded:
-            shell(s, "yes >/dev/null & a=$!; yes >/dev/null & b=$!; kill -0 $a $b")
+            start_workers(s)
             before = ticks(s)
         recipes.escape_pump(s)
         recipes.attach_vm(s, 1, "# ")
@@ -165,89 +166,6 @@ def realtime(s):
             recipes.escape_pump(s)
         emit(vm2_workers=2 if loaded else 0, vm1="6.6.0-rt15 FIFO50", **latency(data, 100))
     running(s)
-
-
-def exchange(s):
-    recipes.attach_vm(s, 1, "\nvm1> ")
-    p = recipes.shell_line(s, "xvm")
-    s.expect("xvm: got 'ping from vm0'", 30, start=p)
-    s.expect("xvm: acked", 30, start=p)
-    recipes.escape_pump(s)
-
-
-def revoke(s, env):
-    host(s, "xvmacl 1 off", "xvm: window revoked")
-    recipes.attach_vm(s, 1, "\nvm1> ")
-    p = recipes.shell_line(s, "xvm")
-    s.expect("vm1: faulted -> VM_DEAD", 30, start=p)
-    fault = bytes(s.buf[p:])
-    match = re.search(rb"fault: ESR=0x([0-9a-f]+) FAR=0x([0-9a-f]+) HPFAR=0x([0-9a-f]+)", fault)
-    assert match and b"xvm: acked" not in fault, fault
-    esr, far, hpfar = (int(x, 16) for x in match.groups())
-    assert esr >> 26 == 0x24 and esr & 63 == 6
-    assert far & ~4095 == hpfar << 8 == 0x41200000
-    recipes.wake_host(s, timeout_s=25)
-    generation(s, 1, "VM_DEAD")
-    host(s, "xvmacl 1 on", "xvm: window granted")
-    recipes.vm1_boot(s, env)
-    exchange(s)
-
-
-class Soak:
-    """One serial owner dispatches background jobs and joins them before sampling."""
-    def __init__(self, s, env):
-        self.s, self.env = s, env
-        self.boot = secrets.token_hex(12)
-        host(s, "vmnet on", "vmnet: private link enabled")
-        recipes.vm0_ready(s, env, attach=True)
-        recipes.escape_pump(s)
-        recipes.vm1_boot(s, env)
-        recipes.vm2_ready(s, env)
-        shell(s, "ifconfig eth0 10.0.0.2 netmask 255.255.255.0 up")
-        recipes.escape_pump(s)
-        self.generations = self.current()
-        self.round()  # Warm all three paths before the baseline.
-
-    def current(self):
-        return [generation(self.s, vm)[0] for vm in range(3)]
-
-    def pools(self):
-        s = self.s
-        assert self.current() == self.generations
-        samples = [tables(s, vm) for vm in range(3)]
-        assert len({row[2] for row in samples}) == 1
-        used = {f"vm{i}_tables": row[1] for i, row in enumerate(samples)}
-        used["stage2"] = samples[0][2]
-        return dict(boot=self.boot, generations=self.generations.copy(), used=used)
-
-    def round(self):
-        s = self.s
-        s.gate_deadline = time.monotonic() + 120
-        token = secrets.token_hex(5)
-        exchange(s)
-        recipes.attach_vm(s, 2, "~ # ")
-        p = recipes.shell_line(s, f"/bin/udpdemo server {token} & srv=$!")
-        s.expect(f"udp vm2 ready {token}", 15, start=p)
-        recipes.escape_pump(s)
-        recipes.attach_vm(s, 0, "ash> ")
-        p = recipes.shell_line(s, f"/bin/hello & job=$!; /bin/udpdemo client {token} & cli=$!")
-        s.expect(f"udp vm0 sent {token}", 15, start=p)
-        recipes.escape_pump(s)
-        revoke(s, self.env)
-        self.generations[1] += 1
-        for i in (1, 2):
-            for vm in (0, 2):
-                s.expect(f"udp vm{vm} round {i} verified {token}", 30, start=p)
-        s.expect("musl: hello from /bin/hello", 15, start=p)
-        recipes.attach_vm(s, 0, "ash> ")
-        shell(s, "wait $job && wait $cli")
-        recipes.escape_pump(s)
-        recipes.attach_vm(s, 2, "~ # ")
-        shell(s, "wait $srv")
-        recipes.escape_pump(s)
-        assert self.current() == self.generations
-        s.gate_deadline = None
-        s.buf.clear()  # QemuSession keeps the complete serial log on disk.
 
 
 if __name__ == "__main__":

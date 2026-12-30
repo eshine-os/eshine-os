@@ -116,6 +116,10 @@ def ticks(s):
     return values
 
 
+def start_workers(s):
+    shell(s, "yes >/dev/null & a=$!; yes >/dev/null & b=$!; kill -0 $a $b")
+
+
 @gate("74.rt.dual_domain", "VM0 hrtimer and VM1 FIFO under VM2 CPU load",
       fixture="8c4g", suites=("green", "8c4g"), artifacts=(), timeout_s=300, weight=5, timing=True)
 def dual_domain(ctx):
@@ -123,7 +127,7 @@ def dual_domain(ctx):
     boot(s)
     recipes.attach_vm(s, 2, "# ")
     shell(s, "test $(uname -r) = 6.6.0 && test ! -e /sys/kernel/realtime")
-    shell(s, "yes >/dev/null & a=$!; yes >/dev/null & b=$!; kill -0 $a $b")
+    start_workers(s)
     recipes.escape_pump(s)
 
     recipes.attach_vm(s, 1, "# ")

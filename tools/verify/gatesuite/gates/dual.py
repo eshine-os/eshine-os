@@ -187,10 +187,7 @@ def gate_dual_stage2_acl(ctx):
     _attach(ctx, 1, "\nvm1> ")
     p = ctx.mark()
     s.send("xvm\n")
-    s.expect("xvm: waiting for vm0", 45.0, start=p)
-    s.expect("xvm: got 'ping from vm0'", 45.0, start=p)
-    s.expect("xvm: acked", 30.0, start=p)
-    s.expect("vm1> ", 30.0, start=p)
+    recipes.expect_exchange(s, p)
     _release_host(ctx)
     recipes.wake_host(s, timeout_s=25.0)
 
@@ -201,17 +198,7 @@ def gate_dual_stage2_acl(ctx):
     p = ctx.mark()
     s.send("xvm\n")
     s.expect("vm1: faulted -> VM_DEAD", 30.0, start=p)
-    fault = s.buf[p:]
-    match = re.search(rb"fault: ESR=0x([0-9a-f]+) FAR=0x([0-9a-f]+) "
-                      rb"HPFAR=0x([0-9a-f]+)", fault)
-    assert match, "missing guest abort syndrome"
-    esr, far, hpfar = (int(value, 16) for value in match.groups())
-    assert esr >> 26 == 0x24 and esr & 0x3f == 0x06, (
-        "expected lower-EL data abort with L2 translation fault: ESR=%#x" % esr)
-    assert far & ~0xfff == 0x41200000 and hpfar << 8 == 0x41200000, (
-        "expected safeshm access fault: FAR=%#x HPFAR=%#x" % (far, hpfar))
-    assert b"xvm: got" not in fault and b"xvm: acked" not in fault, (
-        "guest accessed safeshm after revocation")
+    recipes.check_revocation(s.buf[p:])
     recipes.wake_host(s, timeout_s=25.0)
     p = ctx.mark()
     s.send("vmstat\n")

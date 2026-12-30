@@ -53,7 +53,9 @@ jobs:
       - name: shell & python syntax
         run: bash scripts/checks/syntax.sh
       - name: gate registry, ledger & Yocto release tests
-        run: python3 -m unittest discover -s tools/verify/tests -v
+        run: |
+          python3 -m unittest discover -s tools/verify/tests -v
+          python3 -m unittest discover -s tests/python -v
       - name: source archive and incremental builds
         run: bash tests/build/regression.sh
       - name: REUSE license compliance

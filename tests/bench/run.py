@@ -6,21 +6,37 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 import math
+from pathlib import Path
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from percentiles import rank
+
+
+def rate(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError("invalid throughput")
+    return value
 
 
 def _collect_fio(run, target):
-    data = json.loads(run("fio", "--readonly", "--name=read", "--rw=read",
+    path = Path(target)
+    if not path.is_file() or path.stat().st_size < 64 * 1024**2:
+        raise ValueError("fio requires an existing regular file of at least 64 MiB")
+    with path.open("rb"):
+        pass
+    data = json.loads(run("fio", "--readonly", "--allow_file_create=0", "--name=read", "--rw=read",
                           "--filename=" + target, "--size=64m", "--output-format=json"))
-    job = data["jobs"][0]
-    if job["error"]:
+    job, = data["jobs"]
+    if job["error"] != 0 or job["read"]["io_bytes"] != 64 * 1024**2:
         raise ValueError("fio job failed")
-    return {"bytes_per_second": job["read"]["bw_bytes"]}
+    return {"bytes_per_second": rate(job["read"]["bw_bytes"])}
 
 
 def _collect_iperf3(run, target):
     data = json.loads(run("iperf3", "-c", target, "-J"))
-    return {"bits_per_second": data["end"]["sum_received"]["bits_per_second"]}
+    return {"bits_per_second": rate(data["end"]["sum_received"]["bits_per_second"])}
 
 
 def _collect_samples(run, name, target):
@@ -28,7 +44,9 @@ def _collect_samples(run, name, target):
     if not samples or min(samples) < 0:
         raise ValueError("expected nonnegative integer microsecond samples")
     bins = Counter(x // 1000 for x in samples)
-    return dict(loops=len(samples), max_us=max(samples), avg_us=sum(samples) // len(samples),
+    samples.sort()
+    return dict(min_us=samples[0], p50_us=rank(samples, 50), p95_us=rank(samples, 95),
+                p99_us=rank(samples, 99), loops=len(samples), max_us=max(samples), avg_us=sum(samples) // len(samples),
                 buckets={f"{k}-{k+1}ms": bins[k] for k in sorted(bins)})
 
 
@@ -56,9 +74,10 @@ def main():
     parser.add_argument("--environment", required=True)
     parser.add_argument("--station", type=int, required=True)
     args = parser.parse_args()
-    result = collect(args.demo, args.target)
-    if any(not math.isfinite(v) or v <= 0 for k, v in result.items() if k.endswith("_per_second")):
-        parser.error("invalid throughput")
+    try:
+        result = collect(args.demo, args.target)
+    except (ValueError, KeyError, TypeError, OSError, OverflowError, subprocess.SubprocessError) as exc:
+        parser.error(f"{args.demo}: {exc}")
     print(json.dumps(dict(station=args.station, date=datetime.now(timezone.utc).date().isoformat(),
                           environment=args.environment, demo=args.demo, **result)))
 

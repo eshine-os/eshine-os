@@ -9,6 +9,7 @@ fixture could not be established and the affected gates are BLOCKED.
 from __future__ import annotations
 
 import os
+import re
 import time
 
 from .artifacts import Env
@@ -309,3 +310,23 @@ def linux_check(s, command: str, expected: str, timeout_s: float = 30.0) -> str:
     if expected not in output.splitlines():
         raise AssertionError(f"missing {expected!r} in {output[-800:]!r}")
     return output
+
+
+def expect_exchange(s, p):
+    s.expect("xvm: waiting for vm0", 45.0, start=p)
+    s.expect("xvm: got 'ping from vm0'", 45.0, start=p)
+    s.expect("xvm: acked", 30.0, start=p)
+    s.expect("vm1> ", 30.0, start=p)
+
+
+def check_revocation(fault):
+    match = re.search(rb"fault: ESR=0x([0-9a-f]+) FAR=0x([0-9a-f]+) "
+                      rb"HPFAR=0x([0-9a-f]+)", fault)
+    assert match, "missing guest abort syndrome"
+    esr, far, hpfar = (int(value, 16) for value in match.groups())
+    assert esr >> 26 == 0x24 and esr & 0x3f == 0x06, (
+        "expected lower-EL data abort with L2 translation fault: ESR=%#x" % esr)
+    assert far & ~0xfff == 0x41200000 and hpfar << 8 == 0x41200000, (
+        "expected safeshm access fault: FAR=%#x HPFAR=%#x" % (far, hpfar))
+    assert b"xvm: got" not in fault and b"xvm: acked" not in fault, (
+        "guest accessed safeshm after revocation")

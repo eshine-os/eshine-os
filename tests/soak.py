@@ -26,7 +26,8 @@ def main():
         return subprocess.check_output([args.adapter, action], timeout=120, text=True)
 
     if args.qemu:
-        from three_domain import Soak, world
+        from three_domain import world
+        from soak_qemu import Soak
         with world("4c") as (s, env):
             fixture = Soak(s, env)
             run(args, fixture.pools, fixture.round)
@@ -38,9 +39,11 @@ def main():
 def run(args, snapshot, workload):
     history = deque(maxlen=5)
     start = time.monotonic()
-    rounds = 0
+    rounds = samples = 0
+    first, peaks = {}, {}
 
     def sample():
+        nonlocal samples
         data = snapshot()
         pools = data["used"]
         print(json.dumps(dict(rounds=rounds, elapsed=time.monotonic() - start,
@@ -51,6 +54,10 @@ def run(args, snapshot, workload):
         if history and (history[0]["boot"] != data["boot"] or
                         history[0]["used"].keys() != pools.keys()):
             raise RuntimeError("boot or pool set changed")
+        samples += 1
+        for name, value in pools.items():
+            first.setdefault(name, value)
+            peaks[name] = max(value, peaks.get(name, 0))
         history.append(data)
         if len(history) == history.maxlen:
             for name in pools:
@@ -58,18 +65,27 @@ def run(args, snapshot, workload):
                 if all(a <= b for a, b in zip(counts, counts[1:])) and counts[-1] > counts[0]:
                     raise RuntimeError(f"monotonic pool growth: {name} {counts}")
 
-    sample()
-    last = start
-    while time.monotonic() - start < args.seconds:
-        workload()
-        rounds += 1
-        if time.monotonic() - last >= args.interval or time.monotonic() - start >= args.seconds:
-            sample()
-            last = time.monotonic()
-    if not rounds:
-        raise RuntimeError("no workload completed")
-    if len(history) < history.maxlen:
-        raise RuntimeError("insufficient pool samples")
+    result = "FAIL"
+    try:
+        sample()
+        last = start
+        while time.monotonic() - start < args.seconds:
+            workload()
+            rounds += 1
+            if time.monotonic() - last >= args.interval or time.monotonic() - start >= args.seconds:
+                sample()
+                last = time.monotonic()
+        if not rounds:
+            raise RuntimeError("no workload completed")
+        if len(history) < history.maxlen:
+            raise RuntimeError("insufficient pool samples")
+        result = "PASS"
+    finally:
+        last_used = history[-1]["used"] if history else {}
+        print(json.dumps(dict(result=result, rounds=rounds, samples=samples,
+                              elapsed_seconds=time.monotonic() - start,
+                              first=first, last=last_used, peaks=peaks,
+                              delta={k: v - first[k] for k, v in last_used.items()})), flush=True)
 
 
 if __name__ == "__main__":
