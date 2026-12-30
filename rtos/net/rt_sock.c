@@ -332,8 +332,7 @@ int rt_fd_socket(struct rt_proc *p, int udp)
         file->coid = status;
     rt_daif_load(d);
     if (status > 0) {
-        fd_zero(&req, sizeof(req));
-        req.op = udp ? RT_FDOP_UDP_OPEN : RT_FDOP_SOCKET;
+        rt_fdreq_init(&req, udp ? RT_FDOP_UDP_OPEN : RT_FDOP_SOCKET, 0, NULL);
         status = (int)rt_msg_send_fd(NULL, file, &req, NULL, 0, 100u);
     }
     if (status < 0) {
@@ -361,19 +360,12 @@ static long sock_request(struct rt_open_file *file, u32 op, u32 rsv,
                          const char *path)
 {
     struct rt_fdreq req;
-    u32 i;
 
-    fd_zero(&req, sizeof(req));
-    req.op = op;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, op, file->ocb, path);
     if (op == RT_FDOP_LISTEN)
         req.a = rsv;
     else
         req.rsv = rsv;
-    if (path) {
-        for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
-            req.data[i] = path[i];
-    }
     return rt_msg_send_fd(file, NULL, &req, NULL, 0, 100u);
 }
 
@@ -426,9 +418,7 @@ int rt_fd_accept(struct rt_proc *p, int fd)
         accepted->coid = listener->coid;
     rt_daif_load(d);
     if (status == 0) {
-        fd_zero(&req, sizeof(req));
-        req.op = RT_FDOP_ACCEPT;
-        req.ocb = listener->ocb;
+        rt_fdreq_init(&req, RT_FDOP_ACCEPT, listener->ocb, NULL);
         status = (int)rt_msg_send_fd(listener, accepted, &req, NULL, 0, 100u);
     }
     rt_fd_put(listener);

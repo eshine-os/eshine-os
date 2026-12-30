@@ -152,10 +152,10 @@ void rt_crash_show(void)
             rt_puts_hex("  #", j, " pc=0x");
             rt_puts_hex("", c->pc[j], "\n");
         }
-        rt_puts_u64("  x0 0x", c->x[0], "");
-        rt_puts_u64(" x1 0x", c->x[1], "");
-        rt_puts_u64(" x2 0x", c->x[2], "");
-        rt_puts_u64(" x29 0x", c->x[6], "\n");
+        rt_puts_hex("  x0 0x", c->x[0], "");
+        rt_puts_hex(" x1 0x", c->x[1], "");
+        rt_puts_hex(" x2 0x", c->x[2], "");
+        rt_puts_hex(" x29 0x", c->x[6], "\n");
     }
 }
 

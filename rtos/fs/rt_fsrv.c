@@ -116,6 +116,15 @@ static void fd_copy_path(char *dst, const char *src, u32 cap)
     dst[i] = '\0';
 }
 
+void rt_fdreq_init(struct rt_fdreq *req, u32 op, u32 ocb, const char *path)
+{
+    fd_zero(req, sizeof(*req));
+    req->op = op;
+    req->ocb = ocb;
+    if (path)
+        fd_copy_path(req->data, path, sizeof(req->data));
+}
+
 static bool fd_is_proc_dir(const char *path)
 {
     return path[0] == '/' && path[1] == 'p' && path[2] == 'r' &&
@@ -527,7 +536,6 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
     struct rt_open_file *file;
     struct rt_fdreq req;
     int fd, status;
-    u32 i;
     u64 d;
 
     if (!p)
@@ -559,11 +567,8 @@ static int fd_open_request(struct rt_proc *p, const char *path, u32 op,
     rt_daif_load(d);
 
     if (status > 0) {
-        fd_zero(&req, sizeof(req));
-        req.op = op;
+        rt_fdreq_init(&req, op, 0, path);
         req.rsv = req_rsv;
-        for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
-            req.data[i] = path[i];
         status = (int)rt_msg_send_fd(NULL, file, &req, NULL, 0, SRV_TICKS);
     }
     if (status < 0) {
@@ -611,9 +616,7 @@ long rt_fd_read_file(struct rt_open_file *file, char *kbuf, u32 len)
     struct rt_fdreq req;
     long status;
 
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_READ;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_READ, file->ocb, NULL);
     if (len > RT_FD_RDATA)
         len = RT_FD_RDATA;
     req.a = len;
@@ -639,9 +642,7 @@ long rt_fd_write_file(struct rt_open_file *file, const char *kbuf, u32 len)
     long status;
     u32 i;
 
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_WRITE;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_WRITE, file->ocb, NULL);
     req.rsv = file->append ? RT_FDWRITE_APPEND : 0u;
     if (len > RT_FD_DATA)
         len = RT_FD_DATA;
@@ -678,10 +679,8 @@ long rt_fd_ramfs_mmap_page(struct rt_proc *p, int fd, u32 file_off,
         rt_fd_put(file);
         return -ES_EINVAL;
     }
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_MMAP_PAGE;
+    rt_fdreq_init(&req, RT_FDOP_MMAP_PAGE, file->ocb, NULL);
     req.a = file_off;
-    req.ocb = file->ocb;
     req.rsv = check_eof ? 1u : 0u;
     for (i = 0; i < 8; i++)
         req.data[i] = (char)((dst_pa >> (i * 8)) & 0xFFu);
@@ -698,11 +697,9 @@ static long fd_seek_impl(struct rt_proc *p, int fd, u64 off, u32 whence)
 
     if (!file)
         return -9;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_SEEK;
+    rt_fdreq_init(&req, RT_FDOP_SEEK, file->ocb, NULL);
     req.a = (u32)off;
     req.rsv = whence;
-    req.ocb = file->ocb;
     status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
     rt_fd_put(file);
     return status;
@@ -727,7 +724,6 @@ long rt_fd_mkdir(struct rt_proc *p, const char *kpath)
 {
     struct rt_fdreq req;
     int coid, r;
-    u32 i;
 
     if (!p || !kpath)
         return -ES_EINVAL;
@@ -736,11 +732,7 @@ long rt_fd_mkdir(struct rt_proc *p, const char *kpath)
     coid = fd_route_open(kpath);
     if (coid < 0)
         return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_MKDIR;
-    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
-        req.data[i] = kpath[i];
-    req.data[i] = '\0';
+    rt_fdreq_init(&req, RT_FDOP_MKDIR, 0, kpath);
     r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
     rt_msg_conn_detach(coid);
     return r;
@@ -750,7 +742,6 @@ long rt_fd_unlink_flags(struct rt_proc *p, const char *kpath, u32 flags)
 {
     struct rt_fdreq req;
     int coid, r;
-    u32 i;
 
     if (!p || !kpath)
         return -ES_EINVAL;
@@ -759,12 +750,8 @@ long rt_fd_unlink_flags(struct rt_proc *p, const char *kpath, u32 flags)
     coid = fd_route_open(kpath);
     if (coid < 0)
         return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_UNLINK;
+    rt_fdreq_init(&req, RT_FDOP_UNLINK, 0, kpath);
     req.rsv = (flags & ES_AT_REMOVEDIR) ? RT_FDUNLINK_DIR : 0u;
-    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
-        req.data[i] = kpath[i];
-    req.data[i] = '\0';
     r = (int)rt_msg_send(coid, &req, sizeof(req), NULL, 0, CLOSE_TICKS);
     rt_msg_conn_detach(coid);
     return r;
@@ -830,9 +817,7 @@ long rt_fd_truncate(struct rt_proc *p, int fd, u32 length)
         rt_fd_put(file);
         return -ES_EISDIR;
     }
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_TRUNCATE;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_TRUNCATE, file->ocb, NULL);
     req.a = length;
     status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
     rt_fd_put(file);
@@ -853,8 +838,7 @@ long rt_fd_dir(struct rt_proc *p, int index, char *kpath, u32 len)
     coid = rt_msg_name_open("/dev/ramfs");
     if (coid < 0)
         return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_READDIR;
+    rt_fdreq_init(&req, RT_FDOP_READDIR, 0, NULL);
     req.a = (u32)index;
     r = rt_msg_send(coid, &req, sizeof(req), kpath, len, SRV_TICKS);
     rt_msg_conn_detach(coid);
@@ -879,9 +863,7 @@ long rt_fd_poll(struct rt_proc *p, int fd)
 
     if (!file)
         return -9;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_POLL;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_POLL, file->ocb, NULL);
     status = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
     rt_fd_put(file);
     return status;
@@ -949,9 +931,7 @@ long rt_fd_getdents64(struct rt_proc *p, int fd, char *ubuf, u32 len)
         r = -1;
         goto out;
     }
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_READDIR;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_READDIR, file->ocb, NULL);
     req.a = snapshot.dircur;
     fd_zero(kname, sizeof(kname));
     r = rt_msg_send_fd(file, NULL, &req, kname, sizeof(kname),
@@ -995,7 +975,6 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
     struct rt_fdreq req;
     int coid;
     long r;
-    u32 i;
 
     if (!p || !kpath)
         return -22;
@@ -1004,11 +983,7 @@ long rt_fd_fstatat(struct rt_proc *p, const char *kpath, u32 *mode,
     coid = fd_route_open(kpath);
     if (coid < 0)
         return coid;
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_STAT;
-    for (i = 0; i + 1 < RT_FD_DATA && kpath[i]; i++)
-        req.data[i] = kpath[i];
-    req.data[i] = '\0';
+    rt_fdreq_init(&req, RT_FDOP_STAT, 0, kpath);
     r = rt_msg_send(coid, &req, sizeof(req), NULL, 0, SRV_TICKS);
     rt_msg_conn_detach(coid);
     if (r < 0)
@@ -1046,9 +1021,7 @@ long rt_fd_fstat(struct rt_proc *p, int fd, u32 *mode, u32 *size,
     }
     if (path_out && path_cap)
         fd_copy_path(path_out, file->path, path_cap);
-    fd_zero(&req, sizeof(req));
-    req.op = RT_FDOP_FSTAT;
-    req.ocb = file->ocb;
+    rt_fdreq_init(&req, RT_FDOP_FSTAT, file->ocb, NULL);
     r = rt_msg_send_fd(file, NULL, &req, NULL, 0, SRV_TICKS);
     rt_fd_put(file);
     if (r < 0)

@@ -32,6 +32,7 @@ long rt_proc_child_alive(struct rt_proc *p, int pid);
 void rt_srv_boot(rt_task_t *shell);
 /* FD table operations shared by the file, socket, and pipe clients. */
 void fd_zero(void *dst, u32 n);
+void rt_fdreq_init(struct rt_fdreq *req, u32 op, u32 ocb, const char *path);
 typedef void (*rt_fd_handler)(int, struct rt_recvinfo, struct rt_fdreq);
 void rt_fdsrv_run(const char *path, rt_fd_handler handle, u64 timeout,
                   void (*idle)(void));

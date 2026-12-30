@@ -39,40 +39,22 @@ static u32  slog_gen;
 static u32  slog_kcursor;
 static u32  slog_echo = 1;
 
-static void slog_req_zero(struct rt_fdreq *req)
-{
-    u32 i;
-
-    for (i = 0; i < sizeof(*req) / 4u; i++)
-        ((u32 *)req)[i] = 0;
-}
-
 static long slog_req(u32 op, u32 a, u32 ocb, u32 rsv, const char *path,
                      const char *wdata, u32 wlen, char *rdata, u32 rlen)
 {
     struct rt_fdreq req;
-    long r;
 
-    slog_req_zero(&req);
-    req.op = op;
+    rt_fdreq_init(&req, op, ocb, path);
     req.a = a;
-    req.ocb = ocb;
     req.rsv = rsv;
-    if (path) {
-        u32 i;
-
-        for (i = 0; i + 1 < RT_FD_DATA && path[i]; i++)
-            req.data[i] = path[i];
-        req.data[i] = '\0';
-    } else if (wdata) {
+    if (!path && wdata) {
         u32 i;
 
         for (i = 0; i < wlen && i < RT_FD_DATA; i++)
             req.data[i] = wdata[i];
         req.a = wlen;
     }
-    r = rt_msg_send(slog_coid, &req, sizeof(req), rdata, rlen, SLOG_TICKS);
-    return r;
+    return rt_msg_send(slog_coid, &req, sizeof(req), rdata, rlen, SLOG_TICKS);
 }
 
 static void slog_file_append(const char *buf, u32 len)

@@ -17,39 +17,15 @@ SECTIONS
     /* Separate executable and writable user pages at a page boundary. */
     .user BOOT_SP : {
         __user_start = .;
-        rtos/user/rt_shell.o(.text* .rodata*)
-        rtos/user/rt_init.o(.text* .rodata*)
-        rtos/user/rt_admin.o(.text* .rodata*)
-        rtos/user/rt_rescue.o(.text* .rodata*)
-        common/shell_core_rt.o(.text* .rodata*)
-        rtos/user/ux_demos_core.o(.text* .rodata*)
-        rtos/user/ux_demos_posix.o(.text* .rodata*)
-        rtos/user/ux_elf.o(.text* .rodata*)
-        rtos/user/ux_svc_gov.o(.text* .rodata*)
+        EL0(.text* .rodata*)
         . = ALIGN(4096);
     } :user
     .user.data : {
         __user_rw_start = .;
-        rtos/user/rt_shell.o(.data*)
-        rtos/user/rt_init.o(.data*)
-        rtos/user/rt_admin.o(.data*)
-        rtos/user/rt_rescue.o(.data*)
-        common/shell_core_rt.o(.data*)
-        rtos/user/ux_demos_core.o(.data*)
-        rtos/user/ux_demos_posix.o(.data*)
-        rtos/user/ux_elf.o(.data*)
-        rtos/user/ux_svc_gov.o(.data*)
+        EL0(.data*)
         . = ALIGN(8);
         __user_bss_start = .;
-        rtos/user/rt_shell.o(.bss* COMMON)
-        rtos/user/rt_init.o(.bss* COMMON)
-        rtos/user/rt_admin.o(.bss* COMMON)
-        rtos/user/rt_rescue.o(.bss* COMMON)
-        common/shell_core_rt.o(.bss* COMMON)
-        rtos/user/ux_demos_core.o(.bss* COMMON)
-        rtos/user/ux_demos_posix.o(.bss* COMMON)
-        rtos/user/ux_elf.o(.bss* COMMON)
-        rtos/user/ux_svc_gov.o(.bss* COMMON)
+        EL0(.bss* COMMON)
         . = ALIGN(4096);
         __user_bss_end = .;
         __user_end = .;

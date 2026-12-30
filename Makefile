@@ -308,16 +308,19 @@ $(BOARD_DIR)/guest2.bin: $(BOARD_DIR)/guest2.elf | guest2.elf
 	$(CROSS)objcopy -O binary $< $@
 
 RT_CFLAGS := $(CFLAGS) $(BOARD_CFLAGS) -Irtos
+RT_EL0 := rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/rt_admin.o \
+          rtos/user/rt_rescue.o common/shell_core_rt.o rtos/user/ux_demos_core.o \
+          rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o
 RT_INPUTS := guest/drivers/virtio_blk_rt.o rtos/arch/arm64/start.o rtos/arch/arm64/vec.o rtos/kernel/rt_sched.o rtos/kernel/rt_task.o \
 	rtos/mm/rt_mm0.o rtos/syscall/rt_syscall.o rtos/syscall/sys_proc.o rtos/syscall/sys_exec.o rtos/syscall/sys_demo.o rtos/syscall/sys_admin.o rtos/syscall/sys_mm.o \
 	rtos/syscall/sys_ipc.o rtos/syscall/sys_fs.o rtos/syscall/sys_time.o \
-          rtos/drivers/rt_uart.o rtos/user/rt_shell.o rtos/user/rt_init.o rtos/user/rt_admin.o rtos/user/rt_rescue.o rtos/user/ux_demos_core.o rtos/user/ux_demos_posix.o rtos/user/ux_elf.o rtos/user/ux_svc_gov.o \
+          rtos/drivers/rt_uart.o $(RT_EL0) \
           rtos/kernel/rt_main.o rtos/arch/arm64/rt_fp.o \
           rtos/kernel/rt_sync.o rtos/ipc/rt_ipc.o rtos/kernel/rt_demo.o rtos/kernel/rt_timer.o \
           rtos/mm/rt_as.o rtos/ipc/rt_msg.o rtos/fs/rt_fsrv.o rtos/drivers/rt_tty.o rtos/fs/rt_ramfs.o rtos/fs/ramfs.o \
           rtos/kernel/rt_sig.o rtos/ipc/rt_shm.o rtos/ipc/rt_mq.o rtos/ipc/rt_pipe.o rtos/drivers/rt_blk.o \
           rtos/kernel/rt_thr.o rtos/drivers/rt_rng.o rtos/fs/rt_procfs.o rtos/diag/rt_slog.o rtos/kernel/rt_part.o rtos/diag/rt_crash.o rtos/ipc/rt_xvm.o \
-          rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o common/shell_core_rt.o
+          rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o
 RTOBJS := $(addprefix $(BOARD_DIR)/,$(RT_INPUTS))
 
 # Keep demo rebuilds explicit so a clean build can use the shipped binaries
@@ -364,9 +367,13 @@ $(BOARD_DIR)/rtos/%.o: rtos/%.c rtos/rtos.h
 	$(CC) $(RT_CFLAGS) -c -o $@ $<
 
 # Resolve the exact EL0 object selectors relative to this board's tree.
-$(BOARD_DIR)/rtos.elf: $(RTOBJS) rtos/linker.ld $(RESOURCE_DIR)/layout.ld
+$(BOARD_DIR)/rtos.ld: rtos/linker.ld Makefile
+	@mkdir -p $(@D)
+	$(CC) -E -P -x c -undef '-DEL0(sections)=$(foreach obj,$(RT_EL0),$(obj)(sections))' $< -o $@
+
+$(BOARD_DIR)/rtos.elf: $(RTOBJS) $(BOARD_DIR)/rtos.ld $(RESOURCE_DIR)/layout.ld
 	cd $(BOARD_DIR) && $(CC) -nostdlib -Wl,--build-id=none,--no-warn-rwx-segments \
-		-T $(abspath $(RESOURCE_DIR)/layout.ld) -T $(abspath rtos/linker.ld) -o rtos.elf $(RT_INPUTS)
+		-T $(abspath $(RESOURCE_DIR)/layout.ld) -T rtos.ld -o rtos.elf $(RT_INPUTS)
 $(BOARD_DIR)/rtos.bin: $(BOARD_DIR)/rtos.elf | rtos.elf
 	$(CROSS)objcopy -O binary $< $@
 

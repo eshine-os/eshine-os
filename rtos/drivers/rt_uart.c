@@ -147,49 +147,39 @@ void rt_puts(const char *s)
     rt_spin_unlock(&puts_lk, d);
 }
 
+static void format_number(char *line, u32 cap, const char *pfx, u64 v,
+                          u32 base, const char *sfx)
+{
+    char digits[20];
+    u32 i = 0, n = 0;
+
+    do {
+        digits[i++] = "0123456789abcdef"[v % base];
+        v /= base;
+    } while (v);
+    while (*pfx && n < cap - 1)
+        line[n++] = *pfx++;
+    while (i && n < cap - 1)
+        line[n++] = digits[--i];
+    while (*sfx && n < cap - 1)
+        line[n++] = *sfx++;
+    line[n] = '\0';
+}
+
 void rt_puts_u64(const char *pfx, u64 v, const char *sfx)
 {
-    char digits[24];
-    unsigned int i = sizeof(digits) - 1;
+    char line[96];
 
-    digits[i] = '\0';
-    do {
-        digits[--i] = (char)('0' + (v % 10));
-        v /= 10;
-    } while (v);
-    {
-        char line[96];
-        unsigned int n = 0, j;
-
-        for (j = 0; pfx[j] && n < sizeof(line) - 1; j++)
-            line[n++] = pfx[j];
-        for (j = i; digits[j] && n < sizeof(line) - 1; j++)
-            line[n++] = digits[j];
-        for (j = 0; sfx[j] && n < sizeof(line) - 1; j++)
-            line[n++] = sfx[j];
-        line[n] = '\0';
-        rt_puts(line);
-    }
+    format_number(line, sizeof(line), pfx, v, 10, sfx);
+    rt_puts(line);
 }
 
 /* A panic may interrupt the lock holder. Write directly to the UART. */
 void rt_puts_hex(const char *pfx, u64 v, const char *sfx)
 {
     char line[64];
-    unsigned int n = 0, j;
-    static const char hex[] = "0123456789abcdef";
-    int k;
 
-    for (j = 0; pfx[j] && n < sizeof(line) - 1; j++)
-        line[n++] = pfx[j];
-    for (k = 60; k > 0; k -= 4)
-        if ((v >> k) & 0xFu)
-            break;
-    for (; k >= 0 && n < sizeof(line) - 1; k -= 4)
-        line[n++] = hex[(v >> k) & 0xFu];
-    for (j = 0; sfx[j] && n < sizeof(line) - 1; j++)
-        line[n++] = sfx[j];
-    line[n] = '\0';
+    format_number(line, sizeof(line), pfx, v, 16, sfx);
     puts_uart(line);
 }
 
