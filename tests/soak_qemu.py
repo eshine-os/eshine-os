@@ -64,7 +64,10 @@ class Soak:
         s.expect(f"udp vm2 ready {token}", 15, start=p)
         recipes.escape_pump(s)
         recipes.attach_vm(s, 0, "ash> ")
-        p = recipes.shell_line(s, f"/bin/hello & job=$!; /bin/udpdemo client {token} & cli=$!")
+        # ash opens /dev/null for background jobs. VM0 has no such device.
+        # A foreground pipeline runs both children and reaps them together.
+        p = recipes.shell_line(s, "{ /bin/hello && echo hello-$?; } >&2 | "
+                               f"/bin/udpdemo client {token}; echo client-$?")
         s.expect(f"udp vm0 sent {token}", 15, start=p)
         recipes.escape_pump(s)
         revoke(s, self.env)
@@ -73,9 +76,8 @@ class Soak:
             for vm in (0, 2):
                 s.expect(f"udp vm{vm} round {i} verified {token}", 30, start=p)
         s.expect("musl: hello from /bin/hello", 15, start=p)
-        recipes.attach_vm(s, 0, "ash> ")
-        shell(s, "wait $job && wait $cli")
-        recipes.escape_pump(s)
+        s.expect("hello-0", 15, start=p)
+        s.expect("client-0", 15, start=p)
         recipes.attach_vm(s, 2, "~ # ")
         shell(s, "wait $srv")
         recipes.escape_pump(s)
