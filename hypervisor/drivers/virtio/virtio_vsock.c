@@ -85,7 +85,7 @@ bool virtio_vsock_acl_allowed(u64 src_cid, u64 dst_cid, u32 dst_port)
 
 static bool vsock_live(const struct virtio_vsock *vs)
 {
-    return virtio_ready(vs->status);
+    return virtio_ready(vs->regs.status);
 }
 
 static struct eshine_vm *vm_by_cid(u64 cid)
@@ -186,7 +186,7 @@ static void vsock_drain_rx(struct eshine_vm *vm)
         }
         vs->vq[0].last_avail++;
         pending--;
-        vs->int_pend = 1u;
+        vs->regs.int_pend = 1u;
     }
 }
 
@@ -430,7 +430,7 @@ static void vsock_process_tx(struct eshine_vm *vm,
     if (!virtq_map(vm, vs->vq[1].pfn, vs->vq[1].num,
                    VIRTIO_VSOCK_QUEUE_MAX, &q) ||
         !virtq_avail_pending(&q, vs->vq[1].last_avail, &pending)) {
-        vs->status |= VIRTIO_STATUS_FAILED;
+        vs->regs.status |= VIRTIO_STATUS_FAILED;
         vs->bad_desc++;
         return;
     }
@@ -462,9 +462,16 @@ static void vsock_process_tx(struct eshine_vm *vm,
         }
         virtq_push_used(&q, head, 0);
         vs->vq[1].last_avail++;
-        vs->int_pend = 1u;
+        vs->regs.int_pend = 1u;
     }
 }
+
+static const struct virtio_caps vsock_caps = {
+    .device_id = VIRTIO_VSOCK_DEVICE_ID,
+    .features = 0u,
+    .queues = VIRTIO_VSOCK_QUEUES,
+    .queue_max = VIRTIO_VSOCK_QUEUE_MAX,
+};
 
 static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val,
                                struct vsock_defer_log *dlog)
@@ -472,57 +479,22 @@ static void vsock_write_locked(struct eshine_vm *vm, u64 off, u64 val,
     struct virtio_vsock *vs = &vm->vsock;
 
     switch (off) {
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        vs->dev_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        vs->drv_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEATURES:
-        if (!vs->drv_feat_sel)
-            vs->drv_features = 0u;
-        return;
-    case VIRTIO_REG_QUEUE_SEL:
-        vs->queue_sel = (u32)val;
-        return;
-    case VIRTIO_REG_QUEUE_NUM:
-        if (vs->queue_sel < VIRTIO_VSOCK_QUEUES &&
-            virtq_size_valid((u32)val, VIRTIO_VSOCK_QUEUE_MAX))
-            vs->vq[vs->queue_sel].num = (u32)val;
-        else
-            vs->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        if ((u32)val == VIRTQ_PAGE_SIZE)
-            vs->queue_align = (u32)val;
-        else
-            vs->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_PFN:
-        if (vs->queue_sel < VIRTIO_VSOCK_QUEUES) {
-            vs->vq[vs->queue_sel].pfn = (u32)val;
-            vs->vq[vs->queue_sel].last_avail = 0u;
-        }
-        return;
     case VIRTIO_REG_QUEUE_NOTIFY:
         if ((u32)val == 0u)
             vsock_drain_rx(vm);
         else if ((u32)val == 1u)
             vsock_process_tx(vm, dlog);
         return;
-    case VIRTIO_REG_INT_ACK:
-        vs->int_pend &= ~((u32)val & 1u);
-        return;
     case VIRTIO_REG_STATUS:
         if (val == 0UL) {
             conn_close_for_cid(VIRTIO_VSOCK_CID_VM(vm->vmid));
             memset(vs, 0, sizeof(*vs));
         } else {
-            vs->status = virtio_status_write(vs->status, val);
+            vs->regs.status = virtio_status_write(vs->regs.status, val);
         }
         return;
     default:
-        return;
+        virtio_regs_write(&vs->regs, vs->vq, vsock_caps, off, val);
     }
 }
 
@@ -530,42 +502,13 @@ static u64 vsock_read_locked(const struct eshine_vm *vm, u64 off)
 {
     const struct virtio_vsock *vs = &vm->vsock;
 
-    switch (off) {
-    case VIRTIO_REG_MAGIC:
-        return 0x74726976UL;
-    case VIRTIO_REG_VERSION:
-        return 1UL;
-    case VIRTIO_REG_DEVICE_ID:
-        return VIRTIO_VSOCK_DEVICE_ID;
-    case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;
-    case VIRTIO_REG_DEV_FEATURES:
-        return 0UL;
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        return vs->dev_feat_sel;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        return vs->drv_feat_sel;
-    case VIRTIO_REG_QUEUE_SEL:
-        return vs->queue_sel;
-    case VIRTIO_REG_QUEUE_NUM_MAX:
-        return vs->queue_sel < VIRTIO_VSOCK_QUEUES
-                   ? VIRTIO_VSOCK_QUEUE_MAX : 0UL;
-    case VIRTIO_REG_QUEUE_PFN:
-        return vs->queue_sel < VIRTIO_VSOCK_QUEUES
-                   ? vs->vq[vs->queue_sel].pfn : 0UL;
-    case VIRTIO_REG_INT_STATUS:
-        return vs->int_pend & 1UL;
-    case VIRTIO_REG_STATUS:
-        return vs->status;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        return vs->queue_align;
-    default:
-        if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + 8UL) {
-            u64 cid = VIRTIO_VSOCK_CID_VM(vm->vmid);
-            return cid >> ((off - VIRTIO_REG_CONFIG) * 8UL);
-        }
-        return 0UL;
+    if (off < VIRTIO_REG_CONFIG)
+        return virtio_regs_read(&vs->regs, vs->vq, vsock_caps, off);
+    if (off < VIRTIO_REG_CONFIG + 8UL) {
+        u64 cid = VIRTIO_VSOCK_CID_VM(vm->vmid);
+        return cid >> ((off - VIRTIO_REG_CONFIG) * 8UL);
     }
+    return 0UL;
 }
 
 void virtio_vsock_reset(struct eshine_vm *vm)
@@ -624,7 +567,7 @@ bool virtio_vsock_irq_ready(const struct eshine_vm *vm)
     if (!vm || vm->vmid >= ESHINE_MAX_VMS)
         return false;
     u64 flags = virtio_spin_lock(&vsock_lock);
-    bool ready = vsock_live(&vm->vsock) && ((vm->vsock.int_pend & 1u) != 0u);
+    bool ready = vsock_live(&vm->vsock) && ((vm->vsock.regs.int_pend & 1u) != 0u);
     virtio_spin_unlock(&vsock_lock, flags);
     return ready;
 }

@@ -132,18 +132,18 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
     blk_processing[vmid] = true;
 
     for (;;) {
-        u32 n = vt->queue_num;
+        u32 n = vt->vq.num;
         struct virtq_view q;
         u16 pending, head;
         u32 type = 0, data_len = 0;
         u64 sector = 0;
         u8 *data = NULL, *status = NULL;
 
-        if (!n || !vt->queue_pfn)
+        if (!n || !vt->vq.pfn)
             break;
-        if (!virtq_map(vm, vt->queue_pfn, n, VIRTIO_QUEUE_MAX, &q) ||
-            !virtq_avail_pending(&q, vt->last_avail, &pending)) {
-            vt->status |= VIRTIO_STATUS_FAILED;
+        if (!virtq_map(vm, vt->vq.pfn, n, VIRTIO_QUEUE_MAX, &q) ||
+            !virtq_avail_pending(&q, vt->vq.last_avail, &pending)) {
+            vt->regs.status |= VIRTIO_STATUS_FAILED;
             dlog->bad_ring = true;
             if (*first_err_out == VIRTIO_IO_OK ||
                 *first_err_out == VIRTIO_IO_BUSY)
@@ -153,7 +153,7 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
         if (pending == 0u)
             break;
 
-        head = q.avail[2 + (vt->last_avail & (n - 1))];
+        head = q.avail[2 + (vt->vq.last_avail & (n - 1))];
         if (!blk_decode_chain(vm, q.desc, n, head, &type, &sector,
                               &data, &data_len, &status)) {
             blk_defer_push(dlog, head, sector);
@@ -168,8 +168,8 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
             } else {
                 virtq_push_used(&q, head, 0u);
             }
-            vt->last_avail++;
-            vt->int_pend = 1u;
+            vt->vq.last_avail++;
+            vt->regs.int_pend = 1u;
             continue;
         }
 
@@ -189,8 +189,8 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
             *flags_inout = virtio_spin_lock(&blk_lock[vmid]);
             *t_lock_inout = virtio_lat_now();
             if (blk_gen[vmid] != gen || vm->vmid != vmid ||
-                !virtio_ready(vt->status) ||
-                !virtq_map(vm, vt->queue_pfn, vt->queue_num,
+                !virtio_ready(vt->regs.status) ||
+                !virtq_map(vm, vt->vq.pfn, vt->vq.num,
                            VIRTIO_QUEUE_MAX, &q)) {
                 if (hrc != VIRTIO_IO_OK) {
                     blk_defer_push(dlog, head, sector);
@@ -215,8 +215,8 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
                 *status = VIRTIO_BLK_S_IOERR;
                 virtq_push_used(&q, head, 1u);
             }
-            vt->last_avail++;
-            vt->int_pend = 1u;
+            vt->vq.last_avail++;
+            vt->regs.int_pend = 1u;
         } else {
             u8 *ptr = virtio_disk[vm->vmid] + sector * 512;
 
@@ -226,66 +226,38 @@ static void virtio_process_avail(struct eshine_vm *vm, u32 vmid,
                 memcpy(data, ptr, data_len);
             *status = 0u;
             virtq_push_used(&q, head, (!type ? data_len : 0u) + 1u);
-            vt->last_avail++;
-            vt->int_pend = 1u;
+            vt->vq.last_avail++;
+            vt->regs.int_pend = 1u;
         }
     }
 
     blk_processing[vmid] = false;
 }
 
+static const struct virtio_caps blk_caps = {
+    .device_id = 2u,
+    .features = 0u,
+    .queues = 1u,
+    .queue_max = VIRTIO_QUEUE_MAX,
+};
+
 static void block_write(struct eshine_vm *vm, u64 off, u64 val)
 {
     struct virtio_mmio *vt = &vm->virtio;
 
     switch (off) {
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        vt->dev_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        vt->drv_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEATURES:
-        if (!vt->drv_feat_sel)
-            vt->drv_features = 0u;
-        return;
-    case VIRTIO_REG_QUEUE_SEL:
-        vt->queue_sel = (u32)val;
-        return;
-    case VIRTIO_REG_QUEUE_NUM:
-        if (!vt->queue_sel && virtq_size_valid((u32)val, VIRTIO_QUEUE_MAX))
-            vt->queue_num = (u32)val;
-        else
-            vt->status |= VIRTIO_STATUS_FAILED;
-        return;
-    /* The queue layout assumes 4 KiB alignment. */
-    case VIRTIO_REG_QUEUE_ALIGN:
-        if ((u32)val == 4096u)
-            vt->queue_align = (u32)val;
-        else
-            vt->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_PFN:
-        if (vt->queue_sel)
-            return;
-        vt->queue_pfn = (u32)val;
-        vt->last_avail = 0;
-        return;
     case VIRTIO_REG_QUEUE_NOTIFY:
         /* Handled directly in virtio_mmio_write() so host I/O drops blk_lock. */
-        return;
-    case VIRTIO_REG_INT_ACK:
-        vt->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
         if (!val) {
             blk_gen[vm->vmid]++;
             memset(vt, 0, sizeof(*vt));
         }
-        vt->status = virtio_status_write(vt->status, val);
+        vt->regs.status = virtio_status_write(vt->regs.status, val);
         return;
     default:
-        return;
+        virtio_regs_write(&vt->regs, &vt->vq, blk_caps, off, val);
     }
 }
 
@@ -293,41 +265,14 @@ static u64 block_read(struct eshine_vm *vm, u32 vmid, u64 off)
 {
     struct virtio_mmio *vt = &vm->virtio;
 
-    switch (off) {
-    case VIRTIO_REG_MAGIC:
-        return 0x74726976UL;
-    case VIRTIO_REG_VERSION:
-        return 1UL;
-    case VIRTIO_REG_DEVICE_ID:
-        return 2UL;
-    case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;
-    case VIRTIO_REG_DEV_FEATURES:
-        return 0UL;
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        return vt->dev_feat_sel;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        return vt->drv_feat_sel;
-    case VIRTIO_REG_QUEUE_SEL:
-        return vt->queue_sel;
-    case VIRTIO_REG_QUEUE_NUM_MAX:
-        return vt->queue_sel ? 0UL : VIRTIO_QUEUE_MAX;
-    case VIRTIO_REG_QUEUE_PFN:
-        return vt->queue_sel ? 0UL : vt->queue_pfn;
-    case VIRTIO_REG_INT_STATUS:
-        return vt->int_pend & 1UL;
-    case VIRTIO_REG_STATUS:
-        return vt->status;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        return vt->queue_align;
-    default:
-        if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + 8) {
-            /* Capacity is in 512-byte sectors. */
-            u64 cap = capacity(vmid);
-            return cap >> ((off - VIRTIO_REG_CONFIG) * 8);
-        }
-        return 0UL;
+    if (off < VIRTIO_REG_CONFIG)
+        return virtio_regs_read(&vt->regs, &vt->vq, blk_caps, off);
+    if (off < VIRTIO_REG_CONFIG + 8) {
+        /* Capacity is in 512-byte sectors. */
+        u64 cap = capacity(vmid);
+        return cap >> ((off - VIRTIO_REG_CONFIG) * 8);
     }
+    return 0UL;
 }
 
 void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
@@ -344,7 +289,7 @@ void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
         flags = virtio_spin_lock(&blk_lock[vmid]);
         t_lock = virtio_lat_now();
         if (vm->vmid == vmid && (u32)val == 0u &&
-            virtio_ready(vm->virtio.status)) {
+            virtio_ready(vm->virtio.regs.status)) {
             virtio_process_avail(vm, vmid, &flags, &t_lock,
                                  &dlog, &rc, &detail);
         }
@@ -376,6 +321,6 @@ u64 virtio_mmio_read(struct eshine_vm *vm, u32 vmid, u64 off)
 
 bool virtio_irq_ready(const struct eshine_vm *vm)
 {
-    return virtio_ready(vm->virtio.status) &&
-           (vm->virtio.int_pend & 1u) != 0u;
+    return virtio_ready(vm->virtio.regs.status) &&
+           (vm->virtio.regs.int_pend & 1u) != 0u;
 }

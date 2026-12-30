@@ -144,7 +144,9 @@ static int create_reserved(u32 id)
         if (vm_xvm_acl_flags[id])
             vm->n_mem = 2;
     }
-    /* No platform has a physical IRQ and DMA revocation backend yet. */
+    /* Generic VM descriptors only support emulated devices. The QEMU
+     * Linux passthrough path manages its own SMMU and ITS bindings.
+     */
     for (u32 i = 0; i < vm_descs[id].n_mmio; i++) {
         if (vm_descs[id].mmio[i].attr != S2_ATTR_EMULATED) {
             console_puts("denied: device passthrough unavailable\n");
@@ -421,10 +423,10 @@ static bool pause_devices_idle(const struct eshine_vm *vm)
     u16 pending;
 
     if (sched_console_owner == &vm->vcpus[0] || vuart_rx_has_data(&vm->vu) ||
-        vm->vu.tx_len || vm->vnet.attached || vm->vrng.status ||
-        vm->vrng.vq.pfn || vm->vrng.int_pend || vm->vcon.status ||
-        vm->vcon.int_pend || vm->vcon.ctrl_count || vm->vsock.status ||
-        vm->vsock.int_pend || vm->vsock.rx_count || blk->int_pend)
+        vm->vu.tx_len || vm->vnet.attached || vm->vrng.regs.status ||
+        vm->vrng.vq.pfn || vm->vrng.regs.int_pend || vm->vcon.regs.status ||
+        vm->vcon.regs.int_pend || vm->vcon.ctrl_count || vm->vsock.regs.status ||
+        vm->vsock.regs.int_pend || vm->vsock.rx_count || blk->regs.int_pend)
         return false;
     for (u32 i = 0; i < VIRTIO_CON_QUEUES; i++)
         if (vm->vcon.vq[i].pfn)
@@ -436,14 +438,14 @@ static bool pause_devices_idle(const struct eshine_vm *vm)
         if (vm->vsock.vq[i].pfn)
             return false;
 
-    if (!blk->status && !blk->queue_pfn)
+    if (!blk->regs.status && !blk->vq.pfn)
         return true;
-    return blk->status == (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
+    return blk->regs.status == (VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER |
                            VIRTIO_STATUS_DRIVER_OK) &&
-           blk->queue_align == 4096 && virtq_map(vm, blk->queue_pfn,
-                   blk->queue_num, VIRTIO_QUEUE_MAX, &q) &&
-           virtq_avail_pending(&q, blk->last_avail, &pending) && !pending &&
-           q.used->idx == blk->last_avail;
+           blk->regs.queue_align == VIRTQ_PAGE_SIZE && virtq_map(vm, blk->vq.pfn,
+                   blk->vq.num, VIRTIO_QUEUE_MAX, &q) &&
+           virtq_avail_pending(&q, blk->vq.last_avail, &pending) && !pending &&
+           q.used->idx == blk->vq.last_avail;
 }
 
 static bool reserve_pause(u32 id)

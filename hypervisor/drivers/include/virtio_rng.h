@@ -4,7 +4,7 @@
 #define ESHINE_VIRTIO_RNG_H
 
 #include <stdbool.h>
-#include "drivers/include/virtio_vq.h"
+#include "drivers/include/virtio.h"
 #include "kernel/include/types.h"
 #include "platform/platform.h"
 
@@ -16,12 +16,7 @@ struct eshine_vm;
 #define VIRTIO_RNG_MAX_REQ    4096u
 
 struct virtio_rng {
-    u32 status;
-    u32 dev_feat_sel, drv_feat_sel;
-    u32 drv_features;
-    u32 queue_align;
-    u32 queue_sel;
-    u32 int_pend;
+    struct virtio_regs regs;
     struct virtq_state vq;
     u64 requests;
     u64 bytes_served;

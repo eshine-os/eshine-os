@@ -68,6 +68,38 @@ static bool handle_host_tick(bool guest)
     return preempt;
 }
 
+/* Pin the owner through EOI and LR injection. Only the host fallback
+ * checks the emulated PPI enable bit before forwarding the interrupt.
+ */
+static void forward_vtimer_irq(bool guest)
+{
+    u32 cpu = cpu_id();
+    u32 slot = vm_vtimer_slot(cpu);
+
+    if (slot >= ESHINE_MAX_VMS) {
+        gicv3_eoi_drop(GIC_PPI_VTIMER);
+        return;
+    }
+    u64 flags = vm_slot_lock(slot);
+    struct vcpu *owner = vm_vtimer_runnable_owner(cpu);
+
+    gicv3_eoi_drop(GIC_PPI_VTIMER);
+    if (guest)
+        trail_add(14, timer_ticks(), cur_vcpu ? 1 : 0);
+    if (owner) {
+        struct eshine_vm *vm = vm_of_vcpu(owner);
+
+        if (guest || vgic_ppi_enabled(&vm->vgic, owner->idx, GIC_PPI_VTIMER)) {
+            u8 prio = vgic_ppi_prio(&vm->vgic, owner->idx, GIC_PPI_VTIMER);
+
+            vgic_vcpu_inject_lr(owner, vgic_make_vtimer_lr(prio));
+            if (!guest || owner != cur_vcpu)
+                trail_add(guest ? 17 : 16, 1, 0);
+        }
+    }
+    vm_slot_unlock(slot, flags);
+}
+
 static void host_vtimer_irq(void)
 {
     __atomic_store_n(&sched_wake_pending[cpu_id()], 1UL, __ATOMIC_RELEASE);
@@ -85,46 +117,8 @@ static void host_vtimer_irq(void)
          * A vCPU may still be entering WFI. Clearing CNTV_CTL here would
          * make its timer wait look like an RX wait.
          */
-        u32 slot = vm_vtimer_slot(cpu_id());
-        if (slot >= ESHINE_MAX_VMS) {
-            gicv3_eoi_drop(GIC_PPI_VTIMER);
-            return;
-        }
-        u64 flags = vm_slot_lock(slot);
-        struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
-        struct eshine_vm *ovm = ov ? vm_of_vcpu(ov) : NULL;
-
-        gicv3_eoi_drop(GIC_PPI_VTIMER);
-        if (ovm && vgic_ppi_enabled(&ovm->vgic, ov->idx, GIC_PPI_VTIMER)) {
-            vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-                vgic_ppi_prio(&ovm->vgic, ov->idx, GIC_PPI_VTIMER)));
-            trail_add(16, 1, 0);
-        }
-        vm_slot_unlock(slot, flags);
+        forward_vtimer_irq(false);
     }
-}
-
-static void guest_vtimer_irq(void)
-{
-    u32 slot = vm_vtimer_slot(cpu_id());
-    if (slot >= ESHINE_MAX_VMS) {
-        gicv3_eoi_drop(GIC_PPI_VTIMER);
-        return;
-    }
-    u64 flags = vm_slot_lock(slot);
-    struct vcpu *ov = vm_vtimer_runnable_owner(cpu_id());
-
-    gicv3_eoi_drop(GIC_PPI_VTIMER);
-    trail_add(14, timer_ticks(), cur_vcpu ? 1 : 0);
-    if (ov == cur_vcpu) {
-        vgic_inject_vtimer(vgic_ppi_prio(&vm_of_vcpu(cur_vcpu)->vgic, cur_vcpu->idx,
-                                         GIC_PPI_VTIMER));
-    } else if (ov) {
-        vgic_vcpu_inject_lr(ov, vgic_make_vtimer_lr(
-            vgic_ppi_prio(&vm_of_vcpu(ov)->vgic, ov->idx, GIC_PPI_VTIMER)));
-        trail_add(17, 1, 0);
-    }
-    vm_slot_unlock(slot, flags);
 }
 
 static u64 dispatch_irq(bool guest)
@@ -151,7 +145,7 @@ static u64 dispatch_irq(bool guest)
         return handle_host_tick(guest);
     if (intid == GIC_PPI_VTIMER) {
         if (guest)
-            guest_vtimer_irq();
+            forward_vtimer_irq(true);
         else
             host_vtimer_irq();
         return 0;

@@ -583,6 +583,11 @@ void vgic_handle_mi(struct vcpu *v)
     vgic_vcpu_unlock(v, flags);
 }
 
+static u64 vgic_vcpu_lr_locked(const struct vcpu *v, u32 i)
+{
+    return v == cur_vcpu ? vgic_read_lr(i) : v->vgic_lrs[i];
+}
+
 bool vgic_vcpu_has_pending(struct vcpu *v)
 {
     u32 nr = gic_vif_lrs();
@@ -597,7 +602,7 @@ bool vgic_vcpu_has_pending(struct vcpu *v)
         hit = true;
     } else {
         for (i = 0; i < nr; i++) {
-            u64 lr = (v == cur_vcpu) ? vgic_read_lr(i) : v->vgic_lrs[i];
+            u64 lr = vgic_vcpu_lr_locked(v, i);
 
             if (lr & ICH_LR_PENDING) {
                 hit = true;
@@ -627,7 +632,7 @@ bool vgic_vcpu_vtimer_inflight(struct vcpu *v)
     }
     flags = vgic_vcpu_lock(v);
     for (i = 0; i < nr; i++) {
-        u64 lr = (v == cur_vcpu) ? vgic_read_lr(i) : v->vgic_lrs[i];
+        u64 lr = vgic_vcpu_lr_locked(v, i);
 
         if ((lr & ICH_LR_HW) && (lr & ICH_LR_PENDING)) {
             hit = true;

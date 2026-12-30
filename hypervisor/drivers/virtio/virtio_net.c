@@ -88,7 +88,7 @@ static bool vnet_queue(const struct eshine_vm *vm, u32 id,
                        const struct virtio_net *vn, struct virtq_view *queue)
 {
     return id < VIRTIO_NET_QUEUES &&
-           virtq_map(vm, vn->queue_pfn[id], vn->queue_num[id],
+           virtq_map(vm, vn->vq[id].pfn, vn->vq[id].num,
                      VIRTIO_NET_QUEUE_MAX, queue);
 }
 
@@ -96,14 +96,14 @@ static void vnet_complete(struct virtio_net *vn, const struct virtq_view *q,
                           u32 queue, u16 head, u32 len)
 {
     virtq_push_used(q, head, len);
-    vn->last_avail[queue]++;
-    vn->int_pend = 1u;
+    vn->vq[queue].last_avail++;
+    vn->regs.int_pend = 1u;
 }
 
 static bool vnet_live(const struct eshine_vm *vm)
 {
     return vm->vnet.attached &&
-           virtio_ready(vm->vnet.status);
+           virtio_ready(vm->vnet.regs.status);
 }
 
 static void vnet_deliver(struct eshine_vm *vm, u32 len)
@@ -111,11 +111,11 @@ static void vnet_deliver(struct eshine_vm *vm, u32 len)
     struct virtio_net *vn = &vm->vnet;
     struct virtq_view rx;
     struct vq_desc desc;
-    u16 last = vn->last_avail[VIRTIO_NET_RX];
+    u16 last = vn->vq[VIRTIO_NET_RX].last_avail;
     u16 pending, head;
     u8 *buf;
 
-    u32 header = net_hdr_len(vn->drv_features);
+    u32 header = net_hdr_len(vn->regs.drv_features);
     if (!vnet_live(vm) || !vnet_queue(vm, VIRTIO_NET_RX, vn, &rx))
         return;
     pending = (u16)(rx.avail[1] - last);
@@ -197,7 +197,7 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
 
     if (!vnet_live(vm) || !vnet_queue(vm, VIRTIO_NET_TX, vn, &tx))
         return;
-    last = vn->last_avail[VIRTIO_NET_TX];
+    last = vn->vq[VIRTIO_NET_TX].last_avail;
     pending = (u16)(tx.avail[1] - last);
     if (pending > tx.size)
         return;
@@ -205,7 +205,7 @@ static void virtio_net_process_tx(struct eshine_vm *vm)
     while (pending--) {
         u16 head = tx.avail[2 + (last++ & (tx.size - 1u))];
         u32 len = vnet_read_frame(vm, &tx, head, vnet_frame,
-                                  net_hdr_len(vn->drv_features));
+                                  net_hdr_len(vn->regs.drv_features));
 
         if (len && vnet_link_enabled) {
             if (vnet_live(peer) && vnet_link_frame(vm->vmid))
@@ -229,17 +229,17 @@ static void ext_tx(struct eshine_vm *vm, u64 *flags_inout)
         u32 len, gen;
         enum virtio_io_rc rc = VIRTIO_IO_BAD_REQ;
 
-        if (!ext.attached || !virtio_ready(ext.status) ||
+        if (!ext.attached || !virtio_ready(ext.regs.status) ||
             !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
             break;
-        last = ext.last_avail[VIRTIO_NET_TX];
+        last = ext.vq[VIRTIO_NET_TX].last_avail;
         count = tx.avail[1] - last;
         if (!count || count > tx.size)
             break;
         __asm__ volatile("dmb ishld" ::: "memory");
         head = tx.avail[2 + (last % tx.size)];
         len = vnet_read_frame(vm, &tx, head, ext_tx_frame,
-                              net_hdr_len(ext.drv_features));
+                              net_hdr_len(ext.regs.drv_features));
         gen = ext_gen;
         virtio_spin_unlock(&ext_lock, *flags_inout);
 
@@ -249,7 +249,7 @@ static void ext_tx(struct eshine_vm *vm, u64 *flags_inout)
             console_puts("external TX dropped\n");
 
         *flags_inout = virtio_spin_lock(&ext_lock);
-        if (ext_gen != gen || !ext.attached || !virtio_ready(ext.status) ||
+        if (ext_gen != gen || !ext.attached || !virtio_ready(ext.regs.status) ||
             !vnet_queue(vm, VIRTIO_NET_TX, &ext, &tx))
             break;
         vnet_complete(&ext, &tx, VIRTIO_NET_TX, head, 0);
@@ -268,9 +268,9 @@ bool virtio_ext_pending(struct eshine_vm *vm)
     if (vm->vmid != 2 || !ext.attached)
         return false;
     u64 flags = virtio_spin_lock(&ext_lock);
-    u16 last = ext.last_avail[0];
+    u16 last = ext.vq[0].last_avail;
     u16 count;
-    if (virtio_ready(ext.status) &&
+    if (virtio_ready(ext.regs.status) &&
         vnet_queue(vm, 0, &ext, &rx) &&
         (count = (u16)(rx.avail[1] - last)) && count <= rx.size) {
         __asm__ volatile("dmb ishld" ::: "memory");
@@ -280,7 +280,7 @@ bool virtio_ext_pending(struct eshine_vm *vm)
                               &invalid_comp, &quarantined);
         if (len && head < rx.size) {
             struct vq_desc d = rx.desc[head];
-            u32 header = net_hdr_len(ext.drv_features);
+            u32 header = net_hdr_len(ext.regs.drv_features);
             u8 *buf = vnet_dma(vm, d.addr, d.len);
             if (buf && d.flags == VNET_DESC_WRITE && d.len >= header + len) {
                 memset(buf, 0, header);
@@ -292,7 +292,7 @@ bool virtio_ext_pending(struct eshine_vm *vm)
             }
         }
     }
-    bool pending = virtio_ready(ext.status) && ext.int_pend != 0;
+    bool pending = virtio_ready(ext.regs.status) && ext.regs.int_pend != 0;
     virtio_spin_unlock(&ext_lock, flags);
 
     host_io_log_rx_err(invalid_comp, quarantined);
@@ -301,49 +301,23 @@ bool virtio_ext_pending(struct eshine_vm *vm)
     return pending;
 }
 
+static struct virtio_caps net_caps(const struct virtio_net *vn)
+{
+    return (struct virtio_caps){
+        .device_id = 1u,
+        .features = VIRTIO_NET_F_MAC,
+        .queues = VIRTIO_NET_QUEUES,
+        .queue_max = vn == &ext ? VIRTIO_NET_QUEUE_MAX : vnet_queue_max(),
+    };
+}
+
 static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64 val)
 {
 
     switch (off) {
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        vn->dev_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        vn->drv_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEATURES:
-        if (!vn->drv_feat_sel)
-            vn->drv_features = (u32)val & (u32)VIRTIO_NET_F_MAC;
-        return;
-    case VIRTIO_REG_QUEUE_SEL:
-        vn->queue_sel = (u32)val;
-        return;
-    case VIRTIO_REG_QUEUE_NUM:
-        if (vn->queue_sel < VIRTIO_NET_QUEUES &&
-            virtq_size_valid((u32)val, vn == &ext ? VIRTIO_NET_QUEUE_MAX :
-                                                    vnet_queue_max()))
-            vn->queue_num[vn->queue_sel] = (u32)val;
-        else
-            vn->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        if ((u32)val == 4096u)
-            vn->queue_align = (u32)val;
-        else
-            vn->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_PFN:
-        if (vn->queue_sel < VIRTIO_NET_QUEUES) {
-            vn->queue_pfn[vn->queue_sel] = (u32)val;
-            vn->last_avail[vn->queue_sel] = 0;
-        }
-        return;
     case VIRTIO_REG_QUEUE_NOTIFY:
         if ((u32)val == VIRTIO_NET_TX && vn != &ext)
             virtio_net_process_tx(vm);
-        return;
-    case VIRTIO_REG_INT_ACK:
-        vn->int_pend &= ~((u32)val & 1u);
         return;
     case VIRTIO_REG_STATUS:
         if (val == 0) {
@@ -352,11 +326,11 @@ static void vnet_write(struct eshine_vm *vm, struct virtio_net *vn, u64 off, u64
             memset(vn, 0, sizeof(*vn));
             vn->attached = true;   /* Guest reset leaves the port attached. */
         } else {
-            vn->status = virtio_status_write(vn->status, val);
+            vn->regs.status = virtio_status_write(vn->regs.status, val);
         }
         return;
     default:
-        return;
+        virtio_regs_write(&vn->regs, vn->vq, net_caps(vn), off, val);
     }
 }
 
@@ -367,42 +341,12 @@ static u64 vnet_read(struct virtio_net *vn, u32 vmid, u64 off)
     if (vn == &ext)
         vnet_mac = external_mac;
 
-    switch (off) {
-    case VIRTIO_REG_MAGIC:
-        return 0x74726976UL;
-    case VIRTIO_REG_VERSION:
-        return 1UL;
-    case VIRTIO_REG_DEVICE_ID:
-        return 1UL;
-    case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;
-    case VIRTIO_REG_DEV_FEATURES:
-        return vn->dev_feat_sel ? 0UL : (VIRTIO_NET_F_MAC);
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        return vn->dev_feat_sel;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        return vn->drv_feat_sel;
-    case VIRTIO_REG_QUEUE_SEL:
-        return vn->queue_sel;
-    case VIRTIO_REG_QUEUE_NUM_MAX:
-        if (vn->queue_sel >= VIRTIO_NET_QUEUES)
-            return 0;
-        return vn == &ext ? VIRTIO_NET_QUEUE_MAX : vnet_queue_max();
-    case VIRTIO_REG_QUEUE_PFN:
-        return vn->queue_sel < VIRTIO_NET_QUEUES
-                   ? vn->queue_pfn[vn->queue_sel] : 0UL;
-    case VIRTIO_REG_INT_STATUS:
-        return vn->int_pend & 1UL;
-    case VIRTIO_REG_STATUS:
-        return vn->status;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        return vn->queue_align;
-    default:
-        if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + 6) {
-            return (u64)vnet_mac[off - VIRTIO_REG_CONFIG];
-        }
-        return 0UL;
+    if (off < VIRTIO_REG_CONFIG)
+        return virtio_regs_read(&vn->regs, vn->vq, net_caps(vn), off);
+    if (off < VIRTIO_REG_CONFIG + 6) {
+        return (u64)vnet_mac[off - VIRTIO_REG_CONFIG];
     }
+    return 0UL;
 }
 
 void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val)
@@ -435,7 +379,7 @@ bool virtio_net_irq_ready(const struct eshine_vm *vm)
     if (vm->vmid != 2)
         return false;
     u64 daif = vnet_lock();
-    bool pending = vnet_live(vm) && (vm->vnet.int_pend & 1u);
+    bool pending = vnet_live(vm) && (vm->vnet.regs.int_pend & 1u);
 
     vnet_unlock(daif);
     return pending;

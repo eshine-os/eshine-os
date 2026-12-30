@@ -256,7 +256,7 @@ void main(void)
 ### 6.1 陷入保存
 
 - `el1_trap`（`vcpu_entry.S:64`，Lower EL sync）：`save_guest_frame`（`:7`）把 `x0-x30 / sp_el1 / sp_el0 / tpidr_el1 / elr_el2 / spsr_el2` 写入 `cur_vcpus[tpidr_el2]`，并把 `SP_EL2` 重置到 `excp_stacks[cpu]` 栈顶（陷阱处理不回退宿主栈）；顺带检测 `SP_EL1` 是否落在 trampoline 窗口，作为栈指针漂移探针；随后进 C `el1_sync`。
-- `el2_trap_guest`（`irq_entry.S:42`，Lower EL IRQ）：先把 caller-saved 寄存器压到异常栈，调用 `el2_irq_guest()`；若返回抢占标志，则 `preempt_save_frame`（`:90`）把完整现场（含 `TPIDR_EL1` @432）抄进 `vcpu` 并 `vcpu_exit()`；否则弹栈 `eret`。
+- `irq_entry.S` 中的 `el2_trap` 和 `el2_trap_guest` 共用 `SAVE_IRQ_FRAME` 和 `RESTORE_IRQ_FRAME`，在 256 字节异常栈帧中保存和恢复 x0～x30。若 `el2_irq_guest()` 请求抢占，`preempt_save_frame` 将现场（含偏移 432 的 `TPIDR_EL1`）写入 `vcpu`，随后通过 `vcpu_exit()` 退出。正常返回时执行 `eret`。
 - `el1_serror_entry`（`vcpu_entry.S:56`）：`save_guest_frame serror=1`；没有当前 guest 时保留 EL2 致命诊断路径。
 
 ### 6.2 `el1_sync` 分派（`kernel/exceptions.c:304`）
@@ -292,10 +292,10 @@ void main(void)
   - PPI 25 = 维护中断：`vgic_mi_disarm`。
 - **guest IRQ**（`exceptions.c:95` `el2_irq_guest`）：定向唤醒 SGI 使目标核返回调度器处理待注入中断。PPI 26 在时间片用尽、预算耗尽或有等待者到期时触发 `VCPU_PREEMPT`；PPI 27 把定时器中断注入当前或目标 vCPU 的 list register；IRQ 后若 VM 状态非 `RUNNING` 也抢占退出。
 - **vGIC**（`drivers/vgic.c`）：软件模拟 GICD/GICR 寄存器、每 vCPU list registers 与软件 pending 队列（SGI/SPI），通过 `ICH_*_EL2` 注入。SPI 号表见 `drivers/include/gicv3.h`：33 UART、35 virtio、36 vnet、37 ext、38 rng、39 vcon、40 vsock。
-- **模拟设备**：`vuart.c` 把 guest PL011 写转成宿主控制台输出（非 console owner 时加 `[vm0] ` 前缀；`vmconsole` 接管后为裸字节），RX 走环形队列并注入 SPI 33；`drivers/virtio/` 分别实现块设备、网络、RNG、console、vsock，`virtio_selftest.c` 提供跨设备自测；`vwdg.c` 看门狗；`cntp.c` 模拟每-vCPU 物理定时器。
+- **模拟设备**：`vuart.c` 把 guest PL011 写转成宿主控制台输出（非 console owner 时加 `[vm0] ` 前缀；`vmconsole` 接管后为裸字节），RX 走环形队列并注入 SPI 33；`drivers/virtio/` 下的块设备、网络、RNG、console、vsock 共用 `virtio_mmio.c` 处理寄存器读写，各自处理队列通知、设备复位和配置空间。`virtio_selftest.c` 提供跨设备自测；`vwdg.c` 看门狗；`cntp.c` 模拟每-vCPU 物理定时器。
 - **VM2 外设回收**（`virtio_host.c`）：QEMU legacy virtio-mmio 磁盘和外网卡归 EL2，VM2 通过模拟前端收 SPI 35/37。EL2 轮询物理队列，DMA 只使用 EL2 静态队列和缓冲区。最后一个 vCPU 退出且槽位仍被保留时，断开私网、清外网前端并复位两个后端，读回设备状态和中断状态均为零后，屏蔽对应物理 SPI、清除 pending 并检查 enabled/pending/active 均为零，才允许复用队列。暂停保留设备。复位未确认时保留缓冲区并拒绝重新挂载，磁盘传输超时后本次宿主运行期间禁止重启 VM2，避免切到 RAM 盘。
 - **QEMU IRQ 和 DMA**：virt 的 32 个 MMIO 槽按地址每 0x200 字节对应一个物理 INTID（48～79）。物理 IRQ 保持屏蔽，虚拟中断由前端独立产生。每条物理队列只允许一个在途请求，完成时校验 used 索引增量、链头和传输长度。QEMU 8.2.2 的 virt 开启 SMMUv3 和 ITS 后，DT 中的 `iommu-map` 属于 PCI 主桥，未覆盖这些 virtio-mmio 槽。
-- **直通边界**：当前 VM 创建拒绝物理 MMIO 和分配给本 VM 的 DMA stream。真机需按具体设备实现 IRQ 屏蔽与清除、停 DMA、SMMU 映射撤销和复位确认，才能放开对应配置。
+- **直通边界**：通用 VM 描述符拒绝物理 MMIO 和分配给本 VM 的 DMA stream。QEMU 双 Linux NVMe 直通专项通过 `ESHINE_IO_LINUX` 启用，由 `io/linux.c` 管理 SMMU 和 ITS 绑定。真机需按具体设备实现 IRQ 屏蔽与清除、停 DMA、SMMU 映射撤销和复位确认，才能放开对应配置。
 - **轨迹环**（`vm_sched.c:82-162` 一带）：16384 项静态环，`trail_add()` 记录事件/CPU/时间戳；shell `vmtrail` 查看。
 
 ---

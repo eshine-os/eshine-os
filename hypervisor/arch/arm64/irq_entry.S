@@ -2,8 +2,7 @@
 /* Copyright (c) 2026 Julian Chu */
 #include "arch/arm64/include/percpu.h"
 .section .text
-.global el2_trap
-el2_trap:
+.macro SAVE_IRQ_FRAME
     stp     x29, x30, [sp, #-256]!
     stp     x0, x1,  [sp, #16]
     stp     x2, x3,  [sp, #32]
@@ -20,7 +19,9 @@ el2_trap:
     stp     x24, x25, [sp, #208]
     stp     x26, x27, [sp, #224]
     str     x28, [sp, #240]
-    bl      el2_irq_host
+.endm
+
+.macro RESTORE_IRQ_FRAME
     ldp     x0, x1,  [sp, #16]
     ldp     x2, x3,  [sp, #32]
     ldp     x4, x5,  [sp, #48]
@@ -37,26 +38,18 @@ el2_trap:
     ldp     x26, x27, [sp, #224]
     ldr     x28, [sp, #240]
     ldp     x29, x30, [sp], #256
+.endm
+
+.global el2_trap
+el2_trap:
+    SAVE_IRQ_FRAME
+    bl      el2_irq_host
+    RESTORE_IRQ_FRAME
     eret
 
 .global el2_trap_guest
 el2_trap_guest:
-    stp     x29, x30, [sp, #-256]!
-    stp     x0, x1,  [sp, #16]
-    stp     x2, x3,  [sp, #32]
-    stp     x4, x5,  [sp, #48]
-    stp     x6, x7,  [sp, #64]
-    stp     x8, x9,  [sp, #80]
-    stp     x10, x11, [sp, #96]
-    stp     x12, x13, [sp, #112]
-    stp     x14, x15, [sp, #128]
-    stp     x16, x17, [sp, #144]
-    stp     x18, x19, [sp, #160]
-    stp     x20, x21, [sp, #176]
-    stp     x22, x23, [sp, #192]
-    stp     x24, x25, [sp, #208]
-    stp     x26, x27, [sp, #224]
-    str     x28, [sp, #240]
+    SAVE_IRQ_FRAME
     bl      el2_irq_guest
     cbz     x0, 9f
     bl      preempt_save_frame
@@ -69,22 +62,7 @@ el2_trap_guest:
     mov     sp, x0
     bl      vcpu_exit
 9:
-    ldp     x0, x1,  [sp, #16]
-    ldp     x2, x3,  [sp, #32]
-    ldp     x4, x5,  [sp, #48]
-    ldp     x6, x7,  [sp, #64]
-    ldp     x8, x9,  [sp, #80]
-    ldp     x10, x11, [sp, #96]
-    ldp     x12, x13, [sp, #112]
-    ldp     x14, x15, [sp, #128]
-    ldp     x16, x17, [sp, #144]
-    ldp     x18, x19, [sp, #160]
-    ldp     x20, x21, [sp, #176]
-    ldp     x22, x23, [sp, #192]
-    ldp     x24, x25, [sp, #208]
-    ldp     x26, x27, [sp, #224]
-    ldr     x28, [sp, #240]
-    ldp     x29, x30, [sp], #256
+    RESTORE_IRQ_FRAME
     eret
 
 .global preempt_save_frame

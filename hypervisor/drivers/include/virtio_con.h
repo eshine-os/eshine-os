@@ -4,7 +4,7 @@
 #define ESHINE_VIRTIO_CON_H
 
 #include <stdbool.h>
-#include "drivers/include/virtio_vq.h"
+#include "drivers/include/virtio.h"
 #include "kernel/include/types.h"
 #include "platform/platform.h"
 
@@ -51,12 +51,7 @@ struct virtio_con_port {
 };
 
 struct virtio_con {
-    u32 status;
-    u32 dev_feat_sel, drv_feat_sel;
-    u32 drv_features;
-    u32 queue_align;
-    u32 queue_sel;
-    u32 int_pend;
+    struct virtio_regs regs;
     struct virtq_state vq[VIRTIO_CON_QUEUES];
     struct virtio_con_ctrl ctrl_fifo[VIRTIO_CON_CTRL_FIFO_SZ];
     u32 ctrl_head;

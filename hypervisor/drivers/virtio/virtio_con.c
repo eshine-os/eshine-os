@@ -112,7 +112,7 @@ static bool queue_to_port(u32 qid, u32 *port)
 
 static bool con_live(const struct virtio_con *vc)
 {
-    return virtio_ready(vc->status);
+    return virtio_ready(vc->regs.status);
 }
 
 static void ctrl_enqueue(struct virtio_con *vc, u32 id, u16 event, u16 value)
@@ -159,7 +159,7 @@ static void ctrl_drain_rx(struct eshine_vm *vm)
         }
         vc->vq[2].last_avail++;
         pending--;
-        vc->int_pend = 1u;
+        vc->regs.int_pend = 1u;
     }
 }
 
@@ -208,7 +208,7 @@ static void con_drain_port_rx(struct eshine_vm *vm, u32 port)
         }
         vc->vq[qid].last_avail++;
         pending--;
-        vc->int_pend = 1u;
+        vc->regs.int_pend = 1u;
     }
 }
 
@@ -222,7 +222,7 @@ static void con_process_ctrl_tx(struct eshine_vm *vm)
         return;
     if (!virtq_map(vm, vc->vq[3].pfn, vc->vq[3].num, VIRTIO_CON_QUEUE_MAX, &q) ||
         !virtq_avail_pending(&q, vc->vq[3].last_avail, &pending)) {
-        vc->status |= VIRTIO_STATUS_FAILED;
+        vc->regs.status |= VIRTIO_STATUS_FAILED;
         vc->bad_desc++;
         return;
     }
@@ -267,7 +267,7 @@ static void con_process_ctrl_tx(struct eshine_vm *vm)
         }
         virtq_push_used(&q, head, 0);
         vc->vq[3].last_avail++;
-        vc->int_pend = 1u;
+        vc->regs.int_pend = 1u;
     }
     ctrl_drain_rx(vm);
     for (u32 pid = 0; pid < VIRTIO_CON_MAX_PORTS; pid++) {
@@ -289,7 +289,7 @@ static void con_process_port_tx(struct eshine_vm *vm, u32 qid, u32 port)
     if (!virtq_map(vm, vc->vq[qid].pfn, vc->vq[qid].num,
                    VIRTIO_CON_QUEUE_MAX, &q) ||
         !virtq_avail_pending(&q, vc->vq[qid].last_avail, &pending)) {
-        vc->status |= VIRTIO_STATUS_FAILED;
+        vc->regs.status |= VIRTIO_STATUS_FAILED;
         vc->bad_desc++;
         return;
     }
@@ -315,9 +315,16 @@ static void con_process_port_tx(struct eshine_vm *vm, u32 qid, u32 port)
         }
         virtq_push_used(&q, head, 0);
         vc->vq[qid].last_avail++;
-        vc->int_pend = 1u;
+        vc->regs.int_pend = 1u;
     }
 }
+
+static const struct virtio_caps con_caps = {
+    .device_id = VIRTIO_CON_DEVICE_ID,
+    .features = VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT,
+    .queues = VIRTIO_CON_QUEUES,
+    .queue_max = VIRTIO_CON_QUEUE_MAX,
+};
 
 static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
 {
@@ -325,38 +332,6 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
     u32 port;
 
     switch (off) {
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        vc->dev_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        vc->drv_feat_sel = (u32)val;
-        return;
-    case VIRTIO_REG_DRV_FEATURES:
-        if (!vc->drv_feat_sel)
-            vc->drv_features = (u32)val & (u32)(VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT);
-        return;
-    case VIRTIO_REG_QUEUE_SEL:
-        vc->queue_sel = (u32)val;
-        return;
-    case VIRTIO_REG_QUEUE_NUM:
-        if (vc->queue_sel < VIRTIO_CON_QUEUES &&
-            virtq_size_valid((u32)val, VIRTIO_CON_QUEUE_MAX))
-            vc->vq[vc->queue_sel].num = (u32)val;
-        else
-            vc->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        if ((u32)val == VIRTQ_PAGE_SIZE)
-            vc->queue_align = (u32)val;
-        else
-            vc->status |= VIRTIO_STATUS_FAILED;
-        return;
-    case VIRTIO_REG_QUEUE_PFN:
-        if (vc->queue_sel < VIRTIO_CON_QUEUES) {
-            vc->vq[vc->queue_sel].pfn = (u32)val;
-            vc->vq[vc->queue_sel].last_avail = 0u;
-        }
-        return;
     case VIRTIO_REG_QUEUE_NOTIFY: {
         u32 qid = (u32)val;
 
@@ -372,23 +347,20 @@ static void con_write_locked(struct eshine_vm *vm, u64 off, u64 val)
         }
         return;
     }
-    case VIRTIO_REG_INT_ACK:
-        vc->int_pend &= ~((u32)val & 1u);
-        return;
     case VIRTIO_REG_STATUS:
         if (val == 0UL) {
             con_reset_locked(vm);
         } else {
-            vc->status = virtio_status_write(vc->status, val);
-            if (virtio_ready(vc->status) &&
-                !(vc->drv_features & VIRTIO_CON_F_MULTIPORT)) {
+            vc->regs.status = virtio_status_write(vc->regs.status, val);
+            if (virtio_ready(vc->regs.status) &&
+                !(vc->regs.drv_features & VIRTIO_CON_F_MULTIPORT)) {
                 vc->ports[0].ready = true;
                 vc->ports[0].guest_open = true;
             }
         }
         return;
     default:
-        return;
+        virtio_regs_write(&vc->regs, vc->vq, con_caps, off, val);
     }
 }
 
@@ -402,45 +374,17 @@ static u64 con_read_locked(const struct eshine_vm *vm, u64 off)
         0u, 0u, 0u, 0u                 /* emerg_wr */
     };
 
-    switch (off) {
-    case VIRTIO_REG_MAGIC:
-        return 0x74726976UL;
-    case VIRTIO_REG_VERSION:
-        return 1UL;
-    case VIRTIO_REG_DEVICE_ID:
-        return VIRTIO_CON_DEVICE_ID;
-    case VIRTIO_REG_VENDOR_ID:
-        return 0x4553UL;
-    case VIRTIO_REG_DEV_FEATURES:
-        return vc->dev_feat_sel ? 0UL : (VIRTIO_CON_F_SIZE | VIRTIO_CON_F_MULTIPORT);
-    case VIRTIO_REG_DEV_FEAT_SEL:
-        return vc->dev_feat_sel;
-    case VIRTIO_REG_DRV_FEAT_SEL:
-        return vc->drv_feat_sel;
-    case VIRTIO_REG_QUEUE_SEL:
-        return vc->queue_sel;
-    case VIRTIO_REG_QUEUE_NUM_MAX:
-        return vc->queue_sel < VIRTIO_CON_QUEUES ? VIRTIO_CON_QUEUE_MAX : 0UL;
-    case VIRTIO_REG_QUEUE_PFN:
-        return vc->queue_sel < VIRTIO_CON_QUEUES
-                   ? vc->vq[vc->queue_sel].pfn : 0UL;
-    case VIRTIO_REG_INT_STATUS:
-        return vc->int_pend & 1UL;
-    case VIRTIO_REG_STATUS:
-        return vc->status;
-    case VIRTIO_REG_QUEUE_ALIGN:
-        return vc->queue_align;
-    default:
-        if (off >= VIRTIO_REG_CONFIG && off < VIRTIO_REG_CONFIG + sizeof(cfg)) {
-            u32 base = (u32)(off - VIRTIO_REG_CONFIG);
-            u64 v = 0;
+    if (off < VIRTIO_REG_CONFIG)
+        return virtio_regs_read(&vc->regs, vc->vq, con_caps, off);
+    if (off < VIRTIO_REG_CONFIG + sizeof(cfg)) {
+        u32 base = (u32)(off - VIRTIO_REG_CONFIG);
+        u64 v = 0;
 
-            for (u32 i = 0; i < 4u && base + i < sizeof(cfg); i++)
-                v |= (u64)cfg[base + i] << (i * 8u);
-            return v;
-        }
-        return 0UL;
+        for (u32 i = 0; i < 4u && base + i < sizeof(cfg); i++)
+            v |= (u64)cfg[base + i] << (i * 8u);
+        return v;
     }
+    return 0UL;
 }
 
 void virtio_con_reset(struct eshine_vm *vm)
@@ -476,7 +420,7 @@ bool virtio_con_irq_ready(const struct eshine_vm *vm)
     if (!vm || vm->vmid >= ESHINE_MAX_VMS)
         return false;
     u64 flags = virtio_spin_lock(&con_lock[vm->vmid]);
-    bool ready = con_live(&vm->vcon) && ((vm->vcon.int_pend & 1u) != 0u);
+    bool ready = con_live(&vm->vcon) && ((vm->vcon.regs.int_pend & 1u) != 0u);
     virtio_spin_unlock(&con_lock[vm->vmid], flags);
     return ready;
 }
@@ -499,7 +443,7 @@ bool virtio_con_push_rx(struct eshine_vm *vm, u32 port,
         pushed++;
     }
     con_drain_port_rx(vm, port);
-    bool pending = (vm->vcon.int_pend & 1u) != 0u;
+    bool pending = (vm->vcon.regs.int_pend & 1u) != 0u;
     virtio_spin_unlock(&con_lock[vm->vmid], flags);
 
     /* Queue events are bound to vCPU0 at VM startup. */
@@ -521,7 +465,7 @@ void virtio_con_dump(u32 vmid)
     u64 bad;
 
     u64 flags = virtio_spin_lock(&con_lock[vmid]);
-    st = vm->vcon.status;
+    st = vm->vcon.regs.status;
     bad = vm->vcon.bad_desc;
     for (u32 i = 0; i < VIRTIO_CON_MAX_PORTS; i++) {
         rdy[i] = vm->vcon.ports[i].ready;

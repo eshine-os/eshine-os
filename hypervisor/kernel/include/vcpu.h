@@ -85,10 +85,23 @@ struct vcpu {
     u64 psci_ctx_id;
 };
 
-_Static_assert(__builtin_offsetof(struct vcpu, tpidr_el1) == 432,
-               "vcpu.tpidr_el1 must be @432 for vcpu_entry.S");
-_Static_assert(__builtin_offsetof(struct vcpu, idx) == 1032,
-               "vcpu.idx must be @1032 for vcpu_entry.S clamp");
+/* Offsets consumed by irq_entry.S and vcpu_entry.S. */
+#define CHECK_VCPU_OFFSET(field, offset) \
+    _Static_assert(__builtin_offsetof(struct vcpu, field) == (offset), \
+                   "vcpu." #field " assembly offset mismatch")
+CHECK_VCPU_OFFSET(gprs[0], 0);
+CHECK_VCPU_OFFSET(gprs[29], 232);
+CHECK_VCPU_OFFSET(sp, 248);
+CHECK_VCPU_OFFSET(pc, 256);
+CHECK_VCPU_OFFSET(pstate, 264);
+CHECK_VCPU_OFFSET(host_ctx.x19, 272);
+CHECK_VCPU_OFFSET(host_ctx.sp, 352);
+CHECK_VCPU_OFFSET(host_ctx.lr, 360);
+CHECK_VCPU_OFFSET(sp_el0, 416);
+CHECK_VCPU_OFFSET(tpidr_el1, 432);
+CHECK_VCPU_OFFSET(idx, 1032);
+#undef CHECK_VCPU_OFFSET
+
 _Static_assert(__builtin_offsetof(struct vcpu, cntp_ctl) >
                __builtin_offsetof(struct vcpu, idx),
                "vcpu.cntp_* must remain in the tail past assembly offsets");

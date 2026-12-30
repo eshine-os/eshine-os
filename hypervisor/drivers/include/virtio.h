@@ -52,16 +52,26 @@ static inline u32 virtio_status_write(u32 old, u64 value)
     return value ? (old & VIRTIO_STATUS_FAILED) | ((u32)value & 0xffu) : 0;
 }
 
-struct virtio_mmio {
+struct virtio_regs {
     u32 status;
     u32 dev_feat_sel, drv_feat_sel;
     u32 drv_features;
-    u32 queue_pfn;
-    u32 queue_align;
-    u32 queue_num;
-    u32 queue_sel;
+    u32 queue_align, queue_sel;
     u32 int_pend;
-    u16 last_avail;
+};
+
+struct virtio_caps {
+    u32 device_id, features, queues, queue_max;
+};
+
+u64 virtio_regs_read(const struct virtio_regs *r, const struct virtq_state *vq,
+                     struct virtio_caps caps, u64 off);
+void virtio_regs_write(struct virtio_regs *r, struct virtq_state *vq,
+                       struct virtio_caps caps, u64 off, u64 val);
+
+struct virtio_mmio {
+    struct virtio_regs regs;
+    struct virtq_state vq;
 };
 
 void virtio_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
@@ -85,15 +95,8 @@ u64 virtio_ext_mmio(struct eshine_vm *vm, u64 off, bool write, u64 val);
 
 struct virtio_net {
     bool attached;                      /* Lifecycle state, not guest status. */
-    u32 status;
-    u32 dev_feat_sel, drv_feat_sel;
-    u32 drv_features;
-    u32 queue_pfn[VIRTIO_NET_QUEUES];
-    u32 queue_num[VIRTIO_NET_QUEUES];
-    u32 queue_align;
-    u32 queue_sel;
-    u32 int_pend;
-    u16 last_avail[VIRTIO_NET_QUEUES];
+    struct virtio_regs regs;
+    struct virtq_state vq[VIRTIO_NET_QUEUES];
 };
 
 void virtio_net_mmio_write(struct eshine_vm *vm, u32 vmid, u64 off, u64 val);
