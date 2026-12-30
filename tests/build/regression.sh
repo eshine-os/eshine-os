@@ -130,6 +130,25 @@ ln -s busybox fixture/bin/mount
 python3 tools/image/mkinitcpio.py fixture --size 8388608 --dev console:5:1 --dev dev/null:1:3 --dev dev/mem:1:1 > slot.cpio
 python3 tools/image/check_initramfs.py slot.cpio
 reject 'missing or duplicate bin/udpdemo' python3 tools/image/check_initramfs.py slot.cpio --udp
+# Only the manifest consumer and RTOS admin object depend on the case lists.
+ctl=tools/ramfs/bin/rtctl
+runner=tools/ramfs/bin/rttest
+admin=build/qemu_virt/4c/rtos/user/rt_admin.o
+build "$ctl" "$runner" "$admin"
+for input in common/{managed_tests,shell_demos}.def; do
+    touch -r "$ctl" ctl.time
+    touch "$input"
+    build "$ctl" "$runner" "$admin"
+    test "$runner" -nt "$input" && test "$admin" -nt "$input" || exit 1
+    test ! "$ctl" -nt ctl.time
+done
+for input in userland/start.S userland/include/{rt-tool,rt-args}.h common/rt_tool_abi.h; do
+    touch "$input"
+    build "$ctl" "$runner"
+    test "$ctl" -nt "$input"
+    test "$runner" -nt "$input"
+done
+sha256sum -c shipped.sha256
 # Each clean must preserve sibling builds, root copies and shared tools.
 for variant in io-test io-wrap io-linux; do
     case "$variant" in
@@ -154,13 +173,13 @@ test -s tools/ramfs/bin/rtctl
 cmp original.elf eshine.elf
 cmp dual.elf build/qemu_virt/8c4g/eshine.elf
 # Cleanup spans profiles and must ignore stale dependency files.
-mkdir -p build/qemu_virt/io-linux build/rk3588 .work/host-test .work/cache
-touch .work/cache/keep .work/host-test/unit rtos.bin.123 tools/ramfs/bin/busybox
+mkdir -p build/qemu_virt/io-linux build/rk3588 .work/host-test .work/host-cov .work/cache
+touch .work/host-cov/unit tools/ramfs/bin/udpdemo .work/cache/keep .work/host-test/unit rtos.bin.123 tools/ramfs/bin/busybox
 echo 'invalid dependency' > build/qemu_virt/guest2.d
 for pass in 1 2; do
     build ESHINE_PROFILE=8c4g DTC= distclean
     for path in build eshine.elf guest2.bin rtos.bin rtos.bin.123 rtos/ramfs.cpio \
-                tools/ramfs/bin/{busybox,rtctl,rttest} .work/host-test; do
+                tools/ramfs/bin/{busybox,rtctl,rttest,udpdemo} .work/host-test .work/host-cov; do
         test ! -e "$path"
     done
     test -f .work/cache/keep

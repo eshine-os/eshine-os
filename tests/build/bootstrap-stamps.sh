@@ -71,6 +71,15 @@ echo changed >> 3rd/cjson-fixture.tar.gz
 reject --check
 grep -F 'STALE: cjson' result
 expect_builds cjson
+cp work/stamps/cjson.sha256 saved.stamp
+echo 'test ! -e fail-build' >> tools/deps/build-cjson.sh
+touch fail-build
+reject --fetch
+cmp saved.stamp work/stamps/cjson.sha256
+reject --check
+grep -F 'STALE: cjson' result
+rm fail-build
+expect_builds cjson
 rm work/stamps/linux.sha256
 reject --check
 grep -F 'linux.sha256' result

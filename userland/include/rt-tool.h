@@ -4,6 +4,7 @@
 #define RT_TOOL_H
 
 #include <stddef.h>
+#include "rt-args.h"
 #include "rt_tool_abi.h"
 
 static inline long tool_syscall(long nr, long a, long b, long c)
@@ -15,23 +16,6 @@ static inline long tool_syscall(long nr, long a, long b, long c)
 
     asm volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory", "cc");
     return x0;
-}
-
-static inline int tool_positive(const char *s, unsigned limit, unsigned *out)
-{
-    unsigned value = 0;
-
-    for (; *s; s++) {
-        unsigned digit = *s - '0';
-
-        if (digit > 9 || digit > limit || value > (limit - digit) / 10)
-            return -1;
-        value = value * 10 + digit;
-    }
-    if (!value)
-        return -1;
-    *out = value;
-    return 0;
 }
 
 static inline int tool_streq(const char *a, const char *b)

@@ -8,4 +8,4 @@
     fprintf(stderr, "%s:%d failed: %s\n", __FILE__, __LINE__, #expr); \
     exit(EXIT_FAILURE); \
 } } while (0)
-#define RUN(test) do { test(); puts("PASS " #test); } while (0)
+#define RUN(test) do { test(); passed++; puts("PASS " #test); } while (0)

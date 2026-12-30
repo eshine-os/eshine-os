@@ -331,7 +331,7 @@ RAMFS_SHIPPED_BINS := tools/ramfs/bin/hello tools/ramfs/bin/beat \
 # Management tools use the base compiler only. Release images have an explicit allowlist.
 RAMFS_TOOLS := tools/ramfs/bin/rtctl tools/ramfs/bin/rttest
 $(RAMFS_TOOLS): tools/ramfs/bin/%: userland/%/main.c userland/start.S \
-                              userland/include/rt-tool.h userland/include/rt-admin.h \
+                              userland/include/rt-args.h userland/include/rt-tool.h userland/include/rt-admin.h \
                               common/rt_admin.h common/rt_tool_abi.h userland/linker.lds Makefile
 	$(CC) $(filter-out -MMD -MP -g -Ihypervisor -Iguest/include,$(CFLAGS)) -Iuserland/include -nostdlib -static \
 		-Wl,--build-id=none,-z,max-page-size=0x1000 -T userland/linker.lds \
@@ -446,12 +446,16 @@ host-test host-cov: unit_dir = $(ESHINE_WORK)/$@
 host-cov: unit_flags = --coverage
 host-test host-cov: resources
 	@mkdir -p "$(unit_dir)"
-	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c tests/unit/main.c -o "$(unit_dir)/unit.o"
+	@rm -f "$(unit_dir)"/*.gcda "$(unit_dir)"/*.gcno "$(unit_dir)"/test_*.o
+	@set -e; for src in $(filter-out tests/unit/guest.c,$(wildcard tests/unit/*.c)); do \
+		$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c "$$src" -o "$(unit_dir)/test_$$(basename "$$src" .c).o"; \
+	done
 	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c common/eshine_log_core.c -o "$(unit_dir)/log.o"
 	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c hypervisor/arch/arm64/mm/stage2.c -o "$(unit_dir)/stage2.o"
-	@$(HOSTCC) $(unit_flags) "$(unit_dir)/unit.o" "$(unit_dir)/log.o" "$(unit_dir)/stage2.o" -o "$(unit_dir)/unit"
-	@$(if $(unit_flags),rm -f "$(unit_dir)/unit.gcda" "$(unit_dir)/log.gcda" "$(unit_dir)/stage2.gcda",:)
+	@$(HOSTCC) $(unit_flags) "$(unit_dir)"/test_*.o "$(unit_dir)/log.o" "$(unit_dir)/stage2.o" -o "$(unit_dir)/unit"
+	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iguest/include $(unit_flags) tests/unit/guest.c -o "$(unit_dir)/guest"
 	@"$(unit_dir)/unit"
-	@$(if $(unit_flags),gcov -n "$(unit_dir)/unit.gcno" "$(unit_dir)/log.gcno" "$(unit_dir)/stage2.gcno",:)
+	@"$(unit_dir)/guest"
+	@$(if $(unit_flags),gcov -n "$(unit_dir)"/*.gcno,:)
 endif # clean
 endif # distclean
