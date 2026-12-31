@@ -28,71 +28,11 @@ def gate_vm2_linux_boot(ctx):
     recipes.vm0_ready(s, ctx.env, attach=False)
     recipes.vm1_boot(s, ctx.env)
 
-    p_vs0 = recipes.console_line(s, "vmstat")
-    pe0 = serial.vmstat_preempts(s, p_vs0, 30.0)
-
     p = recipes.console_line(s, "vmcreate 2")
     s.expect("vm2: CREATED", 45.0, start=p)
     p_run2 = recipes.console_line(s, "vmrun 2")
     s.expect("Booting Linux on physical CPU", 270.0, start=p_run2)
     p_boot = s.buf.index(b"Booting Linux on physical CPU", p_run2)
-
-    _attach(s, 1, "\nvm1> ")
-
-    p_spin = recipes.console_line(s, "spin")
-    s.expect("spinning...", 45.0, start=p_spin)
-    a = s.buf.index(b"spinning...", p_spin) + len(b"spinning...")
-    s.expect("spun 3G iters (preempted ok)", 180.0, start=a)
-    window = s.buf[a:s.buf.index(b"spun 3G iters", a)]
-    stamps = re.findall(rb"\[vm2\] \[\s*([0-9]+\.[0-9]+)\]", window)
-    ts = [float(x) for x in stamps]
-    if len(ts) < 3 or ts != sorted(ts):
-        raise AssertionError("parallel proof failed: %d vm2 lines in spin window: %r"
-                             % (len(ts), window[:400]))
-
-    p_storm = ctx.mark()
-    for i in range(10):
-        s.send("echo storm%03d\n" % i)
-        time.sleep(0.3)
-    end = time.time() + 2
-    while time.time() < end:
-        try:
-            s.recv(0.2)
-        except socket.timeout:
-            pass
-    w = s.buf[p_storm:]
-    intact = sum(1 for i in range(10) if ("storm%03d" % i).encode() in w)
-    if intact != 10:
-        raise AssertionError("echo storm %d/10 intact: %r" % (intact, w[:400]))
-
-    p = recipes.console_line(s, "host")
-    s.expect("console -> host", 45.0, start=p)
-
-    p_vs1 = recipes.console_line(s, "vmstat")
-    pe1 = serial.vmstat_preempts(s, p_vs1, 30.0)
-    if pe1 - pe0 < 2:
-        raise AssertionError("spin crossed %d quantum(s) (pe0=%d pe1=%d)"
-                             % (pe1 - pe0, pe0, pe1))
-
-    _attach(s, 0, "\r\nash> ")
-    p_hb = ctx.mark()
-    end = time.time() + 3.5
-    next_hb = time.time() + 0.5
-    while time.time() < end:
-        if time.time() >= next_hb:
-            s.send("rtctl hb\n")
-            next_hb += 1.5
-        try:
-            s.recv(0.5)
-        except socket.timeout:
-            pass
-    ticks = [int(x) for x in re.findall(rb"rtos: alive tick=(\d+)", s.buf[p_hb:])]
-    if len(ticks) < 2:
-        raise AssertionError("hb replies < 2 in dual-guest window: %r"
-                             % s.buf[p_hb:][-300:])
-    if ticks != sorted(ticks) or len(set(ticks)) != len(ticks):
-        raise AssertionError("hb tick values not strictly increasing: %r" % ticks)
-    recipes.escape_to_host(s, timeout_s=45.0)
 
     for needle, tmo in (
         ("smp: Brought up 1 node, 2 CPUs", 360.0),
@@ -133,6 +73,93 @@ def gate_vm2_linux_boot(ctx):
     s.send("/bin/hello\n")
     s.expect("musl: hello from /bin/hello", 60.0, start=p_hello)
     s.expect("musl: fmt proof 6*7=42", 30.0, start=p_hello)
+    s.expect("~ # ", 30.0, start=p_hello)
+    recipes.escape_to_host(s, timeout_s=45.0)
+
+    p_vs0 = recipes.console_line(s, "vmstat")
+    pe0 = serial.vmstat_preempts(s, p_vs0, 30.0)
+
+    recipes.attach_vm(s, 2, "~ # ", pre_sleep_s=0.0,
+                      wake_retries=8, timeout_s=60.0)
+    p_emit = recipes.console_line(
+        s,
+        '(p=""; while :; do read u _ < /proc/uptime; t=${u%?}; '
+        'case "$t" in "$p"|*[13579]) continue;; esac; '
+        'cat /tmp/p52.stop 2>/dev/null && break; '
+        'p=$t; echo PAR52:$u; done) &'
+    )
+    s.expect_regex(rb"PAR52:([0-9]+\.[0-9]+)", 30.0, start=p_emit)
+    recipes.escape_to_host(s, timeout_s=45.0)
+
+    _attach(s, 1, "\nvm1> ")
+
+    p_spin = recipes.console_line(s, "spin")
+    s.expect("spinning...", 45.0, start=p_spin)
+    a = s.buf.index(b"spinning...", p_spin) + len(b"spinning...")
+    s.expect("spun 3G iters (preempted ok)", 180.0, start=a)
+    window = s.buf[a:s.buf.index(b"spun 3G iters", a)]
+    stamps = re.findall(rb"\[vm2\] PAR52:([0-9]+\.[0-9]+)", window)
+    ts = [float(x) for x in stamps]
+    if len(ts) < 3 or ts != sorted(ts) or len(set(ts)) != len(ts):
+        raise AssertionError(
+            "parallel proof failed: %d vm2 ticks in spin window: %r"
+            % (len(ts), window[:400]))
+
+    p = recipes.console_line(s, "host")
+    s.expect("console -> host", 45.0, start=p)
+
+    recipes.attach_vm(s, 2, "~ # ", pre_sleep_s=0.0,
+                      wake_retries=8, timeout_s=60.0)
+    p_stop = recipes.console_line(s, '> /tmp/p52.stop; wait; echo "P52""STOPPED"')
+    s.expect("P52STOPPED", 30.0, start=p_stop)
+    p_stopped = s.buf.index(b"P52STOPPED", p_stop) + len(b"P52STOPPED")
+    s.expect("~ # ", 30.0, start=p_stopped)
+    recipes.escape_to_host(s, timeout_s=45.0)
+
+    p_vs1 = recipes.console_line(s, "vmstat")
+    pe1 = serial.vmstat_preempts(s, p_vs1, 30.0)
+    if pe1 - pe0 < 2:
+        raise AssertionError("spin crossed %d quantum(s) (pe0=%d pe1=%d)"
+                             % (pe1 - pe0, pe0, pe1))
+
+    _attach(s, 1, "\nvm1> ")
+    p_storm = ctx.mark()
+    for i in range(10):
+        s.send("echo storm%03d\n" % i)
+        time.sleep(0.3)
+    end = time.time() + 2
+    while time.time() < end:
+        try:
+            s.recv(0.2)
+        except socket.timeout:
+            pass
+    w = s.buf[p_storm:]
+    intact = sum(1 for i in range(10) if ("storm%03d" % i).encode() in w)
+    if intact != 10:
+        raise AssertionError("echo storm %d/10 intact: %r" % (intact, w[:400]))
+
+    p = recipes.console_line(s, "host")
+    s.expect("console -> host", 45.0, start=p)
+
+    _attach(s, 0, "\r\nash> ")
+    p_hb = ctx.mark()
+    end = time.time() + 3.5
+    next_hb = time.time() + 0.5
+    while time.time() < end:
+        if time.time() >= next_hb:
+            s.send("rtctl hb\n")
+            next_hb += 1.5
+        try:
+            s.recv(0.5)
+        except socket.timeout:
+            pass
+    ticks = [int(x) for x in re.findall(rb"rtos: alive tick=(\d+)", s.buf[p_hb:])]
+    if len(ticks) < 2:
+        raise AssertionError("hb replies < 2 in dual-guest window: %r"
+                             % s.buf[p_hb:][-300:])
+    if ticks != sorted(ticks) or len(set(ticks)) != len(ticks):
+        raise AssertionError("hb tick values not strictly increasing: %r" % ticks)
+    recipes.escape_to_host(s, timeout_s=45.0)
 
 
 @gate("53.vm2.multi_world", "VM0+VM1+VM2 md5sum parity, ctrl-^ hotkeys, gdump ARMd, vmkill 2 authority",
