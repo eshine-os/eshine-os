@@ -18,6 +18,7 @@ void psci_lifecycle(void);
 void resource_policy_contract(void);
 void virtio_latency_contract(void);
 void frt(void);
+void ham_supervision(void);
 void hrtimer(void);
 void chacha(void);
 void cpio(void);
@@ -38,6 +39,7 @@ int main(void)
     RUN(resource_policy_contract);
     RUN(virtio_latency_contract);
     RUN(frt);
+    RUN(ham_supervision);
     RUN(hrtimer);
     RUN(chacha);
     RUN(cpio);

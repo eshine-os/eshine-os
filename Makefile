@@ -455,7 +455,7 @@ host-test host-cov: resources
 	@mkdir -p "$(unit_dir)"
 	@rm -f "$(unit_dir)"/*.gcda "$(unit_dir)"/*.gcno "$(unit_dir)"/test_*.o
 	@set -e; for src in $(filter-out tests/unit/guest.c,$(wildcard tests/unit/*.c)); do \
-		$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c "$$src" -o "$(unit_dir)/test_$$(basename "$$src" .c).o"; \
+		$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. -Ihypervisor -Icommon -Iguest/include -Irtos -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c "$$src" -o "$(unit_dir)/test_$$(basename "$$src" .c).o"; \
 	done
 	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -I. $(unit_flags) -c common/eshine_log_core.c -o "$(unit_dir)/log.o"
 	@$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Ihypervisor -Icommon -Iguest/include -I$(RESOURCE_DIR) -DESHINE_HOST_TEST $(unit_flags) -c hypervisor/arch/arm64/mm/stage2.c -o "$(unit_dir)/stage2.o"

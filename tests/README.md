@@ -18,7 +18,7 @@ success. Send diagnostics to stderr.
 ## Host
 
 `make host-test` compiles selected production definitions with a deterministic
-clock and single-CPU lock stubs. `make host-cov` requires GCC and matching
+clock and single-CPU lock stubs. The HAM group runs the EL0 supervision loop with scripted system calls. It checks cleanup after an arm failure, exit before kill, and interrupted waits during cleanup and normal supervision. `make host-cov` requires GCC and matching
 gcov. The summary includes the harness and the selected lines only. No
 scheduling, hardware isolation or locking guarantee follows from these tests.
 
