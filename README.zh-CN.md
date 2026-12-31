@@ -45,7 +45,7 @@ VM2 持续读写的同时，EL2 在直接读请求未完成时停止 VM1，完�
 
 ## 快速体验
 
-Gitee 镜像与 GitHub `master` 保持同步，国内建议直接从 Gitee 克隆：
+Gitee 镜像与 GitHub `master` 保持同步，最新正式版为 [`v26.12`](https://github.com/eshine-os/eshine-os/releases/tag/v26.12)（[VERSION](VERSION)），国内建议直接从 Gitee 克隆：
 
 ```bash
 # 国内推荐（Gitee 镜像）
@@ -178,7 +178,7 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 [第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档、声明和许可证正文摘要。用 `scripts/bootstrap.sh --check` 检查构建记录和必需产物，用 `scripts/bootstrap.sh --fetch` 补齐缺失的库和头文件并刷新已变更的依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
 
-[主线版本](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee 镜像](https://gitee.com/eshine-os/eshine-os)
+[当前版本](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee 镜像](https://gitee.com/eshine-os/eshine-os)
 
 底层之光，守护生命 · The light beneath, guarding life.
 

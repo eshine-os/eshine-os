@@ -5,7 +5,7 @@
 
 `eshine-os` follows the [REUSE 3.3 specification](https://reuse.software/spec-3.3/) so every file in this repository carries explicit, machine-readable copyright and SPDX licensing metadata (via file headers or `REUSE.toml`, with verbatim license texts under `LICENSES/`).
 
-## 1. Layered License Map (`27.04-dev` and later)
+## 1. Layered License Map (`v26.12` / `27.04-dev` and later)
 
 <!-- REUSE-IgnoreStart -->
 | Scope | SPDX License Identifier | Notes |

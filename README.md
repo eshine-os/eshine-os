@@ -47,7 +47,7 @@ The default `8c4g` profile allocates eight physical CPUs and 4 GiB of RAM. CPUs 
 
 ## Quick start
 
-Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) ([27.04-dev](VERSION)):
+Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) or the [`v26.12` release](https://github.com/eshine-os/eshine-os/releases/tag/v26.12) ([26.12](VERSION)):
 
 ```bash
 git clone https://github.com/eshine-os/eshine-os.git
@@ -140,7 +140,7 @@ Alternatively, `scripts/container.sh selftest` builds the toolchain image and ru
 - If a long checkout path triggers `AF_UNIX path too long`, run `ESHINE_RUN_DIR=.work/run make verify-fast`.
 - Each configuration owns `build/<board>/<profile>/`, including `resources/`, `ramfs.cpio` for RTOS builds, and compiler settings. I/O builds use `io-test`, `io-wrap` or `io-linux` in place of the profile. EL2 and wrap logs go to unique directories under `ESHINE_LOG_DIR` (default `.work/logs`).
 - Run `make clean` separately with the same board, profile and I/O options to remove only that configuration. For example, `make ESHINE_IO_LINUX=1 clean` keeps the ordinary 8c4g build. For the wrap build, use `make ESHINE_IO_TEST=1 ESHINE_IO_WRAP=1 clean`. The wrap flag alone is rejected. Shared tools and root-level 4c image copies remain. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
-- If `run-lite` or `scripts/container.sh` is missing, verify you are on `master` (release tag `v26.10` predates both).
+- If `run-lite` or `scripts/container.sh` is missing, verify you are on `master` (release tag `v26.10` predates both; use `v26.12` or `master`).
 
 </details>
 
