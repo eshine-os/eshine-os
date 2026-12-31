@@ -47,7 +47,7 @@ The default `8c4g` profile allocates eight physical CPUs and 4 GiB of RAM. CPUs 
 
 ## Quick start
 
-Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) or the [`v26.12` release](https://github.com/eshine-os/eshine-os/releases/tag/v26.12) ([26.12](VERSION)):
+Clone the [master branch](https://github.com/eshine-os/eshine-os/tree/master) ([27.04-dev](VERSION)) or the [`v26.12` release](https://github.com/eshine-os/eshine-os/releases/tag/v26.12):
 
 ```bash
 git clone https://github.com/eshine-os/eshine-os.git
