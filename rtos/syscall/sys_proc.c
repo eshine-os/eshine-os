@@ -814,7 +814,7 @@ long sys_get_robust_list(u64 *frame)
 long sys_uname(u64 *frame)
 {
     static const char fields[6][65] = {
-        "eshine-os", "eshine-os", "27.04", "eshine-rtos 27.04-dev",
+        "eshine-os", "eshine-os", ESHINE_RELEASE_STR, "eshine-rtos " ESHINE_VERSION_STR,
         "aarch64", "(none)"
     };
 

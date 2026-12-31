@@ -81,7 +81,8 @@ def gate_rtos_core_tasks(ctx):
     s.expect("ash> ", 30.0, start=p)
 
     p = recipes.shell_line(s, "rttest demo uname", approve=True)
-    s.expect("uname: eshine-os 27.04 aarch64 ok", 30.0, start=p)
+    rel = ctx.env.version.split("-")[0]
+    s.expect(f"uname: eshine-os {rel} aarch64 ok", 30.0, start=p)
     s.expect("ash> ", 30.0, start=p)
 
     # Exercise the built-in editor only after an explicit recovery request.

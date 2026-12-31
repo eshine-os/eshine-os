@@ -14,6 +14,10 @@
 #define ESHINE_VERSION_STR "unknown"
 #endif
 
+#ifndef ESHINE_RELEASE_STR
+#define ESHINE_RELEASE_STR ESHINE_VERSION_STR
+#endif
+
 #define ESHINE_BANNER "eshine-os " ESHINE_VERSION_STR " (EL2) @ " PLAT_NAME
 
 #endif /* ESHINE_VERSION_H */

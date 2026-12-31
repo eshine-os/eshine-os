@@ -17,7 +17,8 @@ def gate_user_syscall_basic(ctx):
     s.expect("EL0 syscall OK", 30.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rttest demo uname", approve=True)
-    s.expect("uname: eshine-os 27.04 aarch64 ok", 45.0, start=p)
+    rel = ctx.env.version.split("-")[0]
+    s.expect(f"uname: eshine-os {rel} aarch64 ok", 45.0, start=p)
 
     p = recipes.shell_line(ctx.s, "rtctl calltrace")
     s.expect("calltrace:", 45.0, start=p)

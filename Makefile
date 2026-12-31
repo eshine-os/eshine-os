@@ -27,6 +27,7 @@ CROSS   ?= aarch64-linux-gnu-
 CC      := $(CROSS)gcc
 
 VERSION := $(shell cat VERSION 2>/dev/null || echo unknown)
+RELEASE_VER := $(firstword $(subst -, ,$(VERSION)))
 BOARD   ?= qemu_virt
 DTC ?= $(shell command -v dtc 2>/dev/null)
 
@@ -51,6 +52,7 @@ CFLAGS  := -ffreestanding -fno-builtin -fno-pie -fno-pic \
            -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -mgeneral-regs-only -mstrict-align -march=armv8-a -std=gnu11 -O2 -g \
            -DESHINE_VERSION_STR=\"$(VERSION)\" \
+           -DESHINE_RELEASE_STR=\"$(RELEASE_VER)\" \
            -MMD -MP \
            -Wall -Wextra -Ihypervisor -Icommon -Iguest/include
 ASFLAGS := -mgeneral-regs-only -march=armv8-a
@@ -327,6 +329,7 @@ RT_INPUTS := guest/drivers/virtio_blk_rt.o rtos/arch/arm64/start.o rtos/arch/arm
           rtos/kernel/rt_thr.o rtos/drivers/rt_rng.o rtos/fs/rt_procfs.o rtos/diag/rt_slog.o rtos/kernel/rt_part.o rtos/diag/rt_crash.o rtos/ipc/rt_xvm.o \
           rtos/diag/rt_log_be.o rtos/diag/rt_ham.o rtos/net/rt_sock.o rtos/net/rt_udp.o common/elog_core_rt.o
 RTOBJS := $(addprefix $(BOARD_DIR)/,$(RT_INPUTS))
+$(RTOBJS): VERSION Makefile
 
 # Keep demo rebuilds explicit so a clean build can use the shipped binaries
 # without fetching user libraries.
