@@ -27,14 +27,21 @@ printf 'udp-demo: ; @:\n' > Makefile
 touch tools/deps/bundled.py 3rd/{musl,cjson,zlib}-fixture.tar.gz
 touch tools/artifacts.json 3rd/manifest.yaml tools/image/check_initramfs.py
 mkdir -p work/{linux/linux-6.6/arch/arm64/boot,musl-build/inst/lib,cjson-build,zlib-build}
-touch work/linux/linux-6.6/arch/arm64/boot/Image work/musl-build/inst/lib/musl-gcc.specs \
+fixture_files() { for file; do echo fixture > "$file"; done; }
+fixture_files work/linux/linux-6.6/arch/arm64/boot/Image work/musl-build/inst/lib/musl-gcc.specs \
       work/cjson-build/libcjson.a work/zlib-build/libz.a tools/ramfs/bin/busybox
+mkdir -p work/{cjson-build,zlib-build}/include work/musl-build/inst/{bin,include}
+fixture_files work/cjson-build/include/cJSON.h work/zlib-build/include/{zlib,zconf}.h \
+      work/musl-build/inst/{lib/libc.a,include/stdio.h,bin/musl-gcc}
 for name in linux musl cjson zlib busybox; do
     script=tools/deps/build-$name.sh
     if [ "$name" = linux ]; then script=scripts/build/build-linux.sh; fi
     printf '#!/bin/bash\necho %s >> builds\n' "$name" > "$script"
     chmod +x "$script"
 done
+echo 'echo fixture > "$ESHINE_CJSON_DIR/include/cJSON.h"' >> tools/deps/build-cjson.sh
+echo 'echo fixture > "$ESHINE_ZLIB_DIR/include/zconf.h"' >> tools/deps/build-zlib.sh
+echo 'echo fixture > "$ESHINE_MUSL_DIR/inst/lib/libc.a"' >> tools/deps/build-musl.sh
 printf '#!/bin/bash\ntouch "$ESHINE_INITRAMFS"\n' > scripts/build/build-initramfs.sh
 chmod +x scripts/build/build-initramfs.sh
 touch work/linux/initramfs.cpio
@@ -79,6 +86,18 @@ cmp saved.stamp work/stamps/cjson.sha256
 reject --check
 grep -F 'STALE: cjson' result
 rm fail-build
+expect_builds cjson
+# A current recipe hash cannot replace a missing build output.
+for output in cjson-build/include/cJSON.h zlib-build/include/zconf.h musl-build/inst/lib/libc.a; do
+    rm "work/$output"
+    reject --check
+    grep -F "$output" result
+    expect_builds "${output%%-*}"
+    bootstrap --check
+done
+: > work/cjson-build/include/cJSON.h
+reject --check
+grep -F 'cjson-build/include/cJSON.h' result
 expect_builds cjson
 rm work/stamps/linux.sha256
 reject --check

@@ -150,6 +150,8 @@ for input in userland/start.S userland/include/{rt-tool,rt-args}.h common/rt_too
 done
 sha256sum -c shipped.sha256
 # Each clean must preserve sibling builds, root copies and shared tools.
+reject 'ESHINE_IO_WRAP requires ESHINE_IO_TEST=1' build ESHINE_PROFILE=8c4g ESHINE_IO_WRAP=1 clean
+cmp dual.elf build/qemu_virt/8c4g/eshine.elf
 for variant in io-test io-wrap io-linux; do
     case "$variant" in
         io-test) opts=(ESHINE_IO_TEST=1) ;;

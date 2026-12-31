@@ -24,6 +24,7 @@ int virtio_blk_init(void)
 {
     u32 st;
 
+    ready = 0;
     if (vr_read(VR_MAGIC) != VIRTIO_MAGIC ||
         vr_read(VR_VERSION) != VIRTIO_VERSION ||
         vr_read(VR_DEVICE_ID) != VIRTIO_DEVID_BLK)
@@ -89,8 +90,11 @@ int virtio_blk_rw(u32 type, u64 sector, void *buf, u64 timeout)
         ready = 0;
         return -2;
     }
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    if (g_used->idx != g_avail->idx || g_used->e[idx].id != 0) {
+    /* EL2 publishes the used entry after data and status. A successful
+     * read accounts for one sector plus the status byte. */
+    if (__atomic_load_n(&g_used->idx, __ATOMIC_ACQUIRE) != g_avail->idx ||
+        g_used->e[idx].id != 0 ||
+        g_used->e[idx].len != ((!type && !g_stat) ? sizeof(bounce) + 1 : 1)) {
         ready = 0;
         return -3;
     }

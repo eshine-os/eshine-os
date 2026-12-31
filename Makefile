@@ -71,6 +71,11 @@ endif
 else ifneq ($(ESHINE_PROFILE),4c)
 $(error unsupported ESHINE_PROFILE=$(ESHINE_PROFILE))
 endif
+ifeq ($(ESHINE_IO_WRAP),1)
+ifneq ($(ESHINE_IO_TEST),1)
+$(error ESHINE_IO_WRAP requires ESHINE_IO_TEST=1)
+endif
+endif
 ifeq ($(ESHINE_IO_TEST),1)
 ifneq ($(BOARD)/$(ESHINE_PROFILE),qemu_virt/8c4g)
 $(error ESHINE_IO_TEST requires qemu_virt/8c4g)

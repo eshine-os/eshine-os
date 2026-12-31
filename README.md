@@ -65,7 +65,7 @@ scripts/container.sh build
 scripts/container.sh run
 ```
 
-To use the prebuilt toolchain image instead, run `scripts/container.sh pull` inside the checkout and follow the printed command. For Podman, export `ESHINE_CONTAINER_ENGINE=podman`.
+To use the prebuilt toolchain image instead, run `scripts/container.sh pull` inside the checkout and use the printed `ESHINE_CONTAINER_ENGINE` and `ESHINE_CONTAINER_IMAGE` assignments for each command. The example uses `run-lite` for the 4c guest. Replace `run-lite` with `run` for all three domains. For Podman, export `ESHINE_CONTAINER_ENGINE=podman`.
 
 Release checkouts select the matching `v<version>` tag. Development checkouts use `latest`. Set `ESHINE_CONTAINER_IMAGE` to an image reference with `@sha256:<digest>` to select an exact build. `scripts/container.sh check` verifies GCC, Binutils, QEMU versions, the private loader and the Arm virt machine against the checkout. The image records installed build packages in `/opt/toolchain/packages.tsv`.
 
@@ -139,7 +139,7 @@ Alternatively, `scripts/container.sh selftest` builds the toolchain image and ru
 - If Ubuntu QEMU reports missing `efi-virtio.rom`, install `ipxe-qemu`.
 - If a long checkout path triggers `AF_UNIX path too long`, run `ESHINE_RUN_DIR=.work/run make verify-fast`.
 - Each configuration owns `build/<board>/<profile>/`, including `resources/`, `ramfs.cpio` for RTOS builds, and compiler settings. I/O builds use `io-test`, `io-wrap` or `io-linux` in place of the profile. EL2 and wrap logs go to unique directories under `ESHINE_LOG_DIR` (default `.work/logs`).
-- Run `make clean` separately with the same board, profile and I/O options to remove only that configuration. For example, `make ESHINE_IO_LINUX=1 clean` keeps the ordinary 8c4g build. Shared tools and root-level 4c image copies remain. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
+- Run `make clean` separately with the same board, profile and I/O options to remove only that configuration. For example, `make ESHINE_IO_LINUX=1 clean` keeps the ordinary 8c4g build. For the wrap build, use `make ESHINE_IO_TEST=1 ESHINE_IO_WRAP=1 clean`. The wrap flag alone is rejected. Shared tools and root-level 4c image copies remain. `make distclean` removes the entire `build/` tree, generated RAMFS/BusyBox files, root images, host test outputs, and link maps while keeping downloads, external dependency builds, logs, and shipped binaries.
 - If `run-lite` or `scripts/container.sh` is missing, verify you are on `master` (release tag `v26.10` predates both).
 
 </details>
@@ -165,7 +165,7 @@ Also available: [docs/code-walkthrough.md](docs/code-walkthrough.md) *(in Chines
 
 ## Verification
 
-In the 4c test fixture, VM1 runs the bare-metal test guest. Use `help` for diagnostics. Gate 20 checks input rejection and the terminal `el1fault` probe. Gate 66 checks nested priority, pause and resume inside an IRQ, and delivery plus drop accounting for 72 SPIs. A block timeout disables the queue until guest restart.
+In the 4c test fixture, VM1 runs the bare-metal test guest. Use `help` for diagnostics. Gate 20 checks input rejection and the terminal `el1fault` probe. Gate 66 checks nested priority, pause and resume inside an IRQ, and delivery plus drop accounting for 72 SPIs. A timeout or malformed block completion disables the queue until guest restart. A successful sector read must return 512 bytes plus a status byte.
 
 VM0 user IPC uses opaque handles. Fork inherits client connections and message queue handles. Removing a queue name leaves existing handles usable. Queue priorities use all 32 bits. Channel names longer than 47 bytes are rejected. Channel administration stays with the creator process, and only the receiving task can reply. Use file descriptors for device services. See the [IPC authorization matrix](docs/rtos-ipc.md).
 
@@ -261,7 +261,7 @@ In the dual-Linux fixture, teardown collects translation faults by physical SID.
 
 [Discussion #8](https://github.com/eshine-os/eshine-os/discussions/8) · [Good first issues](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Issues](https://github.com/eshine-os/eshine-os/issues)
 
-English and Chinese are welcome. Before opening a pull request, run `make verify-fast` and [sign off your commits](CONTRIBUTING.md) (`git commit -s`).
+English and Chinese are welcome. Before opening a pull request, run `make prepare-smoke && make verify-fast` and [sign off your commits](CONTRIBUTING.md) (`git commit -s`).
 
 - `GPL-2.0-only` — `hypervisor/`, `rtos/`, `linker.ld`, `tools/dtb/*`
 - `GPL-2.0-only OR BSD-2-Clause` — shared ABI (`common/`, `guest/include/*.h`, `guest/drivers/`)
@@ -269,7 +269,7 @@ English and Chinese are welcome. Before opening a pull request, run `make verify
 
 See [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [NOTICE](NOTICE), and the [third-party ledger](3rd/LEDGER.md). Original project code in tags `v26.10` and `26.11-*` retains its Apache-2.0 license.
 
-[Third-party inputs](3rd/LEDGER.md) include full musl and trimmed cJSON and zlib. Run `python3 tools/sbom-check.py` to check pins, notices, and license text hashes. Run `scripts/bootstrap.sh --fetch` to refresh dependencies after an archive change. Each rebuild verifies the archive before extracting into a fresh directory. The full Linux image records the actual loader and library hashes in `/etc/glibc-runtime`. For a custom cross libc, set `GLIBC_COPYRIGHT` to its package copyright file.
+[Third-party inputs](3rd/LEDGER.md) include full musl and trimmed cJSON and zlib. Run `python3 tools/sbom-check.py` to check pins, notices, and license text hashes. Run `scripts/bootstrap.sh --check` to check recipe stamps and required installed files. Run `scripts/bootstrap.sh --fetch` to restore missing libraries or headers and refresh changed dependencies. Each rebuild verifies the archive before extracting into a fresh directory. The full Linux image records the actual loader and library hashes in `/etc/glibc-runtime`. For a custom cross libc, set `GLIBC_COPYRIGHT` to its package copyright file.
 
 [Version](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [Gitee mirror](https://gitee.com/eshine-os/eshine-os)
 

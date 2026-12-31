@@ -24,6 +24,7 @@ static void mmio_write32(unsigned long addr, unsigned int value)
 #include "../../guest/drivers/virtio_blk.c"
 
 static int response;
+static unsigned completed;
 
 int guest_blk_wait(const volatile unsigned int *done, u64 timeout)
 {
@@ -32,6 +33,7 @@ int guest_blk_wait(const volatile unsigned int *done, u64 timeout)
         return 0;
     g_stat = response;
     memset(bounce, 'B', sizeof(bounce));
+    g_used->e[g_used->idx & VRING_MASK].len = completed;
     g_used->idx++;
     regs[VR_INT_STATUS / 4] = 1;
     virtio_isr();
@@ -48,11 +50,25 @@ static void block_test(void)
     regs[VR_VERSION / 4] = VIRTIO_VERSION;
     regs[VR_DEVICE_ID / 4] = VIRTIO_DEVID_BLK;
     CHECK(virtio_blk_init());
+    regs[VR_MAGIC / 4] = 0;
+    CHECK(!virtio_blk_init());
+    CHECK(virtio_blk_rw(0, 7, data, 50) == -1);
+    regs[VR_MAGIC / 4] = VIRTIO_MAGIC;
+    CHECK(virtio_blk_init());
+    completed = 1;
     response = 1;
     CHECK(virtio_blk_rw(1, 7, data, 50) == 1);
     CHECK(virtio_blk_rw(0, 7, data, 50) == 1);
     CHECK(!strcmp(data, "original"));
     response = 0;
+    completed = 512; /* A complete read also returns a status byte. */
+    CHECK(virtio_blk_rw(0, 7, data, 50) == -3);
+    CHECK(!strcmp(data, "original"));
+    CHECK(virtio_blk_rw(0, 7, data, 50) == -1);
+    CHECK(virtio_blk_init());
+    completed = 1;
+    CHECK(!virtio_blk_rw(1, 7, data, 50));
+    completed = 513;
     CHECK(!virtio_blk_rw(0, 7, data, 50));
     CHECK(data[511] == 'B');
     uart_putn(data, sizeof(data));

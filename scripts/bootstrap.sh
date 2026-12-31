@@ -142,17 +142,34 @@ stamp_of() {  # stamp_of <file...>
     sha256sum "$@" | sha256sum | awk '{print $1}'
 }
 
-stamp_fresh() {  # stamp_fresh <name> <output> <input...>
-    local stamp_file="$ESHINE_WORK/stamps/$1.sha256" out="$2"
-    shift 2
-    local expected
-    [ -f "$out" ] && [ -f "$stamp_file" ] || return 1
+# A recipe stamp covers inputs. Check the installed files separately,
+# including headers consumed by make demos after an incremental restore.
+recipe_outputs() {
+    local file
+    case "$1" in
+        linux)   set -- "$ESHINE_LINUX_IMAGE" ;;
+        musl)    set -- "$ESHINE_MUSL_DIR/inst"/{bin/musl-gcc,lib/musl-gcc.specs,lib/libc.a,include/stdio.h} ;;
+        cjson)   set -- "$ESHINE_CJSON_DIR"/{libcjson.a,include/cJSON.h} ;;
+        zlib)    set -- "$ESHINE_ZLIB_DIR"/{libz.a,include/zlib.h,include/zconf.h} ;;
+        busybox) set -- "$ESHINE_BUSYBOX" ;;
+        *) return 1 ;;
+    esac
+    for file; do
+        [ -f "$file" ] && [ -s "$file" ] || { echo "MISSING: $file" >&2; return 1; }
+    done
+}
+
+stamp_fresh() {  # stamp_fresh <name> <input...>
+    local stamp_file="$ESHINE_WORK/stamps/$1.sha256" expected
+    [ -f "$stamp_file" ] && recipe_outputs "$1" || return 1
+    shift
     expected=$(stamp_of "$@") || return 1
     [ "$(cat "$stamp_file")" = "$expected" ]
 }
 
 stamp_write() {  # stamp_write <name> <input...>
     local stamp_file="$ESHINE_WORK/stamps/$1.sha256"
+    recipe_outputs "$1" || return 1
     shift
     mkdir -p "$ESHINE_WORK/stamps"
     stamp_of "$@" > "$stamp_file"
@@ -167,7 +184,7 @@ fetch() {
     bb_archive=$(artifact_field busybox archive)
     download busybox "$ESHINE_DOWNLOAD_DIR/$bb_archive"
     check_sha busybox "$ESHINE_DOWNLOAD_DIR/$bb_archive"
-    if stamp_fresh linux "$ESHINE_LINUX_IMAGE" "${linux_inputs[@]}"; then
+    if stamp_fresh linux "${linux_inputs[@]}"; then
         echo "skip (fresh): linux"
     else
         if [ ! -d "$ESHINE_LINUX_DIR/linux-6.6" ]; then
@@ -177,25 +194,25 @@ fetch() {
         "$REPO/scripts/build/build-linux.sh"
         stamp_write linux "${linux_inputs[@]}"
     fi
-    if stamp_fresh musl "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" "${musl_inputs[@]}"; then
+    if stamp_fresh musl "${musl_inputs[@]}"; then
         echo "skip (fresh): musl"
     else
         "$REPO/tools/deps/build-musl.sh"
         stamp_write musl "${musl_inputs[@]}"
     fi
-    if stamp_fresh cjson "$ESHINE_CJSON_DIR/libcjson.a" "${cjson_inputs[@]}"; then
+    if stamp_fresh cjson "${cjson_inputs[@]}"; then
         echo "skip (fresh): cjson"
     else
         "$REPO/tools/deps/build-cjson.sh"
         stamp_write cjson "${cjson_inputs[@]}"
     fi
-    if stamp_fresh zlib "$ESHINE_ZLIB_DIR/libz.a" "${zlib_inputs[@]}"; then
+    if stamp_fresh zlib "${zlib_inputs[@]}"; then
         echo "skip (fresh): zlib"
     else
         "$REPO/tools/deps/build-zlib.sh"
         stamp_write zlib "${zlib_inputs[@]}"
     fi
-    if stamp_fresh busybox "$ESHINE_BUSYBOX" "${busybox_inputs[@]}"; then
+    if stamp_fresh busybox "${busybox_inputs[@]}"; then
         echo "skip (fresh): busybox"
     else
         "$REPO/tools/deps/build-busybox.sh"
@@ -209,30 +226,27 @@ fetch() {
 }
 
 check_recipe() {
-    local name=$1 out=$2 base="$ESHINE_WORK/stamps/$1" expected
-    shift 2
-    if [ ! -f "$out" ]; then
-        echo "MISSING: $out" >&2
-        return 1
-    fi
+    local name=$1 base="$ESHINE_WORK/stamps/$1" expected
+    shift
     if [ -e "$base.sha256" ]; then
-        if stamp_fresh "$name" "$out" "$@"; then
-            echo "ok: $out"
+        if stamp_fresh "$name" "$@"; then
+            echo "ok: $name"
             return 0
         fi
     else
+        recipe_outputs "$name" || return 1
         # Only explicit migration may establish a baseline. Never use it
         # to skip an actual build in --fetch, or mask a stale build stamp.
         expected=$(stamp_of "$@") || return 1
         if [ -f "$base.adopted" ]; then
             if [ "$(cat "$base.adopted")" = "$expected" ]; then
-                echo "ok (adopted): $out"
+                echo "ok (adopted): $name"
                 return 0
             fi
         elif [ "$adopting" = 1 ]; then
             mkdir -p "$ESHINE_WORK/stamps" || return 1
             echo "$expected" > "$base.adopted" || return 1
-            echo "adopted: $out"
+            echo "adopted: $name"
             return 0
         else
             echo "MISSING: $base.sha256" >&2
@@ -245,11 +259,11 @@ check_recipe() {
 
 check() {
     local rc=0 f
-    check_recipe linux "$ESHINE_LINUX_IMAGE" "${linux_inputs[@]}" || rc=1
-    check_recipe musl "$ESHINE_MUSL_DIR/inst/lib/musl-gcc.specs" "${musl_inputs[@]}" || rc=1
-    check_recipe cjson "$ESHINE_CJSON_DIR/libcjson.a" "${cjson_inputs[@]}" || rc=1
-    check_recipe zlib "$ESHINE_ZLIB_DIR/libz.a" "${zlib_inputs[@]}" || rc=1
-    check_recipe busybox "$ESHINE_BUSYBOX" "${busybox_inputs[@]}" || rc=1
+    check_recipe linux "${linux_inputs[@]}" || rc=1
+    check_recipe musl "${musl_inputs[@]}" || rc=1
+    check_recipe cjson "${cjson_inputs[@]}" || rc=1
+    check_recipe zlib "${zlib_inputs[@]}" || rc=1
+    check_recipe busybox "${busybox_inputs[@]}" || rc=1
     if [ ! -f "$ESHINE_INITRAMFS" ]; then
         echo "MISSING: $ESHINE_INITRAMFS" >&2
         rc=1

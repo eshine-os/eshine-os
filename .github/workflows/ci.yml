@@ -56,7 +56,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/verify/tests -v
           python3 -m unittest discover -s tests/python -v
-      - name: source archive and incremental builds
+      - name: source archive, guest MMIO and incremental builds
         run: bash tests/build/regression.sh
       - name: REUSE license compliance
         uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5 (runs reuse 6.x)
@@ -80,7 +80,7 @@ jobs:
           path: |
             .work
             tools/ramfs/bin/busybox
-          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', '3rd/*.tar.gz', 'tools/deps/bundled.py', 'scripts/build/build-linux.sh', 'scripts/build/build-linux-rt.sh', 'scripts/build/build-full-initramfs.sh', 'tools/verify/rt_period.c', 'tools/image/*.py', 'docker/Dockerfile.build', 'docker/check-toolchain.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
+          key: eshine-work-${{ runner.os }}-${{ hashFiles('tools/artifacts.json', '3rd/manifest.yaml', '3rd/*.tar.gz', 'tools/deps/bundled.py', 'scripts/bootstrap.sh', 'scripts/lib/work-paths.sh', 'scripts/lib/fetch-artifact.sh', 'scripts/ci/ci-gates.sh', 'scripts/build/build-linux.sh', 'scripts/build/build-linux-rt.sh', 'scripts/build/build-full-initramfs.sh', 'tools/verify/rt_period.c', 'tools/image/*.py', 'docker/Dockerfile.build', 'docker/check-toolchain.sh', 'tools/deps/build-musl.sh', 'tools/deps/build-cjson.sh', 'tools/deps/build-zlib.sh', 'tools/deps/build-busybox.sh') }}
       - name: Build one toolchain for all shards
         id: image
         env:

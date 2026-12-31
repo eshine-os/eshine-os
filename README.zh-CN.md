@@ -67,7 +67,7 @@ scripts/container.sh build
 scripts/container.sh run
 ```
 
-也可先执行 `scripts/container.sh pull` 按提示使用预构建工具链；Podman 用户设置 `ESHINE_CONTAINER_ENGINE=podman`。
+也可先执行 `scripts/container.sh pull`，每次调用时沿用输出中的 `ESHINE_CONTAINER_ENGINE` 和 `ESHINE_CONTAINER_IMAGE` 赋值。示例中的 `run-lite` 启动 4 核轻量配置，启动三域请换成 `run`。Podman 用户设置 `ESHINE_CONTAINER_ENGINE=podman`。
 
 发布版默认拉取对应的 `v<version>` 标签，开发版使用 `latest`。需要固定镜像时，将 `ESHINE_CONTAINER_IMAGE` 设为含 `@sha256:<digest>` 的镜像引用。`scripts/container.sh check` 按当前源码核对 GCC、Binutils、QEMU 版本、私有加载器和 Arm virt 机型。镜像内的 `/opt/toolchain/packages.tsv` 记录构建环境已安装的软件包。
 
@@ -77,7 +77,7 @@ scripts/container.sh run
 make run
 ```
 
-每个配置独占 `build/<board>/<profile>/`，其中包含资源目录 `resources/`、编译参数和 RTOS 镜像使用的 `ramfs.cpio`。I/O 专项使用 `io-test`、`io-wrap`、`io-linux` 替代配置名。单独执行 `make clean` 时传入与构建相同的板型、配置及 I/O 参数，仅清理选定目录，保留共享工具和根目录镜像。EL2 和回绕专项日志默认保存到 `.work/logs/`。
+每个配置独占 `build/<board>/<profile>/`，其中包含资源目录 `resources/`、编译参数和 RTOS 镜像使用的 `ramfs.cpio`。I/O 专项使用 `io-test`、`io-wrap`、`io-linux` 替代配置名。单独执行 `make clean` 时传入与构建相同的板型、配置及 I/O 参数，仅清理选定目录，保留共享工具和根目录镜像。清理回绕配置用 `make ESHINE_IO_TEST=1 ESHINE_IO_WRAP=1 clean`，单独设置回绕开关会报错。EL2 和回绕专项日志默认保存到 `.work/logs/`。
 
 需安装 Git、Make、Python 3、AArch64 GCC/binutils、`dtc`、`patch`、`xz-utils`、`libc6-dev-arm64-cross` 与 `qemu-system-aarch64`（依赖清单见 [docker/Dockerfile.build](docker/Dockerfile.build)，CI 使用 QEMU 10.2.1）。可通过 `ESHINE_DOWNLOAD_DIR`、`ESHINE_FETCH_MIRROR` 或 `ESHINE_PROXY` 指定缓存目录、镜像或代理。
 
@@ -135,7 +135,7 @@ scripts/container.sh make verify-fast
 
 ## 验证与当前边界
 
-4c 测试配置的 VM1 运行裸机测试客体，可用 `help` 查看诊断命令。门禁 20 检查超长输入拒绝及 `el1fault` 记录异常后停机，门禁 66 检查优先级嵌套、中断内暂停恢复及 72 个 SPI 的交付和丢弃计数。块设备超时后停用队列，重启客体后恢复。
+4c 测试配置的 VM1 运行裸机测试客体，可用 `help` 查看诊断命令。门禁 20 检查超长输入拒绝及 `el1fault` 记录异常后停机，门禁 66 检查优先级嵌套、中断内暂停恢复及 72 个 SPI 的交付和丢弃计数。块设备超时或完成记录异常时停用队列，重启客体后恢复。单扇区读取成功时应返回 512 字节数据和 1 字节状态。
 
 VM0 用户 IPC 使用不透明句柄。子进程继承客户端连接和消息队列句柄。删除队列名称后，已打开的句柄仍可使用。队列优先级为 32 位无符号整数。通道名最长 47 字节，通道由创建进程管理，只有接收任务可以回复。设备服务通过文件描述符访问。详见 [IPC 授权矩阵](docs/rtos-ipc.md)。
 
@@ -172,11 +172,11 @@ VM0 在返回用户态时检查待递送信号，包括中断返回。SIGKILL �
 
 [置顶讨论 #8](https://github.com/eshine-os/eshine-os/discussions/8) · [入门任务](https://github.com/eshine-os/eshine-os/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Issues](https://github.com/eshine-os/eshine-os/issues) · [贡献指南](CONTRIBUTING.md)
 
-提交 PR 前请运行 `make verify-fast` 并使用 `git commit -s` 签署 DCO。
+提交 PR 前请运行 `make prepare-smoke && make verify-fast` 并使用 `git commit -s` 签署 DCO。
 
 主线采用分层许可：`hypervisor/`、`rtos/`、`linker.ld` 与 `tools/dtb/*` 为 `GPL-2.0-only`；共享 ABI（`common/`、`guest/include/*.h`, `guest/drivers/`）为 `GPL-2.0-only OR BSD-2-Clause`；`userland/`、工具、脚本与文档为 `BSD-2-Clause`。详见 [LICENSE](LICENSE)、[LICENSING.md](LICENSING.md)、[NOTICE](NOTICE) 与 [3rd/LEDGER.md](3rd/LEDGER.md)。历史 `v26.10` 与 `26.11-*` 标签中的原自研代码保留 Apache-2.0。
 
-[第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档、声明和许可证正文摘要。归档变化后运行 `scripts/bootstrap.sh --fetch` 刷新依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
+[第三方清单](3rd/LEDGER.md) 包含完整 musl 和裁剪后的 cJSON、zlib。运行 `python3 tools/sbom-check.py` 核对版本、归档、声明和许可证正文摘要。用 `scripts/bootstrap.sh --check` 检查构建记录和必需产物，用 `scripts/bootstrap.sh --fetch` 补齐缺失的库和头文件并刷新已变更的依赖。每次重建先校验摘要，再解压至新目录。完整 Linux 镜像在 `/etc/glibc-runtime` 记录实际加载器和共享库摘要。自定义交叉工具链时用 `GLIBC_COPYRIGHT` 指定对应 libc 包的版权文件。
 
 [主线版本](VERSION) · [Releases](https://github.com/eshine-os/eshine-os/releases) · [GitHub](https://github.com/eshine-os/eshine-os) · [Gitee 镜像](https://gitee.com/eshine-os/eshine-os)
 
