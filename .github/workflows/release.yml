@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Julian Chu
+#
+# Build and boot-verify the isolated 4c recovery release archive inside the
+# pinned toolchain container and attach it (with SHA256SUMS) to the GitHub
+# Release for the target tag.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and attach (e.g. v26.12)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - name: Validate release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)*$'; then
+            echo "invalid release tag: $tag (expected vYY.MM or vYY.MM-pre)" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release tag
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify tag matches VERSION
+        id: version
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ver="$(tr -d '[:space:]' < VERSION)"
+          expected="v${ver}"
+          if [ "$TAG" != "$expected" ]; then
+            echo "tag '$TAG' does not match VERSION '$ver' (expected '$expected')" >&2
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare pinned toolchain image
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ESHINE_CONTAINER_IMAGE: eshine-build:release
+        run: |
+          set -euo pipefail
+          owner_lc="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          ghcr_img="ghcr.io/${owner_lc}/eshine-build:${TAG}"
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1 || true
+          if docker pull "$ghcr_img" 2>/dev/null; then
+            docker tag "$ghcr_img" "$ESHINE_CONTAINER_IMAGE"
+            if ! scripts/container.sh check; then
+              echo "GHCR image failed toolchain check; rebuilding from tag" >&2
+              scripts/container.sh build
+            fi
+          else
+            scripts/container.sh build
+          fi
+
+      - name: Build and boot-verify isolated release archive
+        env:
+          VER: ${{ steps.version.outputs.ver }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+          ESHINE_WORK: ${{ runner.temp }}/work
+          ESHINE_CONTAINER_IMAGE: eshine-build:release
+        run: |
+          set -euo pipefail
+          mkdir -p "$ESHINE_WORK/logs" "$ESHINE_WORK/tmp" "$ESHINE_WORK/home"
+          scripts/container.sh exec bash scripts/release/make-release.sh
+          case "$VER" in
+            *-*) ;;
+            *)
+              scripts/container.sh exec python3 tools/image/assemble_release.py \
+                --verify "release/eshine-os-${VER}" /src ;;
+          esac
+          python3 -c 'import json, pathlib, sys; ver, commit = sys.argv[1], sys.argv[2]; m = json.loads(pathlib.Path(f"release/eshine-os-{ver}/manifest.json").read_text()); mv, mc = m["version"], m["commit"]; assert mv == ver, f"manifest version mismatch: {mv} != {ver}"; assert mc == commit, f"manifest commit mismatch: {mc} != {commit}"; assert m["corresponding_source"]["path"] == f"source/eshine-os-{ver}-src.tar.gz"' "$VER" "$COMMIT"
+          (
+            cd release
+            sha256sum "eshine-os-${VER}.tar.gz" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat release/SHA256SUMS
+
+      - name: Upload workflow artifact copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.meta.outputs.tag }}
+          path: |
+            release/eshine-os-${{ steps.version.outputs.ver }}.tar.gz
+            release/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Attach assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.version.outputs.ver }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tarball="release/eshine-os-${VER}.tar.gz"
+          sums="release/SHA256SUMS"
+          sha="$(awk '{print $1}' "$sums")"
+          prerelease_flag=()
+          case "$VER" in
+            *-*) prerelease_flag=(--prerelease) ;;
+          esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$tarball" "$sums" --clobber
+          else
+            gh release create "$TAG" "$tarball" "$sums" \
+              --draft \
+              "${prerelease_flag[@]}" \
+              --title "eshine-os ${VER}" \
+              --notes "$(printf 'Release %s (`%s`)\n\n- Artifact: `eshine-os-%s.tar.gz`\n- SHA-256: `%s`\n' "$TAG" "$COMMIT" "$VER" "$sha")"
+          fi
+          {
+            echo "## Release ${TAG}"
+            echo ""
+            echo "- Commit: \`${COMMIT}\`"
+            echo "- Artifact: \`eshine-os-${VER}.tar.gz\`"
+            echo "- SHA-256: \`${sha}\`"
+            echo ""
+            echo '```'
+            cat "$sums"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
